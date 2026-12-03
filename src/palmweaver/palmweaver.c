@@ -2033,8 +2033,10 @@ static LRESULT CALLBACK EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         return 0;
     }
     
-    /* Intercept Ctrl+X for cut with undo tracking */
-    if (msg == WM_KEYDOWN && wParam == 'X' && GetKeyState(VK_CONTROL) < 0) {
+    /* Intercept Ctrl+X for cut with undo tracking.
+     * Ctrl+Shift+X (Cut Line) must fall through to HandleGlobalKeys. */
+    if (msg == WM_KEYDOWN && wParam == 'X' && GetKeyState(VK_CONTROL) < 0 &&
+        GetKeyState(VK_SHIFT) >= 0) {
         DWORD selStart, selEnd;
         SendMessage(hwnd, EM_GETSEL, (WPARAM)&selStart, (LPARAM)&selEnd);
         RecordUndoDeleteRange(hwnd, selStart, selEnd);
@@ -5339,9 +5341,12 @@ static void DoQuickNote(void)
 
     lstrcpyW(g_szFilePath, path);
     g_bDirty = 0;
+    /* New buffer: previous document's undo history no longer applies. */
+    Undo_Clear();
     UpdateTitle();
     QuickNoteAppendNewline();
     RequestLineNumberRefresh(LINENUM_DIRTY_TEXT | LINENUM_DIRTY_LAYOUT, 1);
+    RefreshStatusAfterDocumentLoad();
 }
 
 /*
