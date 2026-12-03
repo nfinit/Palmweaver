@@ -82,7 +82,9 @@ wincheck:
 APP_SRC  = $(wildcard ../src/palmweaver/*.c)
 APPCC   ?= i686-w64-mingw32-gcc
 appcheck:
-	@if command -v $(APPCC) >/dev/null 2>&1; then \
+	@if [ -z "$(APP_SRC)" ]; then \
+		echo "appcheck: no sources in ../src/palmweaver/ -- skipped"; \
+	elif command -v $(APPCC) >/dev/null 2>&1; then \
 		for f in $(APP_SRC); do \
 			echo "appcheck: $$f"; \
 			$(APPCC) -std=c89 -pedantic -Wall -Wextra -Werror \
