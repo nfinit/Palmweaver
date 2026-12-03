@@ -15,7 +15,7 @@
  *
  * Known, deliberate divergences from real CE (documented, not hidden):
  *   - lstrcmpiW folds ASCII A-Z only (CE NLS case folding is broader).
- *   - MultiByteToWideChar models CP_ACP as either an identity single-byte
+ *   - MultiByte/WideChar conversion models CP_ACP as either an identity single-byte
  *     codepage or a synthetic DBCS (HostShim_SetAcpMode); real device ACP
  *     tables differ. The chunk/carry-byte LOGIC is what is under test,
  *     not the codepage mapping.
@@ -39,11 +39,7 @@ typedef int            INT;
 typedef int            LONG;  /* Win32 LONG is 32-bit; int on LP64 hosts */
 typedef unsigned long  ULONG_PTR;
 typedef long           LONG_PTR;
-typedef ULONG_PTR      WPARAM; /* pointer-sized, as on Win32 */
-typedef LONG_PTR       LPARAM; /* pointer-sized, as on Win32 */
-typedef LONG_PTR       LRESULT;
 typedef void          *HANDLE;
-typedef void          *HWND;
 typedef void          *HLOCAL;
 typedef wchar_t        WCHAR;
 typedef const wchar_t *LPCWSTR;
@@ -69,29 +65,6 @@ int      lstrcmpW(const wchar_t *a, const wchar_t *b);
 int      lstrcmpiW(const wchar_t *a, const wchar_t *b); /* ASCII fold only */
 wchar_t *lstrcpyW(wchar_t *dst, const wchar_t *src);
 
-/* ---- Edit control messages (values match winuser.h) ----
- * SendMessageW routes to the fake edit control (host/fakeedit.c).
- * The fake edit implements ONLY: EM_GETSEL, EM_SETSEL, EM_SCROLLCARET
- * (no-op), EM_REPLACESEL. Any other message aborts loudly -- line-layout
- * messages (EM_LINEINDEX on visual lines, wrap behavior) are deliberately
- * device-test-only and must not be half-modeled here.
- */
-#define EM_GETSEL              0x00B0
-#define EM_SETSEL              0x00B1
-#define EM_SCROLLCARET         0x00B7
-#define EM_GETLINECOUNT        0x00BA
-#define EM_LINEINDEX           0x00BB
-#define EM_LINELENGTH          0x00C1
-#define EM_REPLACESEL          0x00C2
-#define EM_GETLINE             0x00C4
-#define EM_LINEFROMCHAR        0x00C9
-#define EM_GETFIRSTVISIBLELINE 0x00CE
-
-LRESULT SendMessageW(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
-int     GetWindowTextLengthW(HWND hwnd);
-int     GetWindowTextW(HWND hwnd, wchar_t *buf, int maxChars);
-BOOL    SetWindowTextW(HWND hwnd, const wchar_t *text);
-
 /* ---- File API over in-memory files (host/memfile.c creates HANDLEs) ---- */
 #define INVALID_HANDLE_VALUE ((HANDLE)(ULONG_PTR)-1)
 #define INVALID_FILE_SIZE    ((DWORD)0xFFFFFFFF)
@@ -104,15 +77,29 @@ DWORD GetFileSize(HANDLE h, DWORD *sizeHigh);
 BOOL  CloseHandle(HANDLE h);
 DWORD GetLastError(void);
 
-/* ---- MultiByteToWideChar: CP_ACP modeled (see header comment) ---- */
+/* ---- MultiByteToWideChar / WideCharToMultiByte: CP_ACP modeled ----
+ * (see header comment). WideCharToMultiByte: identity mode maps
+ * U+0000-U+00FF to one byte and everything else to the default char '?';
+ * fake-DBCS mode additionally maps U+3000-U+3FFF back to lead/trail pairs
+ * (inverse of the decode model). lpDefaultChar/lpUsedDefaultChar must be
+ * NULL: the core detects lossy conversion by round-tripping instead,
+ * because CE support for those parameters is unverified. */
 #define CP_ACP 0
 int MultiByteToWideChar(UINT codePage, DWORD flags, const char *mb,
                         int cbMultiByte, wchar_t *wc, int cchWideChar);
+int WideCharToMultiByte(UINT codePage, DWORD flags, const wchar_t *wc,
+                        int cchWideChar, char *mb, int cbMultiByte,
+                        const char *defaultChar, BOOL *usedDefaultChar);
 
 /* ---- Host-only test knobs (never referenced by core code) ---- */
 #define PW_ACP_IDENTITY 0 /* byte -> same code unit (Latin-1-ish) */
 #define PW_ACP_FAKEDBCS 1 /* 0x81-0x9F are lead bytes; trailing lead fails
                              the conversion, exercising carry-byte retry */
 void HostShim_SetAcpMode(int mode);
+
+/* Allocation-failure injection: after `n` more successful LocalAlloc calls,
+ * every further call fails (returns NULL) until reset with -1. Lets tests
+ * prove that each core operation either succeeds or leaves state intact. */
+void HostShim_FailAllocAfter(int n);
 
 #endif /* HOSTSHIM_H */

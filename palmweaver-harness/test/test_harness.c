@@ -1,10 +1,8 @@
 /*
- * test_harness.c - Sanity suites for the harness itself (shim, fake edit,
- * memfile). These pin down the modeled CE semantics so a future change to
- * the harness that drifts from the EDIT/file contract fails loudly.
+ * test_harness.c - Sanity suites for the harness itself (shim, memfile).
+ * These pin down the modeled semantics so harness drift fails loudly.
  */
 #include "check.h"
-#include "fakeedit.h"
 #include "memfile.h"
 
 void suite_shim(void)
@@ -25,54 +23,6 @@ void suite_shim(void)
 
     /* L"" literals must be UTF-16 code units under -fshort-wchar. */
     CHECK_EQ_INT((int)(L"\x00E9"[0]), 0x00E9);
-}
-
-void suite_fakeedit(void)
-{
-    HWND h = FakeEdit_Create();
-    DWORD s, e;
-    int is, ie;
-
-    CHECK_EQ_INT(GetWindowTextLengthW(h), 0);
-
-    /* SetWindowText resets selection. */
-    SetWindowTextW(h, L"hello world");
-    CHECK_EQ_INT(GetWindowTextLengthW(h), 11);
-    FakeEdit_GetSel(h, &is, &ie);
-    CHECK_EQ_INT(is, 0);
-    CHECK_EQ_INT(ie, 0);
-
-    /* EM_SETSEL clamps; lParam -1 means to-end. */
-    SendMessageW(h, EM_SETSEL, 6, (LPARAM)-1);
-    SendMessageW(h, EM_GETSEL, (WPARAM)&s, (LPARAM)&e);
-    CHECK_EQ_INT((int)s, 6);
-    CHECK_EQ_INT((int)e, 11);
-    SendMessageW(h, EM_SETSEL, 0, 9999);
-    SendMessageW(h, EM_GETSEL, (WPARAM)&s, (LPARAM)&e);
-    CHECK_EQ_INT((int)e, 11);
-
-    /* EM_REPLACESEL replaces selection, caret lands after insertion. */
-    SendMessageW(h, EM_SETSEL, 6, 11);
-    SendMessageW(h, EM_REPLACESEL, TRUE, (LPARAM)L"there");
-    CHECK_EQ_WSTR(FakeEdit_Text(h), L"hello there");
-    FakeEdit_GetSel(h, &is, &ie);
-    CHECK_EQ_INT(is, 11);
-    CHECK_EQ_INT(ie, 11);
-
-    /* Empty replacement = deletion. */
-    SendMessageW(h, EM_SETSEL, 5, 11);
-    SendMessageW(h, EM_REPLACESEL, TRUE, (LPARAM)L"");
-    CHECK_EQ_WSTR(FakeEdit_Text(h), L"hello");
-
-    /* GetWindowTextW truncates with NUL like the real API. */
-    {
-        wchar_t small[4];
-        int n = GetWindowTextW(h, small, 4);
-        CHECK_EQ_INT(n, 3);
-        CHECK_EQ_WSTR(small, L"hel");
-    }
-
-    FakeEdit_Destroy(h);
 }
 
 void suite_memfile(void)

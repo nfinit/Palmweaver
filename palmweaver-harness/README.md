@@ -1,110 +1,70 @@
 # Palmweaver Host Test Harness
 
-Host-side (Linux/desktop) build-and-test environment for the Palmweaver
-portable core. Companion to `palmweaver-refactor-handoff.md` Section 5.
+Builds and tests Palmweaver's portable core on Linux, in seconds, under
+AddressSanitizer and UBSan. The CE device and emulator are reserved for
+UI and platform behavior.
 
-The premise: the deploy/test cycle to CE hardware (or the NT4/eVC emulator)
-is the velocity bottleneck for both CE projects. The portable core modules
-depend on a tiny Win32 surface, so they can build and run on `cascade` (or
-any Linux box) in seconds — which is where the page-boundary, undo-rebase,
-and encoding logic gets verified. Device testing is reserved for UI glue.
-
-**Status: verified green.** 77 checks across 9 suites, running the real,
-byte-identical project `undo.c` (the only diff in `undo.h` is one include
-line) under AddressSanitizer + UBSan, strict `-std=c90 -pedantic -Werror`,
-and `-fshort-wchar`.
+The core is compiled **in place** from `../src/palmweaver/` (no copies),
+with the same flags discipline the CE build needs: `-std=c90 -pedantic
+-Werror` and 16-bit `wchar_t`.
 
 ## Quick start
 
-    make test           # build + run, sanitizers on (default)
-    make test SAN=      # without sanitizers
-    make wincheck       # compile core against real Win32 headers (mingw-w64)
+    make test        # build + run, sanitizers on (default)
+    make test SAN=   # without sanitizers (run `make clean` when switching)
+    make wincheck    # compile the core against real Win32 headers (mingw-w64)
+    make appcheck    # compile EVERY src/palmweaver/*.c against Win32 headers
     make clean
 
-Exit code is nonzero on any failure — loopable by agents, usable as a git
-hook.
+Exit code is nonzero on any failure.
 
-On AlmaLinux 9:
+Setup on AlmaLinux 9:
 
-    dnf install gcc make libasan libubsan      # test build
-    dnf install epel-release mingw64-gcc       # optional, for wincheck
-
-All objects/binaries land under `build/` and `bin/`, never inside `src/` —
-so the NT4 VM's overwrite-src-from-the-share ritual never picks up host
-build artifacts, and the VM never sees `host/`, `test/`, or the Makefile
-at all (they live outside `src/`).
+    sudo dnf install gcc make libasan libubsan
+    sudo dnf --enablerepo=crb install mingw32-gcc mingw64-gcc   # wincheck/appcheck
 
 ## Layout
 
-    src/core/   Portable core modules + pwport.h (the platform seam).
-                undo.c is byte-identical to the project copy; undo.h's
-                include of <windows.h> becomes "pwport.h" (upstream this).
-    host/       hostshim.{h,c}  - the Win32 whitelist (types, LocalAlloc,
-                                  lstr*, message routing, file API, MB2WC)
-                fakeedit.{h,c}  - minimal in-memory EDIT control model
-                memfile.{h,c}   - in-memory HANDLEs for the file API
-    test/       check.h + suites + main.c runner
-    Makefile
+    ../src/palmweaver/   The real sources. Core modules are listed in
+                         CORE_NAMES in the Makefile; app/UI files are
+                         only compile-checked by `make appcheck`.
+    host/hostshim.{h,c}  The Win32 whitelist the core may use: types,
+                         LocalAlloc/LocalFree, lstr*W, file I/O on
+                         memory files, CP_ACP conversions.
+    host/memfile.{h,c}   In-memory HANDLEs for ReadFile/WriteFile.
+    test/                check.h (counting asserts), testutil.{h,c},
+                         one test_*.c per module, main.c runner.
+    wincheck/cecompat.h  CE-only declarations for `make appcheck`.
 
-## The three load-bearing rules
+## Rules
 
-1. **`-fshort-wchar` is mandatory.** CE wchar_t is 16-bit UTF-16; Linux
-   default is 32-bit. A guard typedef in hostshim.h makes a wrong build
-   fail at compile time ("size of array ... is negative"). Consequence:
-   never call glibc wide functions (wcslen, %ls printing) anywhere in the
-   host build — the shim provides lstr*, and check.h provides pw_narrow()
-   for diagnostics.
+1. **`-fshort-wchar` is mandatory.** CE `wchar_t` is 16-bit. A guard in
+   hostshim.h fails the build otherwise. Never call glibc wide functions
+   (`wcslen`, `%ls`) in the host build; use `pw_narrow()` for messages.
+2. **The shim is a whitelist.** If the host build breaks after a core
+   change, a Win32 dependency leaked into the core: move it to the app
+   layer or extend the shim deliberately, with a CE-fidelity note.
+3. **Every allocation can fail.** `HostShim_FailAllocAfter(n)` makes the
+   (n+1)th LocalAlloc fail. Tests use it to prove each operation either
+   succeeds or leaves state unchanged.
+4. **Randomized tests compare against simple models.** doc, history,
+   search and layout each have a `*_random` suite: thousands of seeded
+   operations checked against a plain array, snapshots, brute force, or
+   invariants. The seed is fixed, so a failure reproduces exactly.
 
-2. **The shim is a whitelist, not a compatibility layer.** Portable core
-   code may use exactly the APIs hostshim.h declares. If the host build
-   breaks after a change, a Win32 dependency leaked into the core — route
-   it through the app layer, or extend the shim deliberately with a
-   documented CE-fidelity note. This makes the host build a free
-   architectural linter on every commit. (Deliberately absent: wsprintfW
-   and MessageBoxW. Core modules return error codes; the app layer
-   formats and displays. fileio extraction note: GetLoadFileSizeGuarded's
-   MessageBox must be lifted to the caller during Phase 1.)
+## Known divergences from CE
 
-3. **The fake edit stays minimal.** It models only EM_GETSEL / EM_SETSEL /
-   EM_REPLACESEL / EM_SCROLLCARET plus the GetWindowText* family, with
-   semantics pinned by suite_fakeedit. Any other message aborts with a
-   named error. Line-layout behavior (EM_LINEINDEX over wrapped visual
-   lines, EM_GETLINE) is deliberately NOT modeled — that stays in the
-   on-device test column. Resist filling in messages "to be helpful";
-   half-modeled CE quirks are worse than loud gaps.
+- `lstrcmpiW` folds ASCII only.
+- CP_ACP is modeled as Latin-1 identity or a synthetic DBCS
+  (`HostShim_SetAcpMode`). Real device code pages differ; what is tested is
+  the chunking and carry logic, not the mapping. On desktop Windows,
+  MultiByteToWideChar does not fail on a split double-byte char, so the
+  carry path is only proven against the model (see NOTES).
+- WideCharToMultiByte's default-char arguments must be NULL. The core
+  detects lossy conversion by converting back instead.
 
-## What the suites demonstrate
+## Test corpus
 
-- `suite_shim` / `suite_fakeedit` / `suite_memfile` — harness sanity;
-  pins the modeled EDIT and file semantics so harness drift fails loudly.
-  Includes the fake-DBCS ACP mode (split lead byte fails the conversion),
-  which is what the core's carry-byte retry path exists to handle.
-- `suite_undo_*` — real project code under scenario test: typing
-  coalescing, grouped replace atomicity, redo invalidation, and
-  **suite_undo_page_shift**: the executable model of the 2026-03-07
-  CODE_REVIEW bug class (record in one page window, window slides,
-  Undo_ShiftPositions rebases, playback lands correctly).
-
-## Test-corpus convention
-
-Embed corpora as C byte arrays in test files (see test_harness.c) and feed
-them through MemFile_OpenRead. No file-path dependencies; the binary is
-self-contained. MemFile_SetMaxRead forces short reads so encoding
-sequences and DBCS pairs can be placed exactly on read-chunk boundaries
-without constructing 4 KB inputs.
-
-## Next steps (tracked in the handoff doc)
-
-1. Phase 1: extract fileio.c + search.c into src/core; add the encoding
-   round-trip and search suites (handoff Section 5, scenarios 1, 2, 7).
-2. Phase 2: document.c lands here first, with the page-window and
-   line-index suites (scenarios 3-6), before any palmweaver.c surgery.
-3. Sanitizer dividend: `-fsanitize=address,undefined` is already on;
-   page-boundary off-by-ones become immediate named failures instead of
-   delayed CE corruption. When fileio.c lands, add a libFuzzer target for
-   ReadFileToUnicodeScratch (the BOM-less heuristic residual risk from
-   CODE_REVIEW retires overnight on the RTX-3080 box's idle CPU).
-4. `make wincheck` (mingw-w64 cross-compile, no Microsoft tooling needed)
-   before the Phase 3 flip, as a semantics cross-check against real Win32
-   headers; verified working. The eVC build in the NT4 VM remains the
-   authoritative Windows/CE check, as it always was.
+Most corpora are built in the test files. `suite_text_examples` also loads
+every file in `../examples/` and requires a byte-exact save, skipping
+quietly if the folder is missing.

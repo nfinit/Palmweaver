@@ -1,6 +1,6 @@
 /*
  * main.c - Test runner. Returns nonzero on any failure so `make test`
- * works as an agent loop target and as a git hook on cascade.
+ * works as an agent loop target and as a git hook.
  */
 #include "check.h"
 
@@ -20,31 +20,66 @@ void pw_narrow(const wchar_t *w, char *out, int outMax)
     out[i] = 0;
 }
 
-/* Harness sanity suites */
+/* Harness sanity */
 void suite_shim(void);
-void suite_fakeedit(void);
 void suite_memfile(void);
-
-/* Core module suites */
-void suite_undo_basic(void);
-void suite_undo_delete(void);
-void suite_undo_group_replace(void);
-void suite_undo_redo_invalidation(void);
-void suite_undo_page_shift(void);
-void suite_undo_clamped_playback(void);
+/* Core */
+void suite_util(void);
+void suite_doc_basic(void);
+void suite_doc_adopt(void);
+void suite_doc_oom(void);
+void suite_doc_random(void);
+void suite_hist_merge(void);
+void suite_hist_group(void);
+void suite_hist_saved(void);
+void suite_hist_limits(void);
+void suite_hist_oom(void);
+void suite_hist_random(void);
+void suite_text_sniff(void);
+void suite_text_load(void);
+void suite_text_badutf8(void);
+void suite_text_save(void);
+void suite_text_boundaries(void);
+void suite_text_failures(void);
+void suite_text_roundtrip(void);
+void suite_text_examples(void);
+void suite_search_find(void);
+void suite_search_replace(void);
+void suite_search_random(void);
+void suite_layout_wrap(void);
+void suite_layout_caret(void);
+void suite_layout_random(void);
 
 int main(void)
 {
     RUN_SUITE(suite_shim);
-    RUN_SUITE(suite_fakeedit);
     RUN_SUITE(suite_memfile);
 
-    RUN_SUITE(suite_undo_basic);
-    RUN_SUITE(suite_undo_delete);
-    RUN_SUITE(suite_undo_group_replace);
-    RUN_SUITE(suite_undo_redo_invalidation);
-    RUN_SUITE(suite_undo_page_shift);
-    RUN_SUITE(suite_undo_clamped_playback);
+    RUN_SUITE(suite_util);
+    RUN_SUITE(suite_doc_basic);
+    RUN_SUITE(suite_doc_adopt);
+    RUN_SUITE(suite_doc_oom);
+    RUN_SUITE(suite_doc_random);
+    RUN_SUITE(suite_hist_merge);
+    RUN_SUITE(suite_hist_group);
+    RUN_SUITE(suite_hist_saved);
+    RUN_SUITE(suite_hist_limits);
+    RUN_SUITE(suite_hist_oom);
+    RUN_SUITE(suite_hist_random);
+    RUN_SUITE(suite_text_sniff);
+    RUN_SUITE(suite_text_load);
+    RUN_SUITE(suite_text_badutf8);
+    RUN_SUITE(suite_text_save);
+    RUN_SUITE(suite_text_boundaries);
+    RUN_SUITE(suite_text_failures);
+    RUN_SUITE(suite_text_roundtrip);
+    RUN_SUITE(suite_text_examples);
+    RUN_SUITE(suite_search_find);
+    RUN_SUITE(suite_search_replace);
+    RUN_SUITE(suite_search_random);
+    RUN_SUITE(suite_layout_wrap);
+    RUN_SUITE(suite_layout_caret);
+    RUN_SUITE(suite_layout_random);
 
     fprintf(stderr, "\n%d checks, %d failures\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

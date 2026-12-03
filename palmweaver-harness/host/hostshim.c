@@ -4,7 +4,6 @@
  * Host-only file: free to use the C library. Core code never sees this.
  */
 #include "hostshim.h"
-#include "fakeedit.h"
 #include "memfile.h"
 
 #include <stdio.h>
@@ -13,8 +12,14 @@
 
 /* ---- Local memory ---- */
 
+static int g_allocBudget = -1; /* -1 = unlimited */
+
+void HostShim_FailAllocAfter(int n) { g_allocBudget = n; }
+
 HLOCAL LocalAlloc(UINT flags, size_t bytes)
 {
+    if (g_allocBudget == 0) return NULL;
+    if (g_allocBudget > 0) g_allocBudget--;
     if (bytes == 0) bytes = 1;
     if (flags & LMEM_ZEROINIT) return calloc(1, bytes);
     return malloc(bytes);
@@ -66,33 +71,6 @@ wchar_t *lstrcpyW(wchar_t *dst, const wchar_t *src)
     wchar_t *d = dst;
     while ((*d++ = *src++) != 0) { /* copy */ }
     return dst;
-}
-
-/* ---- Window/edit routing ----
- * All HWNDs in the host build are fake edit controls. FakeEdit_*
- * functions validate a magic field and abort on mismatch, so a stray
- * memfile HANDLE or garbage pointer fails loudly instead of corrupting.
- */
-
-LRESULT SendMessageW(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
-{
-    return FakeEdit_SendMessage(hwnd, msg, wParam, lParam);
-}
-
-int GetWindowTextLengthW(HWND hwnd)
-{
-    return FakeEdit_Len(hwnd);
-}
-
-int GetWindowTextW(HWND hwnd, wchar_t *buf, int maxChars)
-{
-    return FakeEdit_GetText(hwnd, buf, maxChars);
-}
-
-BOOL SetWindowTextW(HWND hwnd, const wchar_t *text)
-{
-    FakeEdit_SetText(hwnd, text);
-    return TRUE;
 }
 
 /* ---- File API routing ---- */
@@ -193,6 +171,47 @@ int MultiByteToWideChar(UINT codePage, DWORD flags, const char *mb,
             i++;
         } else {
             wc[out++] = (wchar_t)u[i];
+        }
+    }
+    return out;
+}
+
+/*
+ * Inverse of the decode model above. Unmappable characters become '?'
+ * (the default char), exactly what the core's round-trip check must catch.
+ */
+int WideCharToMultiByte(UINT codePage, DWORD flags, const wchar_t *wc,
+                        int cchWideChar, char *mb, int cbMultiByte,
+                        const char *defaultChar, BOOL *usedDefaultChar)
+{
+    int i, out = 0, need;
+    unsigned int c;
+
+    (void)flags;
+    if (codePage != CP_ACP) {
+        fprintf(stderr, "hostshim: codepage %u not whitelisted\n",
+                (unsigned)codePage);
+        abort();
+    }
+    if (defaultChar || usedDefaultChar) {
+        fprintf(stderr, "hostshim: WideCharToMultiByte default-char args "
+                        "not whitelisted (unverified on CE)\n");
+        abort();
+    }
+    if (!wc || cchWideChar < 0) return 0;
+
+    for (i = 0; i < cchWideChar; i++) {
+        c = (unsigned int)wc[i];
+        need = (g_acpMode == PW_ACP_FAKEDBCS && c >= 0x3000 && c < 0x4000) ? 2 : 1;
+        if (cbMultiByte == 0) { out += need; continue; }
+        if (!mb || out + need > cbMultiByte) return 0;
+        if (need == 2) {
+            mb[out++] = (char)(0x80 + ((c - 0x3000) >> 7));
+            mb[out++] = (char)(c & 0x7F);   /* decode keeps only 7 bits */
+        } else if (c <= 0xFF && !(g_acpMode == PW_ACP_FAKEDBCS && c >= 0x81 && c <= 0x9F)) {
+            mb[out++] = (char)c;
+        } else {
+            mb[out++] = '?';
         }
     }
     return out;
