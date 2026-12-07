@@ -72,6 +72,10 @@ void View_SetTiming(int on);
  * it off; whole documents up to 3x, at most 48000). Default 16000. */
 void View_SetSliceSize(int targetWrap);
 
+/* Diagnostics: turn off the control's painting while a slice loads, then
+ * repaint once (default on). Off shows each step of the load. */
+void View_SetFreeze(int on);
+
 /* Parent forwards EN_CHANGE from the control here. */
 void View_OnEditChange(void);
 

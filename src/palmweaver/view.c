@@ -84,6 +84,8 @@ static struct {
     DWORD loadMs;         /* the last slice load, WM_SETTEXT included */
     DWORD loadSetMs;      /* ... of which WM_SETTEXT */
     DWORD loadPosMs;      /* ... of which placing the caret and scrolling */
+    DWORD loadPaintMs;    /* ... of which painting the result */
+    int freeze;           /* WM_SETREDRAW off during loads (Diagnostics) */
     int loadChars;
     int synced;           /* a control->doc sync happened in this message */
     DWORD tRead, tDiff, tEdit, tView, tApp;   /* ms per phase, this message */
@@ -220,6 +222,13 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
         return;
     }
 
+    /*
+     * Owner, 0.4.0.15: the text "lurches" a few lines when a slice loads.
+     * Likely cause: the control paints the new text from its top before
+     * the scroll below puts it back in place. With freeze on, the control
+     * doesn't paint until the load is done, then repaints once.
+     */
+    if (V.freeze) Ctl(WM_SETREDRAW, FALSE, 0);
     t = GetTickCount();
     V.selfEdit++;
     Ctl(WM_SETTEXT, 0, (LPARAM)V.buf);
@@ -240,6 +249,13 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
         Ctl(EM_SCROLLCARET, 0, 0);
     }
     V.loadPosMs = GetTickCount() - t;
+    t = GetTickCount();
+    if (V.freeze) {
+        Ctl(WM_SETREDRAW, TRUE, 0);
+        InvalidateRect(V.hwnd, NULL, TRUE);
+    }
+    UpdateWindow(V.hwnd);   /* paint now, so the timing includes it */
+    V.loadPaintMs = GetTickCount() - t;
     V.loads++;
     V.loadMs = GetTickCount() - t0;
     V.loadChars = Slice_CtlLength(V.doc, &V.sl);
@@ -524,7 +540,8 @@ static void ResetPhases(void)
  *   vw    view upkeep: slice edges and loads, scrollbar (line queries)
  *   ui    the app's hooks: title and status bar
  * The last slice load (ms / control chars, then st = WM_SETTEXT and
- * ps = placing the caret and scrolling, both included in ms) stays on the
+ * ps = placing the caret and scrolling, pt = painting, all included in ms)
+ * stays on the
  * end, so a load isn't lost when the next key overwrites the message.
  */
 static void ReportTiming(DWORD ctlMs, int loadsBefore)
@@ -539,8 +556,8 @@ static void ReportTiming(DWORD ctlMs, int loadsBefore)
               ctlMs, V.tRead, V.tDiff, V.tEdit, V.tView, V.tApp);
     if (V.loads > 0) {
         wchar_t l[64];
-        wsprintfW(l, L"|load %lu/%d%s st %lu ps %lu", V.loadMs, V.loadChars,
-                  loaded ? L"*" : L"", V.loadSetMs, V.loadPosMs);
+        wsprintfW(l, L"|load %lu/%d%s st %lu ps %lu pt %lu", V.loadMs, V.loadChars,
+                  loaded ? L"*" : L"", V.loadSetMs, V.loadPosMs, V.loadPaintMs);
         Pw_StrAppend(m, 112, l);
     }
     V.hooks.message(m);
@@ -802,6 +819,7 @@ int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
     V.tracking = 0;
     V.trackLine = -1;
     V.timing = 0;
+    V.freeze = 1;
     V.loads = 0;
     SetSizes(VIEW_TARGET_WRAP);
     if (hooks) V.hooks = *hooks;
@@ -931,6 +949,11 @@ int View_OnScroll(WPARAM wp, LPARAM lp)
 void View_SetTiming(int on)
 {
     V.timing = on;
+}
+
+void View_SetFreeze(int on)
+{
+    V.freeze = on;
 }
 
 void View_SetSliceSize(int targetWrap)

@@ -55,6 +55,7 @@ static struct {
     int showStatus;
     int timing;               /* View > Diagnostics > Show Timing */
     int sliceCmd;             /* IDM_VIEW_SLICE_* checked */
+    int freeze;               /* View > Diagnostics > Freeze Redraw While Loading */
     wchar_t msg[MSG_CHARS];   /* temporary status message, "" = none */
     int msgSelStart;          /* selection when it was shown: moving it */
     int msgSelEnd;            /*   clears the message */
@@ -474,6 +475,7 @@ static HMENU BuildMenu(void)
         AppendMenuW(slice, MF_STRING, IDM_VIEW_SLICE_M, L"&Medium (8K)");
         AppendMenuW(slice, MF_STRING, IDM_VIEW_SLICE_S, L"&Small (4K)");
         AppendMenuW(diag, MF_STRING, IDM_VIEW_TIMING, L"Show &Timing");
+        AppendMenuW(diag, MF_STRING, IDM_VIEW_FREEZE, L"&Freeze Redraw While Loading");
         AppendMenuW(diag, MF_POPUP, (UINT)slice, L"&Slice Size");
         AppendMenuW(view, MF_SEPARATOR, 0, NULL);
         AppendMenuW(view, MF_POPUP, (UINT)diag, L"&Diagnostics");
@@ -501,6 +503,7 @@ static void MenuState(void)
     CheckMenuItem(m, IDM_VIEW_WORDWRAP, MF_BYCOMMAND | (A.wrap ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_STATUSBAR, MF_BYCOMMAND | (A.showStatus ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_TIMING, MF_BYCOMMAND | (A.timing ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_VIEW_FREEZE, MF_BYCOMMAND | (A.freeze ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_SLICE_L, MF_BYCOMMAND | (A.sliceCmd == IDM_VIEW_SLICE_L ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_SLICE_M, MF_BYCOMMAND | (A.sliceCmd == IDM_VIEW_SLICE_M ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_SLICE_S, MF_BYCOMMAND | (A.sliceCmd == IDM_VIEW_SLICE_S ? MF_CHECKED : MF_UNCHECKED));
@@ -587,6 +590,11 @@ static void Command(int id)
         Layout();   /* the readout gets a wider status part */
         SetMsg(A.timing ? L"Timing on: slow or editing actions report their ms here"
                         : L"Timing off");
+        break;
+
+    case IDM_VIEW_FREEZE:
+        A.freeze = !A.freeze;
+        View_SetFreeze(A.freeze);
         break;
 
     case IDM_VIEW_SLICE_L:
@@ -713,6 +721,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     A.wrap = 1;
     A.showStatus = 1;
     A.sliceCmd = IDM_VIEW_SLICE_S;   /* = VIEW_TARGET_WRAP */
+    A.freeze = 1;                    /* = the view's default */
     A.encoding = PW_ENC_UTF16LE;
     A.newline = PW_NL_CRLF;
     A.lastDirty = -1;
