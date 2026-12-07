@@ -517,12 +517,27 @@ static int ScrollToLine(int line, int allowReslice)
     return 1;
 }
 
+/* With timing on: the last slice load, appended to a status message.
+ * `loaded` marks one that happened during this message. */
+static void AppendLoad(wchar_t *m, int cap, int loaded)
+{
+    wchar_t l[64];
+
+    if (!V.timing || V.loads == 0) return;
+    wsprintfW(l, L"|load %lu/%d%s st %lu ps %lu pt %lu", V.loadMs, V.loadChars,
+              loaded ? L"*" : L"", V.loadSetMs, V.loadPosMs, V.loadPaintMs);
+    Pw_StrAppend(m, cap, l);
+}
+
+/* "Line x of y" while dragging the thumb. Carries the load figures when
+ * timing is on, or the drag would hide them (owner, 0.4.0.16). */
 static void TrackMessage(int line)
 {
-    wchar_t m[64];
+    wchar_t m[112];
 
     if (!V.hooks.message) return;
     wsprintfW(m, L"Line %d of %d", line + 1, Doc_LineCount(V.doc));
+    AppendLoad(m, 112, 0);
     V.hooks.message(m);
 }
 
@@ -554,12 +569,7 @@ static void ReportTiming(DWORD ctlMs, int loadsBefore)
     if (!V.synced && !loaded && ctlMs + ours < VIEW_TIMING_MIN_MS) return;
     wsprintfW(m, L"EDIT %lu|rd %lu df %lu ed %lu vw %lu ui %lu",
               ctlMs, V.tRead, V.tDiff, V.tEdit, V.tView, V.tApp);
-    if (V.loads > 0) {
-        wchar_t l[64];
-        wsprintfW(l, L"|load %lu/%d%s st %lu ps %lu pt %lu", V.loadMs, V.loadChars,
-                  loaded ? L"*" : L"", V.loadSetMs, V.loadPosMs, V.loadPaintMs);
-        Pw_StrAppend(m, 112, l);
-    }
+    AppendLoad(m, 112, loaded);
     V.hooks.message(m);
 }
 
