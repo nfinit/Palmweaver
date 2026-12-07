@@ -9,6 +9,7 @@
 #include <windows.h>
 #include "main.h"
 #include "filepicker.h"
+#include "pwutil.h"   /* Pw_StrCopy/Pw_StrAppend (were private copies here) */
 
 /* Default directory for file operations */
 static const wchar_t *g_defaultDir = L"\\My Documents";
@@ -82,57 +83,19 @@ static int PumpOne(MSG *msg)
 ** Bounded string/path helpers
 **============================================================================*/
 
-static int CopyStringBounded(wchar_t *dst, int dstChars, const wchar_t *src)
-{
-    int i;
-
-    if (!dst || dstChars <= 0) return 0;
-    if (!src) {
-        dst[0] = 0;
-        return 1;
-    }
-
-    for (i = 0; i < dstChars - 1 && src[i]; i++) {
-        dst[i] = src[i];
-    }
-    dst[i] = 0;
-    return src[i] == 0;
-}
-
-static int AppendStringBounded(wchar_t *dst, int dstChars, const wchar_t *src)
-{
-    int pos;
-    int i;
-
-    if (!dst || dstChars <= 0) return 0;
-    pos = 0;
-    while (pos < dstChars && dst[pos]) pos++;
-    if (pos >= dstChars) {
-        dst[dstChars - 1] = 0;
-        return 0;
-    }
-    if (!src) return 1;
-
-    for (i = 0; pos < dstChars - 1 && src[i]; i++) {
-        dst[pos++] = src[i];
-    }
-    dst[pos] = 0;
-    return src[i] == 0;
-}
-
 static int JoinPathBounded(wchar_t *dst, int dstChars, const wchar_t *dir, const wchar_t *name)
 {
     if (!dst || dstChars <= 0) return 0;
     dst[0] = 0;
 
     if (!dir || !dir[0] || lstrcmpW(dir, L"\\") == 0) {
-        if (!CopyStringBounded(dst, dstChars, L"\\")) return 0;
-        return AppendStringBounded(dst, dstChars, name);
+        if (!Pw_StrCopy(dst, dstChars, L"\\")) return 0;
+        return Pw_StrAppend(dst, dstChars, name);
     }
 
-    if (!CopyStringBounded(dst, dstChars, dir)) return 0;
-    if (!AppendStringBounded(dst, dstChars, L"\\")) return 0;
-    return AppendStringBounded(dst, dstChars, name);
+    if (!Pw_StrCopy(dst, dstChars, dir)) return 0;
+    if (!Pw_StrAppend(dst, dstChars, L"\\")) return 0;
+    return Pw_StrAppend(dst, dstChars, name);
 }
 
 static int BuildFindPatternBounded(wchar_t *dst, int dstChars, const wchar_t *dir, const wchar_t *ext)
@@ -140,10 +103,10 @@ static int BuildFindPatternBounded(wchar_t *dst, int dstChars, const wchar_t *di
     wchar_t wildcard[40];
 
     if (ext && ext[0]) {
-        if (!CopyStringBounded(wildcard, 40, L"*.")) return 0;
-        if (!AppendStringBounded(wildcard, 40, ext)) return 0;
+        if (!Pw_StrCopy(wildcard, 40, L"*.")) return 0;
+        if (!Pw_StrAppend(wildcard, 40, ext)) return 0;
     } else {
-        if (!CopyStringBounded(wildcard, 40, L"*.*")) return 0;
+        if (!Pw_StrCopy(wildcard, 40, L"*.*")) return 0;
     }
 
     return JoinPathBounded(dst, dstChars, dir, wildcard);
@@ -152,8 +115,8 @@ static int BuildFindPatternBounded(wchar_t *dst, int dstChars, const wchar_t *di
 static int AppendExtBounded(wchar_t *path, int pathChars, const wchar_t *ext)
 {
     if (!ext || !ext[0]) return 1;
-    if (!AppendStringBounded(path, pathChars, L".")) return 0;
-    return AppendStringBounded(path, pathChars, ext);
+    if (!Pw_StrAppend(path, pathChars, L".")) return 0;
+    return Pw_StrAppend(path, pathChars, ext);
 }
 
 static void ShowPathTooLong(void)
@@ -409,8 +372,8 @@ static void SortAndAdd(wchar_t *entries, int count, int bracket)
         if (bracket) {
             wchar_t item[PICKER_ITEM_CHARS];
             item[0] = L'[';
-            if (!CopyStringBounded(item + 1, PICKER_ITEM_CHARS - 1, cur) ||
-                    !AppendStringBounded(item, PICKER_ITEM_CHARS, L"]")) {
+            if (!Pw_StrCopy(item + 1, PICKER_ITEM_CHARS - 1, cur) ||
+                    !Pw_StrAppend(item, PICKER_ITEM_CHARS, L"]")) {
                 continue;
             }
             SendMessageW(g_hwndList, LB_ADDSTRING, 0, (LPARAM)item);
@@ -533,7 +496,7 @@ static void OnItemActivate(void)
             p = g_pickerDir + lstrlenW(g_pickerDir) - 1;
             while (p > g_pickerDir && *p != L'\\') p--;
             if (p == g_pickerDir) {
-                CopyStringBounded(g_pickerDir, MAX_PATH, L"\\");
+                Pw_StrCopy(g_pickerDir, MAX_PATH, L"\\");
             } else {
                 *p = 0;
             }
@@ -553,7 +516,7 @@ static void OnItemActivate(void)
                 ShowPathTooLong();
                 return;
             }
-            CopyStringBounded(g_pickerDir, MAX_PATH, newPath);
+            Pw_StrCopy(g_pickerDir, MAX_PATH, newPath);
         }
         PopulateFileList();
     } else {
@@ -851,7 +814,7 @@ static LRESULT CALLBACK PickerListProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
                 wchar_t *p = g_pickerDir + lstrlenW(g_pickerDir) - 1;
                 while (p > g_pickerDir && *p != L'\\') p--;
                 if (p == g_pickerDir) {
-                    CopyStringBounded(g_pickerDir, MAX_PATH, L"\\");
+                    Pw_StrCopy(g_pickerDir, MAX_PATH, L"\\");
                 } else {
                     *p = 0;
                 }
@@ -1015,17 +978,17 @@ int FilePicker(HWND hwndOwner, wchar_t *filePath, int maxPath,
 
     /* Use last directory if available, otherwise default directory, otherwise root */
     if (g_lastDir[0]) {
-        CopyStringBounded(g_pickerDir, MAX_PATH, g_lastDir);
+        Pw_StrCopy(g_pickerDir, MAX_PATH, g_lastDir);
     } else if (initialDir && initialDir[0]) {
-        if (!CopyStringBounded(g_pickerDir, MAX_PATH, initialDir)) {
-            CopyStringBounded(g_pickerDir, MAX_PATH, L"\\");
+        if (!Pw_StrCopy(g_pickerDir, MAX_PATH, initialDir)) {
+            Pw_StrCopy(g_pickerDir, MAX_PATH, L"\\");
         }
     } else {
         DWORD attr = GetFileAttributesW(g_defaultDir);
         if (attr != 0xFFFFFFFF && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
-            CopyStringBounded(g_pickerDir, MAX_PATH, g_defaultDir);
+            Pw_StrCopy(g_pickerDir, MAX_PATH, g_defaultDir);
         } else {
-            CopyStringBounded(g_pickerDir, MAX_PATH, L"\\");
+            Pw_StrCopy(g_pickerDir, MAX_PATH, L"\\");
         }
     }
 
@@ -1037,9 +1000,9 @@ int FilePicker(HWND hwndOwner, wchar_t *filePath, int maxPath,
             /* Try default directory */
             attr = GetFileAttributesW(g_defaultDir);
             if (attr != 0xFFFFFFFF && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
-                CopyStringBounded(g_pickerDir, MAX_PATH, g_defaultDir);
+                Pw_StrCopy(g_pickerDir, MAX_PATH, g_defaultDir);
             } else {
-                CopyStringBounded(g_pickerDir, MAX_PATH, L"\\");
+                Pw_StrCopy(g_pickerDir, MAX_PATH, L"\\");
             }
         }
     }
@@ -1052,7 +1015,7 @@ int FilePicker(HWND hwndOwner, wchar_t *filePath, int maxPath,
             if (*p == L'\\') fn = p + 1;
             p++;
         }
-        CopyStringBounded(g_pickerResult, MAX_PATH, fn);
+        Pw_StrCopy(g_pickerResult, MAX_PATH, fn);
     }
 
     /* Register window class once */
@@ -1134,12 +1097,12 @@ int FilePicker(HWND hwndOwner, wchar_t *filePath, int maxPath,
     SetForegroundWindow(hwndOwner);
 
     if (g_pickerOK && g_pickerResult[0]) {
-        if (!CopyStringBounded(filePath, maxPath, g_pickerResult)) {
+        if (!Pw_StrCopy(filePath, maxPath, g_pickerResult)) {
             ShowPathTooLong();
             return 0;
         }
         /* Remember directory for session */
-        CopyStringBounded(g_lastDir, MAX_PATH, g_pickerDir);
+        Pw_StrCopy(g_lastDir, MAX_PATH, g_pickerDir);
         return 1;
     }
     return 0;
@@ -1164,6 +1127,6 @@ void FilePickerGetLastDir(wchar_t *buf, int maxLen)
 void FilePickerSetLastDir(const wchar_t *dir)
 {
     if (dir && dir[0]) {
-        CopyStringBounded(g_lastDir, MAX_PATH, dir);
+        Pw_StrCopy(g_lastDir, MAX_PATH, dir);
     }
 }

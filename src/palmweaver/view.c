@@ -123,6 +123,24 @@ static int CtlToDoc(int ctl)
     return Slice_CtlToDoc(V.doc, &V.sl, ctl);
 }
 
+/* The selection in document positions. */
+static void GetDocSel(int *s, int *e)
+{
+    GetCtlSel(s, e);
+    *s = CtlToDoc(*s);
+    *e = CtlToDoc(*e);
+}
+
+static void NotifyCaret(void)
+{
+    if (V.hooks.caretMoved) V.hooks.caretMoved();
+}
+
+static void NotifyText(void)
+{
+    if (V.hooks.textChanged) V.hooks.textChanged();
+}
+
 static int Clamp(int v, int lo, int hi)
 {
     return v < lo ? lo : (v > hi ? hi : v);
@@ -185,22 +203,46 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
     SyncScrollbar();
 }
 
+/*
+ * Load the slice around anchor with the selection [selS, selE] (row as in
+ * LoadSlice). If the selection doesn't fit in the new slice it is clamped
+ * to it, or with moveSel the caret goes to the anchor instead. That's the
+ * rule for scrolling, where the caret was left behind on purpose and a
+ * clamped slice edge would be off screen.
+ */
+static void LoadAround(int anchor, int selS, int selE, int row, int moveSel)
+{
+    PwSlice ns;
+
+    Slice_Choose(V.doc, anchor, Target(), VIEW_WHOLE_MAX, &ns);
+    if (moveSel && (selS < ns.start || selS > ns.end || selE < ns.start || selE > ns.end)) {
+        selS = selE = anchor;
+    }
+    LoadSlice(&ns, selS, selE, anchor, row);
+}
+
+/* Scrolling reached somewhere new: put `anchor` on the top row of a slice
+ * around it, keeping the selection if it still fits. */
+static void LoadAtTop(int anchor)
+{
+    int s, e;
+
+    GetDocSel(&s, &e);
+    LoadAround(anchor, s, e, 0, 1);
+}
+
 /* New slice around anchor, keeping anchor's screen row if it is visible. */
 static void Reslice(int anchor, int keepRow)
 {
-    PwSlice ns;
     int s, e, row = -1;
 
-    GetCtlSel(&s, &e);
-    s = CtlToDoc(s);
-    e = CtlToDoc(e);
+    GetDocSel(&s, &e);
     if (keepRow) {
         row = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)DocToCtl(anchor), 0) -
               (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
         if (row < 0 || row >= VisibleRows()) row = -1;
     }
-    Slice_Choose(V.doc, anchor, Target(), VIEW_WHOLE_MAX, &ns);
-    LoadSlice(&ns, s, e, anchor, row);
+    LoadAround(anchor, s, e, row, 0);
 }
 
 /* ---- control -> document ------------------------------------------ */
@@ -250,7 +292,7 @@ static void SyncFromControl(int hintCtl, int kind, int preS, int preE)
         LoadSlice(&V.sl, caret, caret, caret, row >= 0 ? row : -1);
     }
     if (Hist_TakeDropped(V.hist)) Problem(VIEW_PROBLEM_HISTDROP);
-    if (V.hooks.textChanged) V.hooks.textChanged();
+    NotifyText();
     if (Slice_CtlLength(V.doc, &V.sl) > VIEW_HARD_MAX) Reslice(caret, 1);
 }
 
@@ -280,8 +322,7 @@ static void SyncFromDoc(int selS, int selE)
         }
     }
     /* Outside the slice (or no memory for a partial update): rebuild. */
-    Slice_Choose(V.doc, selS, Target(), VIEW_WHOLE_MAX, &ns);
-    LoadSlice(&ns, selS, selE, selS, -1);
+    LoadAround(selS, selS, selE, -1, 0);
 }
 
 /* ---- slice edges ---------------------------------------------------- */
@@ -292,9 +333,7 @@ static void CheckEdges(void)
     int s, e, len = Doc_Length(V.doc), edge = Target() / VIEW_EDGE_DIV;
 
     if (V.sl.start == 0 && V.sl.end == len) return;
-    GetCtlSel(&s, &e);
-    s = CtlToDoc(s);
-    e = CtlToDoc(e);
+    GetDocSel(&s, &e);
     if (V.sl.start > 0 && s - V.sl.start < edge) Reslice(s, 1);
     else if (V.sl.end < len && V.sl.end - e < edge) Reslice(e, 1);
 }
@@ -311,18 +350,7 @@ static void CheckScroll(void)
     if ((V.sl.start > 0 && first == 0) ||
         (V.sl.end < len && first + VisibleRows() >= count)) {
         anchor = CtlToDoc((int)Ctl(EM_LINEINDEX, (WPARAM)first, 0));
-        {
-            PwSlice ns;
-            int s, e;
-            GetCtlSel(&s, &e);
-            s = CtlToDoc(s);
-            e = CtlToDoc(e);
-            Slice_Choose(V.doc, anchor, Target(), VIEW_WHOLE_MAX, &ns);
-            /* A caret left outside the new slice goes to the top visible
-             * line, not to a clamped slice edge off screen. */
-            if (s < ns.start || s > ns.end || e < ns.start || e > ns.end) s = e = anchor;
-            LoadSlice(&ns, s, e, anchor, 0);
-        }
+        LoadAtTop(anchor);
     }
 }
 
@@ -374,8 +402,7 @@ static void SyncScrollbar(void)
  * out below) a new slice is loaded around it. Returns 1 if it moved. */
 static int ScrollToLine(int line, int allowReslice)
 {
-    int p, first, vis, s, e, rowsLeft;
-    PwSlice ns;
+    int p, first, vis, rowsLeft;
 
     if (line < 0) line = 0;
     if (line >= Doc_LineCount(V.doc)) line = Doc_LineCount(V.doc) - 1;
@@ -391,14 +418,7 @@ static int ScrollToLine(int line, int allowReslice)
         }
     }
     if (!allowReslice) return 0;
-
-    GetCtlSel(&s, &e);
-    s = CtlToDoc(s);
-    e = CtlToDoc(e);
-    Slice_Choose(V.doc, p, Target(), VIEW_WHOLE_MAX, &ns);
-    /* A caret left outside the new slice goes to the top visible line. */
-    if (s < ns.start || s > ns.end || e < ns.start || e > ns.end) s = e = p;
-    LoadSlice(&ns, s, e, p, 0);
+    LoadAtTop(p);
     return 1;
 }
 
@@ -431,7 +451,7 @@ static void TrimWordSelection(void)
     if (de == ds || de == CtlToDoc(e)) return;
     Ctl(EM_SETSEL, (WPARAM)DocToCtl(ds), (LPARAM)DocToCtl(de));
     Hist_Seal(V.hist);
-    if (V.hooks.caretMoved) V.hooks.caretMoved();
+    NotifyCaret();
 }
 
 static int IsObserved(UINT msg)
@@ -496,7 +516,7 @@ static void AfterObserved(UINT msg)
     }
 
     SyncScrollbar();
-    if (V.hooks.caretMoved) V.hooks.caretMoved();
+    NotifyCaret();
 }
 
 static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -543,7 +563,7 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             V.scrolled = 0;
             CheckScroll();
             SyncScrollbar();
-            if (V.hooks.caretMoved) V.hooks.caretMoved();
+            NotifyCaret();
         } else if (msg == WM_TIMER || msg == WM_SIZE) {
             SyncScrollbar();   /* e.g. auto-scroll while selecting */
         }
@@ -744,7 +764,7 @@ int View_OnScroll(WPARAM wp, LPARAM lp)
     }
     V.sbPos = -1;   /* re-send: the stylus may have left the thumb elsewhere */
     SyncScrollbar();
-    if (V.hooks.caretMoved) V.hooks.caretMoved();
+    NotifyCaret();
     return 1;
 }
 
@@ -755,26 +775,20 @@ void View_Focus(void)
 
 void View_Reload(int caret)
 {
-    PwSlice ns;
-
     if (!V.hwnd) return;
     Ctl(EM_SETREADONLY, FALSE, 0);
-    Slice_Choose(V.doc, caret, Target(), VIEW_WHOLE_MAX, &ns);
-    LoadSlice(&ns, caret, caret, caret, -1);
-    if (V.hooks.caretMoved) V.hooks.caretMoved();
+    LoadAround(caret, caret, caret, -1, 0);
+    NotifyCaret();
 }
 
 int View_SetWrap(int wrap)
 {
     HWND old = V.hwnd;
     int s, e, top;
-    PwSlice ns;
 
     if (!old || wrap == V.wrap) return 1;
 
-    GetCtlSel(&s, &e);
-    s = CtlToDoc(s);
-    e = CtlToDoc(e);
+    GetDocSel(&s, &e);
     top = CtlToDoc((int)Ctl(EM_LINEINDEX, (WPARAM)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0), 0));
 
     /* Replace the control; sized first, then filled (0.3 lesson). */
@@ -785,8 +799,7 @@ int View_SetWrap(int wrap)
         V.wrap = !wrap;
         if (!MakeEdit()) return 0;
     }
-    Slice_Choose(V.doc, top, Target(), VIEW_WHOLE_MAX, &ns);
-    LoadSlice(&ns, s, e, top, 0);
+    LoadAround(top, s, e, 0, 0);
     SetFocus(V.hwnd);
     return V.wrap == wrap;
 }
@@ -795,29 +808,23 @@ void View_GetSel(int *start, int *end)
 {
     int s = 0, e = 0;
 
-    if (V.hwnd) {
-        GetCtlSel(&s, &e);
-        s = CtlToDoc(s);
-        e = CtlToDoc(e);
-    }
+    if (V.hwnd) GetDocSel(&s, &e);
     if (start) *start = s;
     if (end) *end = e;
 }
 
 void View_SetSel(int start, int end)
 {
-    PwSlice ns;
-
     if (!V.hwnd) return;
     if (start >= V.sl.start && end <= V.sl.end) {
         Ctl(EM_SETSEL, (WPARAM)DocToCtl(start), (LPARAM)DocToCtl(end));
         Ctl(EM_SCROLLCARET, 0, 0);
+        SyncScrollbar();
     } else {
-        Slice_Choose(V.doc, end, Target(), VIEW_WHOLE_MAX, &ns);
-        LoadSlice(&ns, start, end, end, -1);
+        LoadAround(end, start, end, -1, 0);
     }
     Hist_Seal(V.hist);
-    if (V.hooks.caretMoved) V.hooks.caretMoved();
+    NotifyCaret();
 }
 
 void View_OnEditChange(void)
@@ -829,37 +836,33 @@ void View_OnEditChange(void)
     }
     /* A change outside any message we watch: sync without hints. */
     SyncFromControl(-1, HIST_OTHER, -1, -1);
-    if (V.hooks.caretMoved) V.hooks.caretMoved();
+    NotifyCaret();
+}
+
+/* Undo or redo one step and mirror it into the control. */
+static int StepHistory(int redo)
+{
+    int s, e, st;
+
+    if (!V.hwnd) return 0;
+    Doc_ChangeReset(V.doc);
+    st = redo ? Hist_Redo(V.hist, V.doc, &s, &e) : Hist_Undo(V.hist, V.doc, &s, &e);
+    if (st == PW_ENOMEM) Problem(VIEW_PROBLEM_NOMEM);
+    if (st != PW_OK) return 0;
+    SyncFromDoc(s, e);
+    NotifyText();
+    NotifyCaret();
+    return 1;
 }
 
 int View_Undo(void)
 {
-    int s, e, st;
-
-    if (!V.hwnd) return 0;
-    Doc_ChangeReset(V.doc);
-    st = Hist_Undo(V.hist, V.doc, &s, &e);
-    if (st == PW_ENOMEM) Problem(VIEW_PROBLEM_NOMEM);
-    if (st != PW_OK) return 0;
-    SyncFromDoc(s, e);
-    if (V.hooks.textChanged) V.hooks.textChanged();
-    if (V.hooks.caretMoved) V.hooks.caretMoved();
-    return 1;
+    return StepHistory(0);
 }
 
 int View_Redo(void)
 {
-    int s, e, st;
-
-    if (!V.hwnd) return 0;
-    Doc_ChangeReset(V.doc);
-    st = Hist_Redo(V.hist, V.doc, &s, &e);
-    if (st == PW_ENOMEM) Problem(VIEW_PROBLEM_NOMEM);
-    if (st != PW_OK) return 0;
-    SyncFromDoc(s, e);
-    if (V.hooks.textChanged) V.hooks.textChanged();
-    if (V.hooks.caretMoved) V.hooks.caretMoved();
-    return 1;
+    return StepHistory(1);
 }
 
 /* These go through ViewProc on purpose: the change is observed like a
@@ -886,5 +889,5 @@ void View_SelectAll(void)
     if (!V.hwnd) return;
     SetFocus(V.hwnd);
     Ctl(EM_SETSEL, 0, (LPARAM)-1);
-    if (V.hooks.caretMoved) V.hooks.caretMoved();
+    NotifyCaret();
 }

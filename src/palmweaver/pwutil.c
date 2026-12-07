@@ -62,6 +62,15 @@ void Pw_MoveInts(int *dst, const int *src, int n)
     }
 }
 
+int Pw_CountChar(const wchar_t *text, int n, wchar_t c)
+{
+    int i, count = 0;
+    for (i = 0; i < n; i++) {
+        if (text[i] == c) count++;
+    }
+    return count;
+}
+
 wchar_t Pw_FoldCase(wchar_t c)
 {
     unsigned int u = (unsigned int)c;

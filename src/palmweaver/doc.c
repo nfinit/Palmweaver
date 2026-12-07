@@ -370,7 +370,7 @@ int Doc_LineFromPos(const PwDoc *d, int pos)
 
 int Doc_Replace(PwDoc *d, int start, int end, const wchar_t *text, int len)
 {
-    int docLen, delLen, nl, i, ls, le, status;
+    int docLen, delLen, nl, ls, le, status;
 
     if (!d) return PW_EINVAL;
     docLen = PW_DOC_LEN(d);
@@ -380,10 +380,7 @@ int Doc_Replace(PwDoc *d, int start, int end, const wchar_t *text, int len)
     delLen = end - start;
     if (len - delLen > PW_MAX_CHARS - docLen) return PW_ENOMEM;
 
-    nl = 0;
-    for (i = 0; i < len; i++) {
-        if (text[i] == L'\n') nl++;
-    }
+    nl = Pw_CountChar(text, len, L'\n');
 
     /* Allocate everything first so a failure leaves the content as-is. */
     if (len > delLen) {
@@ -426,15 +423,13 @@ int Doc_Reserve(PwDoc *d, int chars, int lines)
 
 int Doc_Adopt(PwDoc *d, wchar_t *buf, int len, int cap)
 {
-    int nl = 0;
+    int nl;
     int i, j, newCap;
     int *ls;
 
     if (!d || !buf || len < 0 || cap < len || cap <= 0) return PW_EINVAL;
 
-    for (i = 0; i < len; i++) {
-        if (buf[i] == L'\n') nl++;
-    }
+    nl = Pw_CountChar(buf, len, L'\n');
     newCap = nl + 1 + LS_GAP_MIN;
     ls = Pw_AllocInts(newCap);
     if (!ls) return PW_ENOMEM;

@@ -33,6 +33,9 @@ void Pw_MoveW(wchar_t *dst, const wchar_t *src, int n);
 void Pw_CopyInts(int *dst, const int *src, int n);
 void Pw_MoveInts(int *dst, const int *src, int n);
 
+/* How many times c occurs in text[0..n). */
+int Pw_CountChar(const wchar_t *text, int n, wchar_t c);
+
 /* Case folding for case-insensitive search. Folds ASCII, Latin-1,
  * basic Greek and Cyrillic upper case to lower case. Everything else is
  * returned unchanged (no NLS tables on the core side). */

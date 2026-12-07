@@ -32,11 +32,7 @@ static void FreeEntry(PwHistEntry *x)
 
 static int CountNewlines(const wchar_t *t, int n)
 {
-    int i, c = 0;
-    for (i = 0; i < n; i++) {
-        if (t[i] == L'\n') c++;
-    }
-    return c;
+    return Pw_CountChar(t, n, L'\n');
 }
 
 static void DiscardRedo(PwHistory *h)

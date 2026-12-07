@@ -64,6 +64,11 @@ void suite_util(void)
     CHECK_EQ_INT(Pw_StrAppend(buf, 8, L"fghij"), 0);
     CHECK_EQ_WSTR(buf, L"abcdefg");
 
+    /* Pw_CountChar */
+    CHECK_EQ_INT(Pw_CountChar(L"a\nb\n\n", 5, L'\n'), 3);
+    CHECK_EQ_INT(Pw_CountChar(L"abc", 3, L'\n'), 0);
+    CHECK_EQ_INT(Pw_CountChar(L"\n", 0, L'\n'), 0);
+
     /* Allocation guards */
     CHECK(Pw_AllocChars(0) == NULL);
     CHECK(Pw_AllocChars(-1) == NULL);
