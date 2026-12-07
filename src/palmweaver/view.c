@@ -307,6 +307,27 @@ static void CheckScroll(void)
 
 /* ---- the subclass procedure ----------------------------------------- */
 
+/*
+ * A double-tap selects a word, and the EDIT control (as on desktop
+ * Windows) includes the spaces after it. Keep the control's own word
+ * rules but drop trailing blanks, so typing over a word keeps its space
+ * (owner request, 2026-12-06). A selection of blanks only is left as is.
+ */
+static void TrimWordSelection(void)
+{
+    int s, e, ds, de;
+
+    GetCtlSel(&s, &e);
+    if (e <= s) return;
+    ds = CtlToDoc(s);
+    de = CtlToDoc(e);
+    while (de > ds && (PW_DOC_AT(V.doc, de - 1) == L' ' || PW_DOC_AT(V.doc, de - 1) == L'\t')) de--;
+    if (de == ds || de == CtlToDoc(e)) return;
+    Ctl(EM_SETSEL, (WPARAM)DocToCtl(ds), (LPARAM)DocToCtl(de));
+    Hist_Seal(V.hist);
+    if (V.hooks.caretMoved) V.hooks.caretMoved();
+}
+
 static int IsObserved(UINT msg)
 {
     switch (msg) {
@@ -403,6 +424,7 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     r = CallWindowProcW(V.orig, hwnd, msg, wp, lp);
     V.depth--;
     if (V.depth == 0 && V.hwnd) {
+        if (msg == WM_LBUTTONDBLCLK) TrimWordSelection();
         if (observe) {
             AfterObserved(msg);
         } else if (V.scrolled) {
