@@ -28,6 +28,10 @@
 /* Replace doc's content with the file. On failure doc is unchanged. */
 int File_Load(const wchar_t *path, PwDoc *doc, PwTextInfo *info);
 
+/* Milliseconds the last File_Load spent reading the file (the rest was
+ * decoding and indexing). For the timing readout. */
+DWORD File_LastReadMs(void);
+
 /* Save safely: write "<path>.pw~", then remove the original and rename
  * the temp file into place. Until the rename, a failure leaves the
  * original untouched. FILE_ERR_RENAME is the one case where the text is

@@ -89,6 +89,65 @@ static void Put(Decoder *dc, wchar_t c)
     Emit(dc, c);
 }
 
+/*
+ * Fast path for runs of plain characters (0.4.0.14). Put() and Emit() cost
+ * two calls per char, and per byte that was most of a 4.8 s open of a
+ * 568 KB file on the 620LX. While no CR is pending, a char that is not CR
+ * goes straight to the output; returns how many of n it took. The caller
+ * checks room first (every decoder yields at most one char per input unit).
+ */
+static int PutRunW(Decoder *dc, const wchar_t *w, int n)
+{
+    int i, len = dc->len, lf = 0;
+    wchar_t *o = dc->out;
+
+    if (dc->pendingCR || n > dc->limit - len) return 0;
+    for (i = 0; i < n && w[i] != L'\r'; i++) {
+        if (w[i] == L'\n') lf++;
+        if (o) o[len] = w[i];
+        len++;
+    }
+    dc->len = len;
+    dc->lf += lf;
+    return i;
+}
+
+/* The same for bytes < 0x80 (UTF-8 with no sequence open). */
+static int PutRunAscii(Decoder *dc, const unsigned char *b, int n)
+{
+    int i, len = dc->len, lf = 0;
+    wchar_t *o = dc->out;
+
+    if (dc->pendingCR || dc->need || n > dc->limit - len) return 0;
+    for (i = 0; i < n && b[i] < 0x80 && b[i] != '\r'; i++) {
+        if (b[i] == '\n') lf++;
+        if (o) o[len] = (wchar_t)b[i];
+        len++;
+    }
+    dc->len = len;
+    dc->lf += lf;
+    return i;
+}
+
+/* The same for UTF-16 LE: n whole code units at b; returns units taken. */
+static int PutRunUtf16(Decoder *dc, const unsigned char *b, int n)
+{
+    int i, len = dc->len, lf = 0;
+    wchar_t *o = dc->out, c;
+
+    if (dc->pendingCR || dc->pendingLo >= 0 || n > dc->limit - len) return 0;
+    for (i = 0; i < n; i++) {
+        c = (wchar_t)(b[2 * i] | (b[2 * i + 1] << 8));
+        if (c == L'\r') break;
+        if (c == L'\n') lf++;
+        if (o) o[len] = c;
+        len++;
+    }
+    dc->len = len;
+    dc->lf += lf;
+    return i;
+}
+
 static void FinishNewlines(Decoder *dc)
 {
     if (dc->pendingCR) {
@@ -194,11 +253,27 @@ static void AcpBytes(Decoder *dc, const unsigned char *b, int n)
         if (r > 0) dc->carry = dc->acpIn[k - 1];
     }
     if (r > 0) {
-        for (i = 0; i < r; i++) Put(dc, dc->acpOut[i]);
+        for (i = 0; i < r; i++) {
+            i += PutRunW(dc, dc->acpOut + i, r - i);
+            if (i < r) Put(dc, dc->acpOut[i]);
+        }
         return;
     }
     for (i = 0; i < k; i++) Put(dc, (wchar_t)dc->acpIn[i]);
     dc->bad += k;
+}
+
+/* The ANSI decoder's buffers. PW_OK or PW_ENOMEM (none kept). */
+static int AcpAlloc(Decoder *dc)
+{
+    dc->acpIn = (unsigned char *)Pw_AllocBytes(TIO_CHUNK + 2);
+    dc->acpOut = Pw_AllocChars(TIO_CHUNK + 2);
+    if (dc->acpIn && dc->acpOut) return PW_OK;
+    Pw_Free(dc->acpIn);
+    Pw_Free(dc->acpOut);
+    dc->acpIn = NULL;
+    dc->acpOut = NULL;
+    return PW_ENOMEM;
 }
 
 static void AcpFinish(Decoder *dc)
@@ -246,11 +321,17 @@ static int DecodeStream(Decoder *dc, int enc, PwReadFn rd, void *ctx,
         first = 0;
 
         if (enc == PW_ENC_UTF16LE) {
-            for (i = start; i < got; i++) Utf16Byte(dc, buf[i]);
+            for (i = start; i < got; i++) {
+                i += 2 * PutRunUtf16(dc, buf + i, (got - i) / 2);
+                if (i >= got) break;
+                Utf16Byte(dc, buf[i]);
+            }
         } else if (enc == PW_ENC_ACP) {
             AcpBytes(dc, buf + start, got - start);
         } else {
             for (i = start; i < got; i++) {
+                i += PutRunAscii(dc, buf + i, got - i);
+                if (i >= got) break;
                 Utf8Byte(dc, buf[i]);
                 if (dc->stopOnBad && dc->bad) return PW_OK;
             }
@@ -313,22 +394,18 @@ int Text_Load(PwDoc *doc, int fileBytes, PwReadFn readFn,
     }
     enc = Text_SniffBom(buf, got, &bomLen);
 
-    /* Pass 1 (no BOM): strict UTF-8 check over the whole file. */
-    if (enc == 0) {
-        DecInit(&dc, NULL, PW_MAX_CHARS);
-        dc.stopOnBad = 1;
-        status = DecodeStream(&dc, PW_ENC_UTF8, readFn, ctx, buf, 0);
-        if (status == PW_OK) status = rewindFn(ctx);
-        if (status != PW_OK) {
-            Pw_Free(buf);
-            return PW_EIO;
-        }
-        enc = (dc.bad == 0 && dc.multi > 0) ? PW_ENC_UTF8 : PW_ENC_ACP;
-    }
-
-    /* Pass 2: decode into the buffer the document will adopt. Every
-     * encoding yields at most one char per byte (UTF-16: per two bytes),
-     * and newline conversion only shrinks the text. */
+    /*
+     * Decode into the buffer the document will adopt. Every encoding
+     * yields at most one char per byte (UTF-16: per two bytes), and
+     * newline conversion only shrinks the text.
+     *
+     * Without a BOM, decode as UTF-8 straight away and stop at the first
+     * byte that isn't valid UTF-8; only then rewind and decode as ANSI.
+     * ASCII is the same in both, so most files are read once (0.4.0.14;
+     * 0.4.0.13 always read twice: a validation pass, then the decode).
+     * The rule is unchanged: valid UTF-8 with at least one multi-byte
+     * character is UTF-8; pure ASCII and anything invalid are ANSI.
+     */
     maxPerChar = (enc == PW_ENC_UTF16LE) ? 2 : 1;
     bound = (fileBytes - bomLen + maxPerChar - 1) / maxPerChar;
     if (bound < 0) bound = 0;
@@ -340,21 +417,25 @@ int Text_Load(PwDoc *doc, int fileBytes, PwReadFn readFn,
     }
 
     DecInit(&dc, out, bound);
-    if (enc == PW_ENC_ACP) {
-        dc.acpIn = (unsigned char *)Pw_AllocBytes(TIO_CHUNK + 2);
-        dc.acpOut = Pw_AllocChars(TIO_CHUNK + 2);
-        if (!dc.acpIn || !dc.acpOut) {
-            Pw_Free(dc.acpIn);
-            Pw_Free(dc.acpOut);
-            Pw_Free(out);
-            Pw_Free(buf);
-            return PW_ENOMEM;
+    if (enc == 0) {
+        dc.stopOnBad = 1;
+        status = DecodeStream(&dc, PW_ENC_UTF8, readFn, ctx, buf, 0);
+        if (status == PW_OK && dc.bad == 0) {
+            enc = (dc.multi > 0) ? PW_ENC_UTF8 : PW_ENC_ACP;
+        } else if (status == PW_OK) {
+            enc = PW_ENC_ACP;
+            status = rewindFn(ctx);
+            DecInit(&dc, out, bound);
+            if (status == PW_OK) status = AcpAlloc(&dc);
+            if (status == PW_OK) status = DecodeStream(&dc, enc, readFn, ctx, buf, 0);
         }
+    } else {
+        status = DecodeStream(&dc, enc, readFn, ctx, buf, bomLen);
     }
-    status = DecodeStream(&dc, enc, readFn, ctx, buf, bomLen);
     Pw_Free(dc.acpIn);
     Pw_Free(dc.acpOut);
     Pw_Free(buf);
+    if (status != PW_OK && status != PW_ENOMEM) status = PW_EIO;
     if (status == PW_OK) status = Doc_Adopt(doc, out, dc.len, cap);
     if (status != PW_OK) {
         Pw_Free(out);

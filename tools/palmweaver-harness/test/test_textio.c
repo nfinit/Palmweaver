@@ -315,16 +315,28 @@ void suite_text_failures(void)
     for (i = 0; i < N; i++) f[i] = (unsigned char)((i % 61 == 60) ? '\n' : 'a' + i % 26);
     DocFromString(&d, L"original");
 
-    /* Read errors at every stage. */
-    for (k = 0; k < 6; k++) {
-        h = MemFile_OpenRead(f, N);
-        g_failAfterReads = k;
-        st = Text_Load(&d, N, FailingRead, Text_HandleRewind, h, &info);
-        g_failAfterReads = -1;
-        CloseHandle(h);
-        CHECK_EQ_INT(st, PW_EIO);
-        CHECK_EQ_WSTR(DocText(&d), L"original");
+    /* Read errors at every stage: ASCII is read once (BOM sniff, then 3
+     * chunks, the last one ending on an empty read); with a non-UTF-8 byte near the end the ANSI fallback reads
+     * it all again. */
+    for (i = 0; i < 2; i++) {
+        if (i == 1) f[N - 10] = 0xE9;
+        for (k = 0; k < 12; k++) {
+            h = MemFile_OpenRead(f, N);
+            g_failAfterReads = k;
+            st = Text_Load(&d, N, FailingRead, Text_HandleRewind, h, &info);
+            g_failAfterReads = -1;
+            CloseHandle(h);
+            if (st == PW_OK) break;
+            CHECK_EQ_INT(st, PW_EIO);
+            CHECK_EQ_WSTR(DocText(&d), L"original");
+        }
+        CHECK_EQ_INT(k, i == 0 ? 5 : 9);
+        CHECK_EQ_INT(info.encoding, PW_ENC_ACP);
+        CHECK_EQ_INT(Doc_Length(&d), N);
+        CHECK(PW_DOC_AT(&d, N - 10) == (i == 0 ? L'a' + (N - 10) % 26 : 0xE9));
+        Doc_Replace(&d, 0, Doc_Length(&d), L"original", 8);
     }
+    f[N - 10] = (unsigned char)('a' + (N - 10) % 26);
 
     /* Out of memory at every allocation. */
     for (k = 0; k < 8; k++) {

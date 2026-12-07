@@ -7,12 +7,30 @@
 
 #define TEMP_SUFFIX L".pw~"
 
+static DWORD g_readMs;   /* time inside ReadFile during the last File_Load */
+
+/* Text_HandleRead, timed (View > Show Timing reports it on open). */
+static int TimedRead(void *ctx, void *buf, int want, int *got)
+{
+    DWORD t = GetTickCount();
+    int st = Text_HandleRead(ctx, buf, want, got);
+
+    g_readMs += GetTickCount() - t;
+    return st;
+}
+
+DWORD File_LastReadMs(void)
+{
+    return g_readMs;
+}
+
 int File_Load(const wchar_t *path, PwDoc *doc, PwTextInfo *info)
 {
     HANDLE h;
     DWORD size;
     int st;
 
+    g_readMs = 0;
     if (!path || !path[0] || !doc) return FILE_ERR_OPEN;
     h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -28,7 +46,7 @@ int File_Load(const wchar_t *path, PwDoc *doc, PwTextInfo *info)
         return FILE_ERR_TOOBIG;
     }
 
-    st = Text_Load(doc, (int)size, Text_HandleRead, Text_HandleRewind, (void *)h, info);
+    st = Text_Load(doc, (int)size, TimedRead, Text_HandleRewind, (void *)h, info);
     CloseHandle(h);
     if (st == PW_OK) return FILE_OK;
     if (st == PW_ENOMEM) return FILE_ERR_NOMEM;

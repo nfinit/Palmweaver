@@ -65,6 +65,7 @@ static struct {
     HWND sb;          /* the whole-document vertical scrollbar */
     int sbWidth;
     int sbPos, sbLines, sbRows;   /* what it shows now (-1 = unknown) */
+    int sbThumb;      /* ThumbKey of what it last drew */
     int tracking;     /* the thumb is being dragged: don't move it */
     int trackLine;    /* line to jump to on release, or -1 */
 
@@ -72,6 +73,8 @@ static struct {
     int timing;
     int loads;            /* slice loads so far (to spot one in a message) */
     DWORD loadMs;         /* the last slice load, WM_SETTEXT included */
+    DWORD loadSetMs;      /* ... of which WM_SETTEXT */
+    DWORD loadPosMs;      /* ... of which placing the caret and scrolling */
     int loadChars;
     int synced;           /* a control->doc sync happened in this message */
     DWORD tRead, tDiff, tEdit, tView, tApp;   /* ms per phase, this message */
@@ -184,7 +187,7 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
 {
     PwSlice ns = *want;
     int n, line, first, fit;
-    DWORD t0 = GetTickCount();
+    DWORD t0 = GetTickCount(), t;
 
     n = Slice_CtlLength(V.doc, &ns);
     if (!EnsureBuf(n)) {
@@ -199,11 +202,14 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
         return;
     }
 
+    t = GetTickCount();
     V.selfEdit++;
     Ctl(WM_SETTEXT, 0, (LPARAM)V.buf);
     V.selfEdit--;
     V.sl = ns;
+    V.loadSetMs = GetTickCount() - t;
 
+    t = GetTickCount();
     selS = Clamp(selS, ns.start, ns.end);
     selE = Clamp(selE, ns.start, ns.end);
     anchor = Clamp(anchor, ns.start, ns.end);
@@ -215,6 +221,7 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
     } else {
         Ctl(EM_SCROLLCARET, 0, 0);
     }
+    V.loadPosMs = GetTickCount() - t;
     V.loads++;
     V.loadMs = GetTickCount() - t0;
     V.loadChars = Slice_CtlLength(V.doc, &V.sl);
@@ -393,9 +400,29 @@ static int TopLine(void)
 }
 
 /*
+ * Where the thumb is drawn, as one number: its top and length in pixels
+ * (proportional estimate) and whether it touches either end. -2 when the
+ * whole document fits.
+ */
+static int ThumbKey(int pos, int lines, int rows)
+{
+    unsigned long track = (unsigned long)(V.h - 2 * GetSystemMetrics(SM_CYVSCROLL));
+    int top, len, ends;
+
+    if (lines <= rows) return -2;
+    if ((long)track <= 0) track = 1;
+    top = (int)(track * (unsigned long)pos / (unsigned long)lines);
+    len = (int)(track * (unsigned long)rows / (unsigned long)lines);
+    ends = (pos <= 0) | ((pos >= lines - rows) << 1);
+    return (((top & 0x3FF) << 10 | (len & 0x3FF)) << 2) | ends;
+}
+
+/*
  * Put the thumb where the screen is: position = document line at the top,
  * range = all lines, page = visible rows. Only calls SetScrollInfo when
- * something changed (each call redraws the bar). Left alone while the
+ * something changed, and only redraws when the thumb moves on screen: a
+ * redraw cost ~20 ms on the 620LX, and in a long file Enter or PgDn
+ * rarely moves the thumb a whole pixel (0.4.0.14). Left alone while the
  * thumb is being dragged, so it doesn't fight the stylus.
  *
  * With word wrap the range counts file lines, not wrapped rows, so a file
@@ -404,13 +431,16 @@ static int TopLine(void)
 static void SyncScrollbar(void)
 {
     SCROLLINFO si;
-    int pos, lines, rows;
+    int pos, lines, rows, key, redraw;
 
     if (!V.sb || !V.hwnd || V.tracking) return;
     pos = TopLine();
     lines = Doc_LineCount(V.doc);
     rows = VisibleRows();
     if (pos == V.sbPos && lines == V.sbLines && rows == V.sbRows) return;
+    key = ThumbKey(pos, lines, rows);
+    redraw = (V.sbPos < 0 || key != V.sbThumb);   /* sbPos -1: forced */
+    V.sbThumb = key;
     V.sbPos = pos;
     V.sbLines = lines;
     V.sbRows = rows;
@@ -422,7 +452,7 @@ static void SyncScrollbar(void)
     si.nPage = (UINT)rows;
     si.nPos = pos;
     si.nTrackPos = 0;
-    SetScrollInfo(V.sb, SB_CTL, &si, TRUE);
+    SetScrollInfo(V.sb, SB_CTL, &si, redraw);
 }
 
 /* Scroll so document line `line` is at the top. Within the slice this is a
@@ -472,8 +502,9 @@ static void ResetPhases(void)
  *   ed    applying it to the document and undo history (Hist_Edit)
  *   vw    view upkeep: slice edges and loads, scrollbar (line queries)
  *   ui    the app's hooks: title and status bar
- * The last slice load (ms / control chars) stays on the end, so a load
- * isn't lost when the next key overwrites the message.
+ * The last slice load (ms / control chars, then st = WM_SETTEXT and
+ * ps = placing the caret and scrolling, both included in ms) stays on the
+ * end, so a load isn't lost when the next key overwrites the message.
  */
 static void ReportTiming(DWORD ctlMs, int loadsBefore)
 {
@@ -486,8 +517,9 @@ static void ReportTiming(DWORD ctlMs, int loadsBefore)
     wsprintfW(m, L"EDIT %lu|rd %lu df %lu ed %lu vw %lu ui %lu",
               ctlMs, V.tRead, V.tDiff, V.tEdit, V.tView, V.tApp);
     if (V.loads > 0) {
-        wchar_t l[40];
-        wsprintfW(l, L"|load %lu/%d%s", V.loadMs, V.loadChars, loaded ? L"*" : L"");
+        wchar_t l[64];
+        wsprintfW(l, L"|load %lu/%d%s st %lu ps %lu", V.loadMs, V.loadChars,
+                  loaded ? L"*" : L"", V.loadSetMs, V.loadPosMs);
         Pw_StrAppend(m, 112, l);
     }
     V.hooks.message(m);

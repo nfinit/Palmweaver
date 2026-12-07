@@ -331,9 +331,9 @@ static void DoNew(void)
 static void OpenPath(const wchar_t *path)
 {
     PwTextInfo info;
-    wchar_t m[MSG_CHARS], t[48];
+    wchar_t m[MSG_CHARS], t[80];
     int st;
-    DWORD t0, tLoad;
+    DWORD t0, tLoad, tView;
 
     SetMsg(L"Opening...");
     t0 = GetTickCount();
@@ -348,7 +348,9 @@ static void OpenPath(const wchar_t *path)
     A.encoding = info.encoding;
     A.newline = info.newline;
     Hist_Clear(&A.hist, 1);
+    tView = GetTickCount();
     View_Reload(0);
+    tView = GetTickCount() - tView;
     TitleChanged();
 
     Pw_StrCopy(m, MSG_CHARS, L"Opened");
@@ -358,8 +360,10 @@ static void OpenPath(const wchar_t *path)
     }
     if (info.badBytes) Pw_StrAppend(m, MSG_CHARS, L"; some bytes were not valid text");
     if (A.timing) {
-        /* read+decode, then the whole open including the first slice */
-        wsprintfW(t, L" (read %lu ms, total %lu ms)", tLoad, GetTickCount() - t0);
+        /* file reads, decoding + line index, the first slice, all */
+        wsprintfW(t, L" (file %lu, decode %lu, view %lu; total %lu ms)",
+                  File_LastReadMs(), tLoad - File_LastReadMs(), tView,
+                  GetTickCount() - t0);
         Pw_StrAppend(m, MSG_CHARS, t);
     }
     SetMsg(m);
