@@ -162,10 +162,11 @@ static int FindAndShow(int from)
 
 static void ReplaceOne(void)
 {
-    int s, e, pos, wrapped, m = lstrlenW(F.repl);
+    int s, e, pos, wrapped;
+    int n = (int)lstrlenW(F.find), m = (int)lstrlenW(F.repl);   /* CE: unsigned */
 
     View_GetSel(&s, &e);
-    if (e - s != lstrlenW(F.find) || !MatchesAt(s)) {
+    if (e - s != n || !MatchesAt(s)) {
         /* Not on a match: show the next one first (press again to
          * replace it). 0.3's large-file mode replaced unseen; not here. */
         if (FindAndShow(NextFrom())) Say(L"Found: Replace again to replace it");
@@ -178,7 +179,7 @@ static void ReplaceOne(void)
     }
     View_DocChanged(s + m, s + m);
     if (Locate(s + m, &pos, &wrapped)) {
-        View_Reveal(pos, pos + lstrlenW(F.find), ReplaceTop());
+        View_Reveal(pos, pos + n, ReplaceTop());
         Say(wrapped ? L"Replaced; next match (continued from the top)"
                     : L"Replaced; next match selected");
     } else {
