@@ -240,6 +240,10 @@ SOURCE=filepicker.c
 # End Source File
 # Begin Source File
 
+SOURCE=finddlg.c
+# End Source File
+# Begin Source File
+
 SOURCE=pwutil.c
 # End Source File
 # Begin Source File
@@ -293,6 +297,10 @@ SOURCE=fileio.h
 # Begin Source File
 
 SOURCE=filepicker.h
+# End Source File
+# Begin Source File
+
+SOURCE=finddlg.h
 # End Source File
 # Begin Source File
 

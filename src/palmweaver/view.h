@@ -60,6 +60,17 @@ int  View_SetWrap(int wrap);
 void View_GetSel(int *start, int *end);
 void View_SetSel(int start, int end);
 
+/* Select [start, end) and bring it into view: left alone if already on
+ * screen, else placed a third of the way down. clearY: screen y where a
+ * window covering the view starts (the Replace dialog), 0 = none. */
+void View_Reveal(int start, int end, int clearY);
+
+/* A change to the document made outside the control (Replace, Replace
+ * All): call View_DocWillChange, change it through the history, then
+ * View_DocChanged with the selection to show. */
+void View_DocWillChange(void);
+void View_DocChanged(int selStart, int selEnd);
+
 /* Parent forwards its WM_VSCROLL here: the document scrollbar is a child
  * of the parent. Returns 1 if it was the view's scrollbar. */
 int  View_OnScroll(WPARAM wp, LPARAM lp);

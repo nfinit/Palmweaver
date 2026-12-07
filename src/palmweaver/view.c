@@ -19,6 +19,10 @@
 #include <windows.h>
 #include "view.h"
 
+#ifndef ES_NOHIDESEL   /* standard value, in case the CE 2.0 headers lack it */
+#define ES_NOHIDESEL       0x0100L
+#endif
+
 #define VIEW_TARGET_WRAP   4000    /* default control chars per slice, wrap on; */
                                    /* double with wrap off. 0.4.0.14 on the     */
                                    /* 620LX: Enter 88 ms at 4K, 200-430 at 16K */
@@ -769,7 +773,9 @@ static HWND MakeEdit(void)
     /* No WS_VSCROLL: the document scrollbar (V.sb) replaces it. No border
      * either, so the two sit flush with nothing to patch (0.3 needed a 1px
      * "seam" static and a corner filler). */
-    DWORD style = WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL;
+    /* ES_NOHIDESEL: a match stays highlighted while the Replace dialog
+     * has the focus (0.4.0.19). */
+    DWORD style = WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | ES_NOHIDESEL;
     HWND h;
     HDC dc;
     HFONT old;
@@ -1045,6 +1051,68 @@ void View_OnEditChange(void)
     }
     /* A change outside any message we watch: sync without hints. */
     SyncFromControl(-1, HIST_OTHER, -1, -1);
+    NotifyCaret();
+}
+
+/*
+ * Select [start, end) and make sure it can be seen. If its row is already
+ * on screen (above clearY, a screen y where a dialog starts; 0 = none)
+ * nothing scrolls; otherwise it goes a third of the way down the clear
+ * part. Near a slice edge a new slice is loaded around it.
+ */
+void View_Reveal(int start, int end, int clearY)
+{
+    int len, rows, avail, target, edge, line, first, row;
+    POINT pt;
+
+    if (!V.hwnd) return;
+    len = Doc_Length(V.doc);
+    start = Clamp(start, 0, len);
+    end = Clamp(end, start, len);
+
+    rows = VisibleRows();
+    avail = rows;
+    if (clearY > 0) {
+        pt.x = 0;
+        pt.y = 0;
+        ClientToScreen(V.hwnd, &pt);
+        avail = (clearY - pt.y) / V.lineHeight;
+        if (avail < 1) avail = 1;
+        if (avail > rows) avail = rows;
+    }
+    target = avail / 3;
+    edge = Target() / VIEW_EDGE_DIV;
+
+    if (start >= V.sl.start && end <= V.sl.end &&
+        !(V.sl.start > 0 && start - V.sl.start < edge) &&
+        !(V.sl.end < len && V.sl.end - end < edge)) {
+        Ctl(EM_SETSEL, (WPARAM)DocToCtl(start), (LPARAM)DocToCtl(end));
+        line = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)DocToCtl(start), 0);
+        first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+        row = line - first;
+        if (row < 0 || row >= avail) Ctl(EM_LINESCROLL, 0, (LPARAM)(row - target));
+        SyncScrollbar();
+    } else {
+        LoadAround(start, start, end, target, 0, LEAD_CENTRE);
+    }
+    Hist_Seal(V.hist);
+    NotifyCaret();
+}
+
+void View_DocWillChange(void)
+{
+    if (!V.hwnd) return;
+    Hist_Seal(V.hist);
+    Doc_ChangeReset(V.doc);
+}
+
+void View_DocChanged(int selStart, int selEnd)
+{
+    if (!V.hwnd) return;
+    SyncFromDoc(selStart, selEnd);
+    Hist_Seal(V.hist);
+    if (Hist_TakeDropped(V.hist)) Problem(VIEW_PROBLEM_HISTDROP);
+    NotifyText();
     NotifyCaret();
 }
 

@@ -21,6 +21,7 @@
 #include "view.h"
 #include "fileio.h"
 #include "filepicker.h"
+#include "finddlg.h"
 
 /* Constants older CE SDK headers may lack (0.3 and 2089). */
 #ifndef ICON_SMALL
@@ -98,6 +99,11 @@ static const KeyBind g_keys[] = {
     { 'C', MOD_C, IDM_EDIT_COPY },
     { 'V', MOD_C, IDM_EDIT_PASTE },
     { 'A', MOD_C, IDM_EDIT_SELECTALL },
+    { 'F', MOD_C, IDM_EDIT_FIND },
+    { '3', MOD_C, IDM_EDIT_FINDNEXT },
+    { VK_F3, 0, IDM_EDIT_FINDNEXT },      /* for devices with F-keys */
+    { 'H', MOD_C, IDM_EDIT_REPLACE },
+    { 'G', MOD_C, IDM_EDIT_GOTO },
     { 'W', MOD_A, IDM_VIEW_WORDWRAP },
     { 'B', MOD_A, IDM_VIEW_STATUSBAR }
 };
@@ -467,6 +473,11 @@ static HMENU BuildMenu(void)
     AppendMenuW(edit, MF_STRING, IDM_EDIT_COPY, L"&Copy\tCtrl+C");
     AppendMenuW(edit, MF_STRING, IDM_EDIT_PASTE, L"&Paste\tCtrl+V");
     AppendMenuW(edit, MF_STRING, IDM_EDIT_SELECTALL, L"Select &All\tCtrl+A");
+    AppendMenuW(edit, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(edit, MF_STRING, IDM_EDIT_FIND, L"&Find...\tCtrl+F");
+    AppendMenuW(edit, MF_STRING, IDM_EDIT_FINDNEXT, L"Find &Next\tCtrl+3");
+    AppendMenuW(edit, MF_STRING, IDM_EDIT_REPLACE, L"R&eplace...\tCtrl+H");
+    AppendMenuW(edit, MF_STRING, IDM_EDIT_GOTO, L"&Go to Line...\tCtrl+G");
 
     AppendMenuW(view, MF_STRING, IDM_VIEW_WORDWRAP, L"&Word Wrap\tAlt+W");
     AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"&Status Bar\tAlt+B");
@@ -585,6 +596,10 @@ static void Command(int id)
     case IDM_EDIT_COPY:      View_Copy(); break;
     case IDM_EDIT_PASTE:     View_Paste(); break;
     case IDM_EDIT_SELECTALL: View_SelectAll(); break;
+    case IDM_EDIT_FIND:      Find_ShowFind(); break;
+    case IDM_EDIT_FINDNEXT:  Find_Next(); break;
+    case IDM_EDIT_REPLACE:   Find_ShowReplace(); break;
+    case IDM_EDIT_GOTO:      Find_ShowGoTo(); break;
 
     case IDM_VIEW_WORDWRAP:
         if (View_SetWrap(!A.wrap)) A.wrap = !A.wrap;
@@ -656,6 +671,7 @@ static int OnCreate(HWND hwnd)
     if (!View_Create(hwnd, g_hInst, ID_EDIT, &A.doc, &A.hist, A.font, A.wrap, &hooks)) {
         return 0;
     }
+    Find_Init(hwnd, g_hInst, &A.doc, &A.hist, SetMsg);
     Layout();
     View_Focus();
     TitleChanged();
@@ -707,6 +723,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_DESTROY:
         KillTimer(hwnd, MSG_TIMER_ID);
+        Find_Close();
         View_Destroy();
         if (A.cmdbar) CommandBar_Destroy(A.cmdbar);
         A.cmdbar = NULL;
@@ -776,6 +793,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     UpdateWindow(hwnd);
 
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        if (Find_DialogMessage(&msg)) continue;   /* Replace: Tab, Enter, Esc */
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
