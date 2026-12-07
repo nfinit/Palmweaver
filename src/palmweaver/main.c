@@ -52,7 +52,8 @@ static struct {
     int newline;              /* PW_NL_* to save with */
     int wrap;
     int showStatus;
-    int timing;               /* View > Show Timing */
+    int timing;               /* View > Diagnostics > Show Timing */
+    int sliceCmd;             /* IDM_VIEW_SLICE_* checked */
     wchar_t msg[MSG_CHARS];   /* temporary status message, "" = none */
     int msgSelStart;          /* selection when it was shown: moving it */
     int msgSelEnd;            /*   clears the message */
@@ -457,8 +458,18 @@ static HMENU BuildMenu(void)
 
     AppendMenuW(view, MF_STRING, IDM_VIEW_WORDWRAP, L"&Word Wrap\tAlt+W");
     AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"&Status Bar\tAlt+B");
-    AppendMenuW(view, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(view, MF_STRING, IDM_VIEW_TIMING, L"Show &Timing");
+    {
+        /* Device performance work; not a user feature (yet). */
+        HMENU diag = CreatePopupMenu();
+        HMENU slice = CreatePopupMenu();
+        AppendMenuW(slice, MF_STRING, IDM_VIEW_SLICE_L, L"&Large (16K)");
+        AppendMenuW(slice, MF_STRING, IDM_VIEW_SLICE_M, L"&Medium (8K)");
+        AppendMenuW(slice, MF_STRING, IDM_VIEW_SLICE_S, L"&Small (4K)");
+        AppendMenuW(diag, MF_STRING, IDM_VIEW_TIMING, L"Show &Timing");
+        AppendMenuW(diag, MF_POPUP, (UINT)slice, L"&Slice Size");
+        AppendMenuW(view, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(view, MF_POPUP, (UINT)diag, L"&Diagnostics");
+    }
 
     AppendMenuW(help, MF_STRING, IDM_HELP_ABOUT, L"&About Palmweaver...");
 
@@ -482,6 +493,9 @@ static void MenuState(void)
     CheckMenuItem(m, IDM_VIEW_WORDWRAP, MF_BYCOMMAND | (A.wrap ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_STATUSBAR, MF_BYCOMMAND | (A.showStatus ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_TIMING, MF_BYCOMMAND | (A.timing ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_VIEW_SLICE_L, MF_BYCOMMAND | (A.sliceCmd == IDM_VIEW_SLICE_L ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_VIEW_SLICE_M, MF_BYCOMMAND | (A.sliceCmd == IDM_VIEW_SLICE_M ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_VIEW_SLICE_S, MF_BYCOMMAND | (A.sliceCmd == IDM_VIEW_SLICE_S ? MF_CHECKED : MF_UNCHECKED));
 }
 
 /* ---- layout ----------------------------------------------------------- */
@@ -500,7 +514,7 @@ static void Layout(void)
             GetWindowRect(A.status, &sr);
             sbh = sr.bottom - sr.top;
         }
-        parts[0] = rc.right * 45 / 100;
+        parts[0] = rc.right * (A.timing ? 72 : 45) / 100;
         parts[1] = rc.right * 78 / 100;
         parts[2] = -1;
         SendMessageW(A.status, SB_SETPARTS, 3, (LPARAM)parts);
@@ -562,8 +576,16 @@ static void Command(int id)
     case IDM_VIEW_TIMING:
         A.timing = !A.timing;
         View_SetTiming(A.timing);
+        Layout();   /* the readout gets a wider status part */
         SetMsg(A.timing ? L"Timing on: slow or editing actions report their ms here"
                         : L"Timing off");
+        break;
+
+    case IDM_VIEW_SLICE_L:
+    case IDM_VIEW_SLICE_M:
+    case IDM_VIEW_SLICE_S:
+        A.sliceCmd = id;
+        View_SetSliceSize(id == IDM_VIEW_SLICE_L ? 16000 : id == IDM_VIEW_SLICE_M ? 8000 : 4000);
         break;
 
     case IDM_HELP_ABOUT: ShowAbout(); break;
@@ -682,6 +704,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
     A.wrap = 1;
     A.showStatus = 1;
+    A.sliceCmd = IDM_VIEW_SLICE_L;
     A.encoding = PW_ENC_UTF16LE;
     A.newline = PW_NL_CRLF;
     A.lastDirty = -1;

@@ -19,9 +19,9 @@
 #include <windows.h>
 #include "view.h"
 
-#define VIEW_TARGET_WRAP   16000   /* control chars per slice, word wrap on */
-#define VIEW_TARGET_NOWRAP 32000   /* (0.3's large-file windows were 16K/48K) */
-#define VIEW_WHOLE_MAX     48000   /* the whole document in the control up to this */
+#define VIEW_TARGET_WRAP   16000   /* default control chars per slice, wrap on; */
+                                   /* double with wrap off (0.3: 16K/48K)      */
+#define VIEW_WHOLE_MAX     48000   /* largest "whole document in one slice"    */
 #define VIEW_HARD_MAX      60000   /* re-slice past this: CE's EDIT breaks at 65536 */
 #define VIEW_EDGE_DIV      8       /* re-slice when the caret is within target/8 */
 #define VIEW_BUF_MIN       8192    /* scratch buffer kept from the start (chars) */
@@ -74,6 +74,12 @@ static struct {
     DWORD loadMs;         /* the last slice load, WM_SETTEXT included */
     int loadChars;
     int synced;           /* a control->doc sync happened in this message */
+    DWORD tRead, tDiff, tEdit, tView, tApp;   /* ms per phase, this message */
+
+    /* Slice sizes (View > Diagnostics > Slice Size), in control chars. */
+    int targetWrap;
+    int targetNoWrap;
+    int wholeMax;
 } V;
 
 static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
@@ -89,7 +95,7 @@ static LRESULT Ctl(UINT msg, WPARAM wp, LPARAM lp)
 
 static int Target(void)
 {
-    return V.wrap ? VIEW_TARGET_WRAP : VIEW_TARGET_NOWRAP;
+    return V.wrap ? V.targetWrap : V.targetNoWrap;
 }
 
 static void Problem(int what)
@@ -226,7 +232,7 @@ static void LoadAround(int anchor, int selS, int selE, int row, int moveSel)
 {
     PwSlice ns;
 
-    Slice_Choose(V.doc, anchor, Target(), VIEW_WHOLE_MAX, &ns);
+    Slice_Choose(V.doc, anchor, Target(), V.wholeMax, &ns);
     if (moveSel && (selS < ns.start || selS > ns.end || selE < ns.start || selE > ns.end)) {
         selS = selE = anchor;
     }
@@ -267,7 +273,8 @@ static void Reslice(int anchor, int keepRow)
 static void SyncFromControl(int hintCtl, int kind, int preS, int preE)
 {
     PwSliceEdit ed;
-    int n, got, st, caret, row;
+    int n, got, st, caret, row, changed;
+    DWORD t = GetTickCount();
 
     n = (int)Ctl(WM_GETTEXTLENGTH, 0, 0);
     if (!EnsureBuf(n)) {
@@ -279,14 +286,20 @@ static void SyncFromControl(int hintCtl, int kind, int preS, int preE)
     got = (int)Ctl(WM_GETTEXT, (WPARAM)(n + 1), (LPARAM)V.buf);
     if (got < 0) got = 0;
     if (got > n) got = n;
+    V.tRead += GetTickCount() - t;
 
-    if (!Slice_Diff(V.doc, &V.sl, V.buf, got, hintCtl, &ed)) return;
+    t = GetTickCount();
+    changed = Slice_Diff(V.doc, &V.sl, V.buf, got, hintCtl, &ed);
+    V.tDiff += GetTickCount() - t;
+    if (!changed) return;
 
     if (preS < 0) {
         preS = ed.start;
         preE = ed.end;
     }
+    t = GetTickCount();
     st = Hist_Edit(V.hist, V.doc, ed.start, ed.end, ed.text, ed.len, kind, preS, preE);
+    V.tEdit += GetTickCount() - t;
     if (st != PW_OK) {
         /* The document could not take it (out of memory): undo it on
          * screen by showing the document's text again. */
@@ -305,7 +318,9 @@ static void SyncFromControl(int hintCtl, int kind, int preS, int preE)
         LoadSlice(&V.sl, caret, caret, caret, row >= 0 ? row : -1);
     }
     if (Hist_TakeDropped(V.hist)) Problem(VIEW_PROBLEM_HISTDROP);
+    t = GetTickCount();
     NotifyText();
+    V.tApp += GetTickCount() - t;
     if (Slice_CtlLength(V.doc, &V.sl) > VIEW_HARD_MAX) Reslice(caret, 1);
 }
 
@@ -444,21 +459,36 @@ static void TrackMessage(int line)
     V.hooks.message(m);
 }
 
-/* Timing readout: where an observed message's time went. ctlMs is the
- * EDIT control's own handling; syncMs is ours afterwards (reading the
- * control, diffing, history, slice loads). */
-static void ReportTiming(DWORD ctlMs, DWORD syncMs, int loadsBefore)
+static void ResetPhases(void)
 {
-    wchar_t m[96];
+    V.tRead = V.tDiff = V.tEdit = V.tView = V.tApp = 0;
+}
+
+/*
+ * Timing readout: where an observed message's time went, in ms.
+ *   EDIT  the control's own handling (insert, re-wrap, repaint)
+ *   rd    reading the control's text (WM_GETTEXT)
+ *   df    comparing it with the slice (Slice_Diff)
+ *   ed    applying it to the document and undo history (Hist_Edit)
+ *   vw    view upkeep: slice edges and loads, scrollbar (line queries)
+ *   ui    the app's hooks: title and status bar
+ * The last slice load (ms / control chars) stays on the end, so a load
+ * isn't lost when the next key overwrites the message.
+ */
+static void ReportTiming(DWORD ctlMs, int loadsBefore)
+{
+    wchar_t m[112];
+    DWORD ours = V.tRead + V.tDiff + V.tEdit + V.tView + V.tApp;
     int loaded = (V.loads != loadsBefore);
 
     if (!V.timing || !V.hooks.message) return;
-    if (!V.synced && !loaded && ctlMs + syncMs < VIEW_TIMING_MIN_MS) return;
-    if (loaded) {
-        wsprintfW(m, L"EDIT %lu ms, ours %lu ms (load %lu ms, %d ch)",
-                  ctlMs, syncMs, V.loadMs, V.loadChars);
-    } else {
-        wsprintfW(m, L"EDIT %lu ms, ours %lu ms", ctlMs, syncMs);
+    if (!V.synced && !loaded && ctlMs + ours < VIEW_TIMING_MIN_MS) return;
+    wsprintfW(m, L"EDIT %lu|rd %lu df %lu ed %lu vw %lu ui %lu",
+              ctlMs, V.tRead, V.tDiff, V.tEdit, V.tView, V.tApp);
+    if (V.loads > 0) {
+        wchar_t l[40];
+        wsprintfW(l, L"|load %lu/%d%s", V.loadMs, V.loadChars, loaded ? L"*" : L"");
+        Pw_StrAppend(m, 112, l);
     }
     V.hooks.message(m);
 }
@@ -517,7 +547,8 @@ static int KindOf(UINT msg, WPARAM wp)
 
 static void AfterObserved(UINT msg)
 {
-    int s, e, hint;
+    int s, e, hint, moved;
+    DWORD t;
 
     /* Back in the text: a thumb drag is over even if CE never sent its
      * closing SB_THUMBPOSITION/SB_ENDSCROLL. */
@@ -532,23 +563,33 @@ static void AfterObserved(UINT msg)
     }
 
     GetCtlSel(&s, &e);
+    moved = (s != V.preCtlStart || e != V.preCtlEnd);
     if (V.pending) {
         V.pending = 0;
         hint = (V.preCtlStart < s) ? V.preCtlStart : s;
         SyncFromControl(hint, V.kind, V.preDocStart, V.preDocEnd);
-    } else if (s != V.preCtlStart || e != V.preCtlEnd) {
+    } else if (moved) {
         Hist_Seal(V.hist);   /* caret moved: next typing is a new step */
     }
 
+    /* Nothing changed (a letter's key-down or key-up, a still mouse):
+     * skip the upkeep. A keystroke is three messages, and 0.4.0.11 did
+     * all of this three times per key (620LX timing, 2026-12-06). */
+    if (!V.synced && !moved && !V.scrolled) return;
+
+    t = GetTickCount();
     if (V.scrolled) {
         V.scrolled = 0;
         CheckScroll();
     } else if (msg != WM_MOUSEMOVE && msg != WM_LBUTTONDOWN) {
         CheckEdges();
     }
-
     SyncScrollbar();
+    V.tView += GetTickCount() - t;
+
+    t = GetTickCount();
     NotifyCaret();
+    V.tApp += GetTickCount() - t;
 }
 
 static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -574,8 +615,11 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             e = V.trackLine;
             V.trackLine = -1;
             loadsBefore = V.loads;
+            ResetPhases();
+            t0 = GetTickCount();
             ScrollToLine(e, 1);
-            if (V.timing && V.loads != loadsBefore) ReportTiming(0, V.loadMs, loadsBefore);
+            V.tView = GetTickCount() - t0;
+            if (V.timing) ReportTiming(0, loadsBefore);
         }
         return 0;
     }
@@ -600,6 +644,7 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         V.pending = 0;
         V.synced = 0;
         loadsBefore = V.loads;
+        ResetPhases();
         t0 = GetTickCount();
     }
     /*
@@ -618,7 +663,7 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (msg == WM_LBUTTONDBLCLK) TrimWordSelection();
         if (observe) {
             AfterObserved(msg);
-            if (V.timing) ReportTiming(t1 - t0, GetTickCount() - t1, loadsBefore);
+            if (V.timing) ReportTiming(t1 - t0, loadsBefore);
         } else if (V.scrolled) {
             V.scrolled = 0;
             CheckScroll();
@@ -705,6 +750,9 @@ int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
     V.trackLine = -1;
     V.timing = 0;
     V.loads = 0;
+    V.targetWrap = VIEW_TARGET_WRAP;
+    V.targetNoWrap = 2 * VIEW_TARGET_WRAP;
+    V.wholeMax = VIEW_WHOLE_MAX;
     if (hooks) V.hooks = *hooks;
 
     V.buf = Pw_AllocChars(VIEW_BUF_MIN);
@@ -832,6 +880,20 @@ int View_OnScroll(WPARAM wp, LPARAM lp)
 void View_SetTiming(int on)
 {
     V.timing = on;
+}
+
+void View_SetSliceSize(int targetWrap)
+{
+    int s, e;
+
+    V.targetWrap = targetWrap;
+    V.targetNoWrap = 2 * targetWrap;
+    V.wholeMax = 3 * targetWrap;
+    if (V.wholeMax > VIEW_WHOLE_MAX) V.wholeMax = VIEW_WHOLE_MAX;
+    if (!V.hwnd) return;
+    GetDocSel(&s, &e);
+    Reslice(e, 1);
+    NotifyCaret();
 }
 
 void View_Focus(void)

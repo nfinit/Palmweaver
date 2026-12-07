@@ -68,6 +68,10 @@ int  View_OnScroll(WPARAM wp, LPARAM lp);
  * messages, report "EDIT x ms, ours y ms" through hooks.message. */
 void View_SetTiming(int on);
 
+/* Diagnostics: slice size in control chars with word wrap on (double with
+ * it off; whole documents up to 3x, at most 48000). Default 16000. */
+void View_SetSliceSize(int targetWrap);
+
 /* Parent forwards EN_CHANGE from the control here. */
 void View_OnEditChange(void);
 
