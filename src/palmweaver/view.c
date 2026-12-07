@@ -27,6 +27,8 @@
 #define VIEW_BUF_MIN       8192    /* scratch buffer kept from the start (chars) */
 #define EDIT_TEXT_LIMIT    0x7FFFFFFE
 #define VIEW_SB_ID         1010    /* the document scrollbar's control ID */
+#define VIEW_TRACK_LOAD_MS 250     /* while dragging the thumb past the slice,
+                                      load slices at most this often */
 
 #ifndef SM_CXVSCROLL
 #define SM_CXVSCROLL 2   /* missing from some CE 2.0 headers (0.3) */
@@ -63,6 +65,7 @@ static struct {
     int sbPos, sbLines, sbRows;   /* what it shows now (-1 = unknown) */
     int tracking;     /* the thumb is being dragged: don't move it */
     int trackLine;    /* line to jump to on release, or -1 */
+    DWORD trackLoadTick;  /* GetTickCount() of the last load during a drag */
 } V;
 
 static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
@@ -701,11 +704,25 @@ int View_OnScroll(WPARAM wp, LPARAM lp)
         si.fMask = SIF_TRACKPOS;
         if (GetScrollInfo(V.sb, SB_CTL, &si)) line = si.nTrackPos;
         if (code == SB_THUMBTRACK) {
-            /* Live within the loaded slice; past it, say where and jump
-             * once on release (a reload per drag step is too slow). */
+            /*
+             * Live within the loaded slice. Past it, load the slice there
+             * too, but at most every VIEW_TRACK_LOAD_MS: each load replaces
+             * up to 16K chars, which a 75 MHz SH3 can't do per drag step
+             * (2089's lesson: paint on a clock, not per input). Between
+             * loads, remember the line; release always lands exactly.
+             * 0.4.0.8 loaded only on release (owner, x86em).
+             */
+            if (!V.tracking) V.trackLoadTick = GetTickCount() - VIEW_TRACK_LOAD_MS;
             V.tracking = 1;
-            if (ScrollToLine(line, 0)) V.trackLine = -1;
-            else V.trackLine = line;
+            if (ScrollToLine(line, 0)) {
+                V.trackLine = -1;
+            } else if (GetTickCount() - V.trackLoadTick >= VIEW_TRACK_LOAD_MS) {
+                ScrollToLine(line, 1);
+                V.trackLoadTick = GetTickCount();
+                V.trackLine = -1;
+            } else {
+                V.trackLine = line;
+            }
             TrackMessage(line);
         } else {
             V.tracking = 0;
