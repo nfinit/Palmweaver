@@ -245,12 +245,25 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
     selE = Clamp(selE, ns.start, ns.end);
     anchor = Clamp(anchor, ns.start, ns.end);
     Ctl(EM_SETSEL, (WPARAM)DocToCtl(selS), (LPARAM)DocToCtl(selE));
+    /*
+     * Without a row: bring the caret on screen, a third of the way down if
+     * it is below the first screenful. Done with EM_LINESCROLL like the row
+     * case, not EM_SCROLLCARET: undoing a Replace All from mid-document
+     * (a reload with no row) showed the slice's top on the 620LX
+     * (0.4.0.21), and EM_SCROLLCARET under WM_SETREDRAW FALSE is the
+     * suspect. EM_LINESCROLL under the freeze is proven by every scroll.
+     */
+    if (row < 0) {
+        anchor = selS;
+        line = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)DocToCtl(anchor), 0);
+        first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+        if (line < first || line >= first + VisibleRows()) row = VisibleRows() / 3;
+    }
     if (row >= 0) {
         line = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)DocToCtl(anchor), 0);
         first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+        if (line - row < 0) row = line;
         if (line - row != first) Ctl(EM_LINESCROLL, 0, (LPARAM)(line - row - first));
-    } else {
-        Ctl(EM_SCROLLCARET, 0, 0);
     }
     V.loadPosMs = GetTickCount() - t;
     t = GetTickCount();
