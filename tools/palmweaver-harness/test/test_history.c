@@ -413,3 +413,219 @@ void suite_hist_random(void)
     Hist_Free(&h);
     Doc_Free(&d);
 }
+
+/* Hist_ReplaceEach: many ranges, one compact step (0.4.0.20). */
+void suite_hist_each(void)
+{
+    static const int at3[] = { 0, 8, 16 };
+    static const int bad1[] = { 0, 2 };      /* overlaps (n = 3) */
+    static const int bad2[] = { 8, 0 };      /* not ascending */
+    static const int bad3[] = { 0, 30 };     /* past the end */
+    static const int ins[] = { 1, 1, 3 };    /* insertions, two at one spot */
+    PwDoc d;
+    PwHistory h;
+    int s, e, k, st;
+    long before;
+
+    /* Basic: case-differing ranges come back exactly; one step. */
+    DocFromString(&d, L"cat dog Cat dog CAT");
+    Hist_Init(&h, 100, 1L << 20);
+    CHECK_EQ_INT(Hist_ReplaceEach(&h, &d, at3, 3, 3, L"bird", 4, 0, 3), PW_OK);
+    CHECK_EQ_WSTR(DocText(&d), L"bird dog bird dog bird");
+    CHECK_EQ_INT(h.steps, 1);
+    CHECK_EQ_INT(h.count, 1);
+    CHECK_EQ_INT(h.e[0].same, 0);
+    CHECK_EQ_INT(Hist_Undo(&h, &d, &s, &e), PW_OK);
+    CHECK_EQ_WSTR(DocText(&d), L"cat dog Cat dog CAT");
+    CHECK_EQ_INT(s, 0);
+    CHECK_EQ_INT(e, 3);
+    CHECK_EQ_INT(Hist_Redo(&h, &d, &s, &e), PW_OK);
+    CHECK_EQ_WSTR(DocText(&d), L"bird dog bird dog bird");
+    CHECK_EQ_INT(s, 22);   /* after the last replacement */
+    CHECK_EQ_INT(Hist_Undo(&h, &d, &s, &e), PW_OK);
+
+    /* Identical ranges are stored once: entry + 3 + 1 chars + 3 ints. */
+    Doc_Replace(&d, 0, Doc_Length(&d), L"cat dog cat dog cat", 19);
+    Hist_Clear(&h, 1);
+    CHECK_EQ_INT(Hist_ReplaceEach(&h, &d, at3, 3, 3, L"x", 1, 0, 0), PW_OK);
+    CHECK_EQ_WSTR(DocText(&d), L"x dog x dog x");
+    CHECK_EQ_INT(h.e[0].same, 1);
+    CHECK(h.bytes == (long)sizeof(PwHistEntry) + 4L * (long)sizeof(wchar_t) + 3L * (long)sizeof(int));
+    CHECK_EQ_INT(Hist_Undo(&h, &d, &s, &e), PW_OK);
+    CHECK_EQ_WSTR(DocText(&d), L"cat dog cat dog cat");
+
+    /* Saved state: dirty after, clean after undo. */
+    Hist_MarkSaved(&h);
+    CHECK(!Hist_IsDirty(&h));
+    CHECK_EQ_INT(Hist_ReplaceEach(&h, &d, at3, 3, 3, NULL, 0, 0, 0), PW_OK);
+    CHECK_EQ_WSTR(DocText(&d), L" dog  dog ");
+    CHECK(Hist_IsDirty(&h));
+    Hist_Undo(&h, &d, &s, &e);
+    CHECK(!Hist_IsDirty(&h));
+
+    /* Line breaks on both sides. */
+    Doc_Replace(&d, 0, Doc_Length(&d), L"a\nb a\nb a\nb", 11);
+    CHECK_EQ_INT(Doc_LineCount(&d), 4);
+    {
+        static const int at[] = { 0, 4, 8 };
+        CHECK_EQ_INT(Hist_ReplaceEach(&h, &d, at, 3, 3, L"1\n2\n3", 5, 0, 0), PW_OK);
+        CHECK_EQ_WSTR(DocText(&d), L"1\n2\n3 1\n2\n3 1\n2\n3");
+        CHECK_EQ_INT(Doc_LineCount(&d), 7);
+        Hist_Undo(&h, &d, &s, &e);
+        CHECK_EQ_WSTR(DocText(&d), L"a\nb a\nb a\nb");
+        CHECK_EQ_INT(Doc_LineCount(&d), 4);
+    }
+
+    /* Pure insertions (n = 0), two at the same place. */
+    Doc_Replace(&d, 0, Doc_Length(&d), L"abcd", 4);
+    CHECK_EQ_INT(Hist_ReplaceEach(&h, &d, ins, 3, 0, L"-", 1, 0, 0), PW_OK);
+    CHECK_EQ_WSTR(DocText(&d), L"a--bc-d");
+    Hist_Undo(&h, &d, &s, &e);
+    CHECK_EQ_WSTR(DocText(&d), L"abcd");
+
+    /* Bad ranges change nothing. */
+    Doc_Replace(&d, 0, Doc_Length(&d), L"cat dog cat dog cat", 19);
+    CHECK_EQ_INT(Hist_ReplaceEach(&h, &d, bad1, 2, 3, L"x", 1, 0, 0), PW_EINVAL);
+    CHECK_EQ_INT(Hist_ReplaceEach(&h, &d, bad2, 2, 3, L"x", 1, 0, 0), PW_EINVAL);
+    CHECK_EQ_INT(Hist_ReplaceEach(&h, &d, bad3, 2, 3, L"x", 1, 0, 0), PW_EINVAL);
+    CHECK_EQ_INT(Hist_ReplaceEach(&h, &d, at3, 0, 3, L"x", 1, 0, 0), PW_OK);
+    CHECK_EQ_WSTR(DocText(&d), L"cat dog cat dog cat");
+
+    /* Grouped with an ordinary edit: one step undoes both. */
+    Hist_Clear(&h, 1);
+    Hist_BeginGroup(&h);
+    Hist_Edit(&h, &d, 0, 0, L">", 1, HIST_OTHER, 0, 0);
+    {
+        static const int at[] = { 1, 9, 17 };
+        CHECK_EQ_INT(Hist_ReplaceEach(&h, &d, at, 3, 3, L"cow", 3, 0, 0), PW_OK);
+    }
+    Hist_EndGroup(&h);
+    CHECK_EQ_WSTR(DocText(&d), L">cow dog cow dog cow");
+    CHECK_EQ_INT(h.steps, 1);
+    Hist_Undo(&h, &d, &s, &e);
+    CHECK_EQ_WSTR(DocText(&d), L"cat dog cat dog cat");
+    CHECK(!Hist_CanUndo(&h));
+
+    /* Evicted by the step limit: freed (ASan checks the leak). */
+    Hist_Free(&h);
+    Hist_Init(&h, 1, 1L << 20);
+    CHECK_EQ_INT(Hist_ReplaceEach(&h, &d, at3, 3, 3, L"x", 1, 0, 0), PW_OK);
+    Hist_Edit(&h, &d, 0, 0, L"!", 1, HIST_OTHER, 0, 0);
+    CHECK_EQ_INT(h.count, 1);
+    Hist_Free(&h);
+
+    /* Too big for the budget: applied, history dropped and flagged. */
+    Hist_Init(&h, 100, 40);
+    Doc_Replace(&d, 0, Doc_Length(&d), L"cat dog cat dog cat", 19);
+    CHECK_EQ_INT(Hist_ReplaceEach(&h, &d, at3, 3, 3, L"x", 1, 0, 0), PW_OK);
+    CHECK_EQ_WSTR(DocText(&d), L"x dog x dog x");
+    CHECK(!Hist_CanUndo(&h));
+    CHECK_EQ_INT(Hist_TakeDropped(&h), 1);
+    Hist_Free(&h);
+
+    /* Out of memory at every allocation: all or nothing, never half. */
+    Hist_Init(&h, 100, 1L << 20);
+    for (k = 0; k < 8; k++) {
+        Doc_Free(&d);
+        DocFromString(&d, L"cat dog cat dog cat");
+        Hist_Clear(&h, 1);
+        Hist_Edit(&h, &d, 19, 19, L"!", 1, HIST_OTHER, 19, 19);
+        before = h.bytes;
+        HostShim_FailAllocAfter(k);
+        st = Hist_ReplaceEach(&h, &d, at3, 3, 3, L"horse", 5, 0, 0);
+        HostShim_FailAllocAfter(-1);
+        if (st == PW_ENOMEM) {
+            CHECK_EQ_WSTR(DocText(&d), L"cat dog cat dog cat!");
+            CHECK(h.bytes == before);
+            continue;
+        }
+        CHECK_EQ_INT(st, PW_OK);
+        CHECK_EQ_WSTR(DocText(&d), L"horse dog horse dog horse!");
+        if (Hist_TakeDropped(&h)) {
+            CHECK(!Hist_CanUndo(&h));
+        } else {
+            Hist_Undo(&h, &d, &s, &e);
+            CHECK_EQ_WSTR(DocText(&d), L"cat dog cat dog cat!");
+            break;
+        }
+    }
+    CHECK(k < 8);
+
+    /* Undo and redo reserve their room first: out of memory leaves the
+     * document whole. Each range grows by 2,000 chars and 1,000 line
+     * breaks; a fresh document has 4,096 chars and 256 line entries of
+     * spare room, so without the reservation a later range would need
+     * memory half-way. dir 0: redo grows; dir 1: undo grows. (Texts are
+     * compared through Doc_GetText: DocText stops at 4,096 chars.) */
+    {
+        enum { LG = 2000, CAP = 7000 };
+        static wchar_t longText[LG], from[CAP], to[CAP], got[CAP];
+        int dir, i, pos[3], fromLen, toLen;
+        for (i = 0; i < LG; i++) longText[i] = (i % 2) ? L'\n' : L'a';
+        for (dir = 0; dir < 2; dir++) {
+            Doc_Free(&d);
+            Doc_Init(&d);
+            for (i = 0; i < 3; i++) {
+                pos[i] = Doc_Length(&d);
+                if (dir == 0) Doc_Replace(&d, pos[i], pos[i], L"ab", 2);
+                else Doc_Replace(&d, pos[i], pos[i], longText, LG);
+                Doc_Replace(&d, Doc_Length(&d), Doc_Length(&d), L" ", 1);
+            }
+            fromLen = Doc_Length(&d);
+            Doc_GetText(&d, 0, fromLen, from);
+            /* The first application, too: all or nothing. */
+            for (k = 0; k < 12; k++) {
+                Doc_Free(&d);
+                Doc_Init(&d);
+                Doc_Replace(&d, 0, 0, from, fromLen);
+                Hist_Clear(&h, 1);
+                HostShim_FailAllocAfter(k);
+                st = Hist_ReplaceEach(&h, &d, pos, 3, dir ? LG : 2,
+                                      dir ? L"ab" : longText, dir ? 2 : LG, 0, 0);
+                HostShim_FailAllocAfter(-1);
+                if (st == PW_ENOMEM) {
+                    CHECK_EQ_INT(Doc_Length(&d), fromLen);
+                    continue;
+                }
+                CHECK_EQ_INT(st, PW_OK);
+                CHECK_EQ_INT(Doc_Length(&d), fromLen + (dir ? -3 : 3) * (LG - 2));
+                if (!Hist_TakeDropped(&h)) break;   /* recorded: go on */
+            }
+            CHECK(k < 12);
+            toLen = Doc_Length(&d);
+            Doc_GetText(&d, 0, toLen, to);
+
+            Doc_Free(&d);              /* fresh buffers: only the default spare room */
+            Doc_Init(&d);
+            Doc_Replace(&d, 0, 0, to, toLen);
+            for (k = 0; k < 12; k++) {
+                HostShim_FailAllocAfter(k);
+                st = Hist_Undo(&h, &d, &s, &e);
+                HostShim_FailAllocAfter(-1);
+                if (st == PW_OK) break;
+                CHECK_EQ_INT(st, PW_ENOMEM);
+                CHECK_EQ_INT(Doc_Length(&d), toLen);
+            }
+            CHECK_EQ_INT(Doc_Length(&d), fromLen);
+            Doc_GetText(&d, 0, fromLen, got);
+            CHECK(memcmp(got, from, (size_t)fromLen * sizeof(wchar_t)) == 0);
+
+            Doc_Free(&d);
+            Doc_Init(&d);
+            Doc_Replace(&d, 0, 0, from, fromLen);
+            for (k = 0; k < 12; k++) {
+                HostShim_FailAllocAfter(k);
+                st = Hist_Redo(&h, &d, &s, &e);
+                HostShim_FailAllocAfter(-1);
+                if (st == PW_OK) break;
+                CHECK_EQ_INT(st, PW_ENOMEM);
+                CHECK_EQ_INT(Doc_Length(&d), fromLen);
+            }
+            CHECK_EQ_INT(Doc_Length(&d), toLen);
+            Doc_GetText(&d, 0, toLen, got);
+            CHECK(memcmp(got, to, (size_t)toLen * sizeof(wchar_t)) == 0);
+        }
+    }
+    Hist_Free(&h);
+    Doc_Free(&d);
+}

@@ -21,10 +21,12 @@
 int Search_Find(const PwDoc *d, const wchar_t *needle, int n, int from,
                 int flags, int *outPos, int *outWrapped);
 
-/* Replace every non-overlapping match, left to right, as ONE undo step.
- * Only PW_FIND_MATCHCASE is used from flags. *outCount gets the number of
- * replacements made (also on error). PW_OK, PW_EINVAL or PW_ENOMEM; on
- * PW_ENOMEM the replacements made so far stay and remain undoable. */
+/* Replace every non-overlapping match, left to right, as ONE compact undo
+ * step (Hist_ReplaceEach). Only PW_FIND_MATCHCASE is used from flags.
+ * *outCount gets the number of replacements made. PW_OK, PW_EINVAL or
+ * PW_ENOMEM; on PW_ENOMEM nothing was replaced (*outCount is 0). If the
+ * step is too big for the undo budget it is still made and history is
+ * dropped (Hist_TakeDropped). */
 int Search_ReplaceAll(PwHistory *h, PwDoc *d, const wchar_t *needle, int n,
                       const wchar_t *repl, int m, int flags, int *outCount);
 

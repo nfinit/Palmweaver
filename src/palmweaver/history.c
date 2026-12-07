@@ -9,7 +9,37 @@
 
 static long EntryBytes(const PwHistEntry *x)
 {
-    return (long)sizeof(PwHistEntry) + (long)x->cap * (long)sizeof(wchar_t);
+    return (long)sizeof(PwHistEntry) + (long)x->cap * (long)sizeof(wchar_t) +
+           (long)x->atCount * (long)sizeof(int);
+}
+
+/* Ranges an entry covers (1 for a plain replace). */
+static int Ranges(const PwHistEntry *x)
+{
+    return x->atCount > 0 ? x->atCount : 1;
+}
+
+/* Chars of removed text stored in buf: per range, or once if all same. */
+static int StoredRemoved(const PwHistEntry *x)
+{
+    return (x->atCount > 0 && !x->same) ? x->atCount * x->removedLen : x->removedLen;
+}
+
+static const wchar_t *RemovedText(const PwHistEntry *x, int i)
+{
+    return x->buf + ((x->atCount > 0 && !x->same) ? i * x->removedLen : 0);
+}
+
+static const wchar_t *InsertedText(const PwHistEntry *x)
+{
+    return x->buf + StoredRemoved(x);
+}
+
+/* Where range i starts now that ranges before it have been replaced. */
+static int RangeStart(const PwHistEntry *x, int i)
+{
+    if (x->atCount == 0) return x->pos;
+    return x->at[i] + i * (x->insertedLen - x->removedLen);
 }
 
 static int IsBlank(wchar_t c)
@@ -28,6 +58,9 @@ static void FreeEntry(PwHistEntry *x)
     Pw_Free(x->buf);
     x->buf = NULL;
     x->cap = 0;
+    Pw_Free(x->at);
+    x->at = NULL;
+    x->atCount = 0;
 }
 
 static int CountNewlines(const wchar_t *t, int n)
@@ -175,6 +208,7 @@ static int MergeEdit(PwHistory *h, PwDoc *d, int start, int end,
     wchar_t removed[HIST_MERGE_MAX_REMOVED];
     int i, status;
 
+    /* (MergeKind only picks plain entries: multi-range ones are sealed.) */
     if (GrowEntry(h, last, last->removedLen + last->insertedLen + len + delLen) != PW_OK) {
         return PW_EINVAL;
     }
@@ -197,6 +231,89 @@ static int MergeEdit(PwHistory *h, PwDoc *d, int start, int end,
         last->removedLen += delLen;
     }
     return PW_OK;
+}
+
+/* Store a new entry for an edit already applied. On failure the history
+ * is dropped (the edit stays). */
+static void PushEntry(PwHistory *h, PwHistEntry *x)
+{
+    DiscardRedo(h);
+    if (EnsureSlot(h) != PW_OK) {
+        FreeEntry(x);
+        DropAll(h);
+        return;
+    }
+    h->e[h->count] = *x;
+    h->count++;
+    h->undoCount = h->count;
+    h->bytes += EntryBytes(x);
+    if (StartsStep(h, h->count - 1)) h->steps++;
+
+    while ((h->bytes > h->maxBytes || h->steps > h->maxSteps) && EvictOldestStep(h)) {
+        /* evict oldest whole steps */
+    }
+    if (h->bytes > h->maxBytes) DropAll(h);  /* current group alone is too big */
+}
+
+/* Apply one entry backward (undo) or forward (redo). Room must have been
+ * reserved; a failure means history and document disagree (a bug). */
+static int UndoEntry(PwDoc *d, const PwHistEntry *x)
+{
+    int i, s;
+
+    for (i = Ranges(x) - 1; i >= 0; i--) {
+        s = RangeStart(x, i);
+        if (Doc_Replace(d, s, s + x->insertedLen, RemovedText(x, i), x->removedLen) != PW_OK) {
+            return PW_EIO;
+        }
+    }
+    return PW_OK;
+}
+
+static int RedoEntry(PwDoc *d, const PwHistEntry *x)
+{
+    int i, s;
+
+    for (i = 0; i < Ranges(x); i++) {
+        s = RangeStart(x, i);
+        if (Doc_Replace(d, s, s + x->removedLen, InsertedText(x), x->insertedLen) != PW_OK) {
+            return PW_EIO;
+        }
+    }
+    return PW_OK;
+}
+
+/* Room an entry needs, undone or redone: the net growth of its ranges
+ * (each range changes by the same amount, so the peak is the total) and
+ * every line break it inserts. */
+static void UndoNeeds(const PwHistEntry *x, long *grow, long *lines)
+{
+    int k = Ranges(x);
+
+    if (x->atCount == 0) {
+        *grow += x->removedLen;   /* as before 0.4.0.20: gross, a safe bound */
+    } else if (x->removedLen > x->insertedLen) {
+        *grow += (long)k * (x->removedLen - x->insertedLen);
+    }
+    *lines += (long)CountNewlines(x->buf, StoredRemoved(x)) * (x->same ? k : 1);
+}
+
+static void RedoNeeds(const PwHistEntry *x, long *grow, long *lines)
+{
+    int k = Ranges(x);
+
+    if (x->atCount == 0) {
+        *grow += x->insertedLen;
+    } else if (x->insertedLen > x->removedLen) {
+        *grow += (long)k * (x->insertedLen - x->removedLen);
+    }
+    *lines += (long)CountNewlines(InsertedText(x), x->insertedLen) * k;
+}
+
+static int Reserve(PwDoc *d, long grow, long lines)
+{
+    if (grow > PW_MAX_CHARS || lines > PW_MAX_CHARS) return PW_ENOMEM;
+    return Doc_Reserve(d, (int)grow, (int)lines);
 }
 
 /* ---- public API -------------------------------------------------------- */
@@ -268,6 +385,9 @@ int Hist_Edit(PwHistory *h, PwDoc *d, int start, int end,
     x.group = (h->groupDepth > 0) ? h->groupId : 0;
     x.sealed = (kind == HIST_TYPING && CountNewlines(text, len) > 0);
     x.buf = NULL;
+    x.at = NULL;
+    x.atCount = 0;
+    x.same = 0;
 
     if (EntryBytes(&x) > h->maxBytes) {
         /* Too big to ever fit: apply, then forget history. */
@@ -291,29 +411,106 @@ int Hist_Edit(PwHistory *h, PwDoc *d, int start, int end,
         return status;
     }
 
-    DiscardRedo(h);
-    if (EnsureSlot(h) != PW_OK) {
-        Pw_Free(x.buf);
-        DropAll(h);
-        return PW_OK;
-    }
-    h->e[h->count] = x;
-    h->count++;
-    h->undoCount = h->count;
-    h->bytes += EntryBytes(&x);
-    if (StartsStep(h, h->count - 1)) h->steps++;
+    PushEntry(h, &x);
+    return PW_OK;
+}
 
-    while ((h->bytes > h->maxBytes || h->steps > h->maxSteps) && EvictOldestStep(h)) {
-        /* evict oldest whole steps */
+/* Do the ranges hold the same text (exactly)? */
+static int AllSame(const PwDoc *d, const int *at, int k, int n)
+{
+    int i, j;
+
+    for (i = 1; i < k; i++) {
+        for (j = 0; j < n; j++) {
+            if (Doc_CharAt(d, at[i] + j) != Doc_CharAt(d, at[0] + j)) return 0;
+        }
     }
-    if (h->bytes > h->maxBytes) DropAll(h);  /* current group alone is too big */
+    return 1;
+}
+
+/* Apply the ranges forward, with no record. Room is reserved. */
+static int ApplyEach(PwDoc *d, const int *at, int k, int n, const wchar_t *repl, int m)
+{
+    int i, s;
+
+    for (i = 0; i < k; i++) {
+        s = at[i] + i * (m - n);
+        if (Doc_Replace(d, s, s + n, repl, m) != PW_OK) return PW_EIO;
+    }
+    return PW_OK;
+}
+
+int Hist_ReplaceEach(PwHistory *h, PwDoc *d, const int *at, int k, int n,
+                     const wchar_t *repl, int m, int selStart, int selEnd)
+{
+    PwHistEntry x;
+    long grow = 0, lines, stored;
+    int i, status;
+
+    if (!h || !d || k < 0 || n < 0 || m < 0 || (k > 0 && !at) || (m > 0 && !repl)) {
+        return PW_EINVAL;
+    }
+    for (i = 0; i < k; i++) {
+        if (at[i] < 0 || at[i] > Doc_Length(d) - n || (i > 0 && at[i] < at[i - 1] + n)) {
+            return PW_EINVAL;
+        }
+    }
+    if (k == 0 || (n == 0 && m == 0)) return PW_OK;
+
+    /* Room first, so the document either changes completely or not at all. */
+    if (m > n) grow = (long)k * (m - n);
+    lines = (long)k * CountNewlines(repl, m);
+    if (grow > PW_MAX_CHARS - Doc_Length(d)) return PW_ENOMEM;
+    if (Reserve(d, grow, lines) != PW_OK) return PW_ENOMEM;
+
+    if (h->groupPoisoned) return ApplyEach(d, at, k, n, repl, m);
+
+    x.pos = at[0];
+    x.removedLen = n;
+    x.insertedLen = m;
+    x.selStart = selStart;
+    x.selEnd = selEnd;
+    x.kind = HIST_OTHER;
+    x.group = (h->groupDepth > 0) ? h->groupId : 0;
+    x.sealed = 1;
+    x.atCount = k;
+    x.same = AllSame(d, at, k, n);
+    stored = (x.same ? (long)n : (long)k * n) + m;
+    x.cap = (stored > PW_MAX_CHARS) ? PW_MAX_CHARS : (int)stored;
+    x.buf = NULL;
+    x.at = NULL;
+
+    if (stored > PW_MAX_CHARS || EntryBytes(&x) > h->maxBytes) {
+        status = ApplyEach(d, at, k, n, repl, m);   /* too big to ever fit */
+        if (status == PW_OK) DropAll(h);
+        return status;
+    }
+    x.buf = Pw_AllocChars(x.cap > 0 ? x.cap : 1);
+    x.at = Pw_AllocInts(k);
+    if (!x.buf || !x.at) {
+        Pw_Free(x.buf);
+        Pw_Free(x.at);
+        status = ApplyEach(d, at, k, n, repl, m);
+        if (status == PW_OK) DropAll(h);
+        return status;
+    }
+    Pw_CopyInts(x.at, at, k);
+    for (i = 0; i < (x.same ? 1 : k); i++) Doc_GetText(d, at[i], n, x.buf + i * n);
+    Pw_CopyW(x.buf + StoredRemoved(&x), repl, m);
+
+    status = ApplyEach(d, at, k, n, repl, m);
+    if (status != PW_OK) {
+        FreeEntry(&x);
+        return status;
+    }
+    PushEntry(h, &x);
     return PW_OK;
 }
 
 int Hist_Undo(PwHistory *h, PwDoc *d, int *selStart, int *selEnd)
 {
-    int first, lo, i, grow = 0, lines = 0;
-    PwHistEntry *x;
+    int first, lo, i;
+    long grow = 0, lines = 0;
 
     if (!h || !d || h->undoCount == 0) return PW_EINVAL;
 
@@ -324,15 +521,11 @@ int Hist_Undo(PwHistory *h, PwDoc *d, int *selStart, int *selEnd)
     }
 
     /* Reserve once so the step cannot fail half-way. */
-    for (i = lo; i <= first; i++) {
-        grow += h->e[i].removedLen;
-        lines += CountNewlines(h->e[i].buf, h->e[i].removedLen);
-    }
-    if (Doc_Reserve(d, grow, lines) != PW_OK) return PW_ENOMEM;
+    for (i = lo; i <= first; i++) UndoNeeds(&h->e[i], &grow, &lines);
+    if (Reserve(d, grow, lines) != PW_OK) return PW_ENOMEM;
 
     for (i = first; i >= lo; i--) {
-        x = &h->e[i];
-        if (Doc_Replace(d, x->pos, x->pos + x->insertedLen, x->buf, x->removedLen) != PW_OK) {
+        if (UndoEntry(d, &h->e[i]) != PW_OK) {
             return PW_EIO;  /* history does not match the document: a bug */
         }
     }
@@ -345,7 +538,8 @@ int Hist_Undo(PwHistory *h, PwDoc *d, int *selStart, int *selEnd)
 
 int Hist_Redo(PwHistory *h, PwDoc *d, int *selStart, int *selEnd)
 {
-    int lo, hi, i, grow = 0, lines = 0;
+    int lo, hi, i, end;
+    long grow = 0, lines = 0;
     PwHistEntry *x;
 
     if (!h || !d || h->undoCount >= h->count) return PW_EINVAL;
@@ -356,24 +550,18 @@ int Hist_Redo(PwHistory *h, PwDoc *d, int *selStart, int *selEnd)
         while (hi + 1 < h->count && h->e[hi + 1].group == h->e[lo].group) hi++;
     }
 
-    for (i = lo; i <= hi; i++) {
-        grow += h->e[i].insertedLen;
-        lines += CountNewlines(h->e[i].buf + h->e[i].removedLen, h->e[i].insertedLen);
-    }
-    if (Doc_Reserve(d, grow, lines) != PW_OK) return PW_ENOMEM;
+    for (i = lo; i <= hi; i++) RedoNeeds(&h->e[i], &grow, &lines);
+    if (Reserve(d, grow, lines) != PW_OK) return PW_ENOMEM;
 
     for (i = lo; i <= hi; i++) {
-        x = &h->e[i];
-        if (Doc_Replace(d, x->pos, x->pos + x->removedLen,
-                        x->buf + x->removedLen, x->insertedLen) != PW_OK) {
-            return PW_EIO;
-        }
+        if (RedoEntry(d, &h->e[i]) != PW_OK) return PW_EIO;
     }
     h->undoCount = hi + 1;
     h->e[hi].sealed = 1;
     x = &h->e[hi];
-    if (selStart) *selStart = x->pos + x->insertedLen;
-    if (selEnd) *selEnd = x->pos + x->insertedLen;
+    end = RangeStart(x, Ranges(x) - 1) + x->insertedLen;   /* after the last change */
+    if (selStart) *selStart = end;
+    if (selEnd) *selEnd = end;
     return PW_OK;
 }
 

@@ -133,3 +133,96 @@ void suite_search_random(void)
     }
     Doc_Free(&d);
 }
+
+/*
+ * Replace All against a brute-force model, with undo and redo (0.4.0.20),
+ * and the 620LX case: thousands of matches must stay undoable within the
+ * app's 256 KB budget (0.4.0.19 recorded one entry per match and lost it).
+ */
+void suite_search_replace_random(void)
+{
+    static const wchar_t alpha[] = L"aAb\n";
+    static const wchar_t ralpha[] = L"xa\nB";
+    PwDoc d;
+    PwHistory h;
+    wchar_t text[200], want[1200], needle[4], repl[5];
+    int round, i, j, len, n, m, fold, count, wantCount, wl, ok, s, e;
+
+    Rng_Seed(4242UL);
+    Doc_Init(&d);
+    Hist_Init(&h, 100, 1L << 20);
+    for (round = 0; round < 3000; round++) {
+        len = Rng_Next(80);
+        for (i = 0; i < len; i++) text[i] = alpha[Rng_Next(4)];
+        text[len] = 0;
+        Doc_Replace(&d, 0, Doc_Length(&d), text, len);
+        Hist_Clear(&h, 1);
+        n = 1 + Rng_Next(3);
+        for (i = 0; i < n; i++) needle[i] = alpha[Rng_Next(4)];
+        m = Rng_Next(5);
+        for (i = 0; i < m; i++) repl[i] = ralpha[Rng_Next(4)];
+        fold = Rng_Next(2);
+
+        /* brute force, left to right, no overlaps */
+        wl = 0;
+        wantCount = 0;
+        for (i = 0; i < len; ) {
+            ok = (i + n <= len);
+            for (j = 0; j < n && ok; j++) {
+                wchar_t a = text[i + j], b = needle[j];
+                if (fold) { a = Pw_FoldCase(a); b = Pw_FoldCase(b); }
+                ok = (a == b);
+            }
+            if (ok) {
+                for (j = 0; j < m; j++) want[wl++] = repl[j];
+                i += n;
+                wantCount++;
+            } else {
+                want[wl++] = text[i++];
+            }
+        }
+        want[wl] = 0;
+
+        CHECK_EQ_INT(Search_ReplaceAll(&h, &d, needle, n, repl, m,
+                                       fold ? 0 : PW_FIND_MATCHCASE, &count), PW_OK);
+        CHECK_EQ_INT(count, wantCount);
+        CHECK_EQ_WSTR(DocText(&d), want);
+        CHECK_EQ_INT(Doc_LineCount(&d), 1 + Pw_CountChar(want, wl, L'\n'));
+        if (count > 0) {
+            CHECK_EQ_INT(Hist_Undo(&h, &d, &s, &e), PW_OK);
+            CHECK_EQ_WSTR(DocText(&d), text);
+            CHECK_EQ_INT(Hist_Redo(&h, &d, &s, &e), PW_OK);
+            CHECK_EQ_WSTR(DocText(&d), want);
+        } else {
+            CHECK(!Hist_CanUndo(&h));
+        }
+    }
+    Hist_Free(&h);
+    Doc_Free(&d);
+
+    /* Giant Brains: ~7,200 "the"; here 20,000 matches, 256 KB budget. */
+    {
+        enum { N = 20000 };
+        static wchar_t big[N * 4];
+        for (i = 0; i < N; i++) {
+            big[4 * i] = (i % 3) ? L't' : L'T';
+            big[4 * i + 1] = L'h';
+            big[4 * i + 2] = L'e';
+            big[4 * i + 3] = (i % 10 == 9) ? L'\n' : L' ';
+        }
+        Doc_Init(&d);
+        Doc_Replace(&d, 0, 0, big, N * 4);
+        Hist_Init(&h, 200, 256L * 1024L);
+        CHECK_EQ_INT(Search_ReplaceAll(&h, &d, L"the", 3, L"THE", 3, 0, &count), PW_OK);
+        CHECK_EQ_INT(count, N);
+        CHECK(Hist_CanUndo(&h));
+        CHECK_EQ_INT(Hist_TakeDropped(&h), 0);
+        CHECK(h.bytes < 256L * 1024L);
+        CHECK_EQ_INT(Hist_Undo(&h, &d, &s, &e), PW_OK);
+        CHECK_EQ_INT(Doc_CharAt(&d, 0), L'T');
+        CHECK_EQ_INT(Doc_CharAt(&d, 4), L't');
+        CHECK_EQ_INT(Doc_Length(&d), N * 4);
+        Hist_Free(&h);
+        Doc_Free(&d);
+    }
+}

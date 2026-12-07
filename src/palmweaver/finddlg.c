@@ -201,12 +201,18 @@ static void ReplaceAll(void)
         if (s > Doc_Length(F.doc)) s = Doc_Length(F.doc);
         View_DocChanged(s, s);
     }
-    if (count == 0 && st == PW_OK) {
+    if (st == PW_ENOMEM) {
+        Say(L"Not enough memory to replace; nothing was changed");
+        return;
+    }
+    if (count == 0) {
         SayWithText(L"No matches for");
         return;
     }
     wsprintfW(m, count == 1 ? L"Replaced 1 match" : L"Replaced %d matches", count);
-    if (st == PW_ENOMEM) Pw_StrAppend(m, MSG_LEN, L"; out of memory, stopped");
+    /* Too big for the undo budget: made, but history was dropped. Say it
+     * here, or this message would hide the view's warning. */
+    if (!Hist_CanUndo(F.hist)) Pw_StrAppend(m, MSG_LEN, L" (too big to undo)");
     Say(m);
 }
 
@@ -338,7 +344,7 @@ void Find_ShowReplace(void)
     HWND dlg;
 
     if (F.replace) {
-        SetFocus(GetDlgItem(F.replace, IDC_FIND_TEXT));
+        FillFind(F.replace);   /* take a new selection; focus the search box */
         return;
     }
     dlg = CreateDialogParamW(F.inst, MAKEINTRESOURCEW(IDD_REPLACE), F.owner,
@@ -349,6 +355,11 @@ void Find_ShowReplace(void)
     }
     F.replace = dlg;
     ShowWindow(dlg, SW_SHOW);
+    /* Focus set during WM_INITDIALOG doesn't survive: the dialog is still
+     * hidden then, and showing it left the focus in the text (owner,
+     * 0.4.0.19; the modal dialogs are fine). Set it again now. */
+    SetFocus(GetDlgItem(dlg, IDC_FIND_TEXT));
+    SendMessageW(GetDlgItem(dlg, IDC_FIND_TEXT), EM_SETSEL, 0, -1);
 }
 
 void Find_Close(void)

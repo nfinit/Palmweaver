@@ -81,23 +81,41 @@ int Search_Find(const PwDoc *d, const wchar_t *needle, int n, int from,
     return 1;
 }
 
+/*
+ * Find every match first (left to right, not overlapping), then replace
+ * them all with one Hist_ReplaceEach: one compact undo entry instead of
+ * one per match (0.4.0.19 lost undo for ~7,200 matches), and no change at
+ * all if memory runs out.
+ */
 int Search_ReplaceAll(PwHistory *h, PwDoc *d, const wchar_t *needle, int n,
                       const wchar_t *repl, int m, int flags, int *outCount)
 {
-    int pos = 0, at, count = 0, status = PW_OK;
+    int *at = NULL, *grown;
+    int cap = 0, count = 0, pos = 0, found, status;
     int findFlags = flags & PW_FIND_MATCHCASE;
 
     if (outCount) *outCount = 0;
     if (!h || !d || !needle || n <= 0 || m < 0 || (m > 0 && !repl)) return PW_EINVAL;
 
-    Hist_BeginGroup(h);
-    while (Search_Find(d, needle, n, pos, findFlags, &at, NULL)) {
-        status = Hist_Edit(h, d, at, at + n, repl, m, HIST_OTHER, at, at + n);
-        if (status != PW_OK) break;
-        count++;
-        pos = at + m;   /* never rescan the replacement text */
+    while (Search_Find(d, needle, n, pos, findFlags, &found, NULL)) {
+        if (count == cap) {
+            cap = cap ? cap * 2 : 64;
+            grown = Pw_AllocInts(cap);
+            if (!grown) {
+                Pw_Free(at);
+                return PW_ENOMEM;
+            }
+            Pw_CopyInts(grown, at, count);
+            Pw_Free(at);
+            at = grown;
+        }
+        at[count++] = found;
+        pos = found + n;
     }
-    Hist_EndGroup(h);
-    if (outCount) *outCount = count;
+    if (count == 0) return PW_OK;
+
+    status = Hist_ReplaceEach(h, d, at, count, n, repl, m, at[0], at[0] + n);
+    Pw_Free(at);
+    if (status == PW_OK && outCount) *outCount = count;
     return status;
 }

@@ -31,10 +31,17 @@
 #define HIST_BACKSPACE 2  /* deleting backward: consecutive ones merge */
 #define HIST_DELETE    3  /* deleting forward: consecutive ones merge */
 
+/*
+ * One entry is one replace, or (atCount > 0, from Hist_ReplaceEach) the
+ * same replacement at many places, stored compactly: the positions, the
+ * replaced text of each range (or once, when they were all the same), and
+ * the replacement once. 0.4.0.19's Replace All recorded one entry per
+ * match; ~7,200 matches overran the 256 KB budget and undo was lost.
+ */
 typedef struct PwHistEntry {
-    int pos;          /* start of the edit */
-    int removedLen;   /* removed text is buf[0, removedLen) */
-    int insertedLen;  /* inserted text is buf[removedLen, +insertedLen) */
+    int pos;          /* start of the edit (first range) */
+    int removedLen;   /* removed text is buf[0, removedLen) (per range) */
+    int insertedLen;  /* inserted text follows the removed text(s) */
     int cap;          /* buf capacity in chars */
     wchar_t *buf;
     int selStart;     /* selection before the edit, restored on undo */
@@ -42,6 +49,9 @@ typedef struct PwHistEntry {
     int kind;
     int group;        /* 0 = own step; otherwise shared by the whole step */
     int sealed;       /* nothing more merges into this entry */
+    int *at;          /* range starts before the edit, ascending; or NULL */
+    int atCount;      /* number of ranges; 0 = a single replace at pos */
+    int same;         /* every range removed the same text: stored once */
 } PwHistEntry;
 
 typedef struct PwHistory {
@@ -72,6 +82,15 @@ void Hist_Clear(PwHistory *h, int docIsSaved);
 int  Hist_Edit(PwHistory *h, PwDoc *d, int start, int end,
                const wchar_t *text, int len, int kind,
                int selStart, int selEnd);
+
+/* Replace k ranges of n chars, starting at at[0..k) (ascending, not
+ * overlapping, positions in the document as it is now), each with
+ * repl[0..m), as ONE undo step stored compactly (see PwHistEntry). For
+ * Replace All. PW_OK, PW_EINVAL, or PW_ENOMEM with the document unchanged.
+ * As with Hist_Edit, a change too big to record is still made and history
+ * is dropped (Hist_TakeDropped). */
+int  Hist_ReplaceEach(PwHistory *h, PwDoc *d, const int *at, int k, int n,
+                      const wchar_t *repl, int m, int selStart, int selEnd);
 
 /* Undo/redo one step. PW_OK when something was done (selection to show is
  * written to *selStart and *selEnd), PW_EINVAL when there is nothing to do,
