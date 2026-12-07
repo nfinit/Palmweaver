@@ -440,7 +440,7 @@ static void MenuState(void)
 static void Layout(void)
 {
     RECT rc, sr;
-    int top, sbh = 0, parts[3];
+    int top, sbh = 0, parts[3], i;
 
     if (!A.main) return;
     GetClientRect(A.main, &rc);
@@ -455,8 +455,15 @@ static void Layout(void)
         parts[1] = rc.right * 78 / 100;
         parts[2] = -1;
         SendMessageW(A.status, SB_SETPARTS, 3, (LPARAM)parts);
+        /* Text sent before the parts existed went nowhere: forget what
+         * the cache thinks is shown and send it all again. */
+        for (i = 0; i < 3; i++) {
+            A.statusCache[i][0] = 1;   /* U+0001: matches no real text */
+            A.statusCache[i][1] = 0;
+        }
     }
     View_Move(0, top, rc.right, rc.bottom - top - sbh);
+    UpdateStatus();
 }
 
 /* ---- commands --------------------------------------------------------- */

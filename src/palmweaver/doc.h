@@ -59,9 +59,11 @@ typedef struct PwDoc {
 /* Number of characters in the document. */
 #define PW_DOC_LEN(d) ((d)->cap - ((d)->gapEnd - (d)->gapStart))
 
-/* Character at position i. No bounds check: 0 <= i < PW_DOC_LEN(d). */
+/* Character at position i. No bounds check: 0 <= i < PW_DOC_LEN(d).
+ * Cast back to wchar_t: ?: promotes to int, and VC6 warns (C4761) when
+ * that is passed to a wchar_t parameter. */
 #define PW_DOC_AT(d, i) \
-    ((i) < (d)->gapStart ? (d)->buf[(i)] : (d)->buf[(i) + ((d)->gapEnd - (d)->gapStart)])
+    ((wchar_t)((i) < (d)->gapStart ? (d)->buf[(i)] : (d)->buf[(i) + ((d)->gapEnd - (d)->gapStart)]))
 
 /* Set up an empty document. PW_OK or PW_ENOMEM. */
 int  Doc_Init(PwDoc *d);

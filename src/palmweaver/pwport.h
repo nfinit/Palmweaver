@@ -17,7 +17,11 @@
 #if defined(_WIN32) || defined(_WIN32_WCE) || defined(UNDER_CE)
 #include <windows.h>
 #else
-#include "hostshim.h"
+/* Named through a macro so VC6's dependency scanner, which follows
+ * #includes even in branches the compiler skips, doesn't go looking for
+ * the host-only header ("Could not find the file hostshim.h"). */
+#define PWPORT_HOST_HEADER "hostshim.h"
+#include PWPORT_HOST_HEADER
 #endif
 
 #endif /* PWPORT_H */
