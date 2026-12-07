@@ -198,8 +198,10 @@ static void UpdateTitle(void)
      * button (2089, device). */
     if (dirty == A.lastDirty) return;
     A.lastDirty = dirty;
-    Pw_StrCopy(title, MAX_PATH + 32, FileName());
-    if (dirty) Pw_StrAppend(title, MAX_PATH + 32, L"*");
+    /* The marker goes first: the H/PC taskbar truncates long titles, and
+     * "name.txt* - Palmweaver" hid it (owner, x86em, 2026-12-06). */
+    Pw_StrCopy(title, MAX_PATH + 32, dirty ? L"*" : L"");
+    Pw_StrAppend(title, MAX_PATH + 32, FileName());
     Pw_StrAppend(title, MAX_PATH + 32, L" - " APP_NAME);
     SetWindowTextW(A.main, title);
 }
