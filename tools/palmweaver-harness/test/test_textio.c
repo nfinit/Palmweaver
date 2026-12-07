@@ -400,7 +400,7 @@ void suite_text_roundtrip(void)
     Doc_Free(&d);
 }
 
-/* Real files from ../examples: each must load and save back byte for
+/* Real files from ../../examples: each must load and save back byte for
  * byte. Skipped quietly when the folder isn't there. */
 void suite_text_examples(void)
 {
@@ -421,7 +421,7 @@ void suite_text_examples(void)
         PwDoc d;
         PwTextInfo info;
 
-        sprintf(path, "../examples/%s", names[i]);
+        sprintf(path, "../../examples/%s", names[i]);
         fp = fopen(path, "rb");
         if (!fp) continue;
         fseek(fp, 0, SEEK_END);

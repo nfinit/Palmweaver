@@ -4,7 +4,7 @@ Builds and tests Palmweaver's portable core on Linux, in seconds, under
 AddressSanitizer and UBSan. The CE device and emulator are reserved for
 UI and platform behavior.
 
-The core is compiled **in place** from `../src/palmweaver/` (no copies),
+The core is compiled **in place** from `../../src/palmweaver/` (no copies),
 with the same flags discipline the CE build needs: `-std=c90 -pedantic
 -Werror` and 16-bit `wchar_t`.
 
@@ -25,7 +25,7 @@ Setup on AlmaLinux 9:
 
 ## Layout
 
-    ../src/palmweaver/   The real sources. Core modules are listed in
+    ../../src/palmweaver/  The real sources. Core modules are listed in
                          CORE_NAMES in the Makefile; app/UI files are
                          only compile-checked by `make appcheck`.
     host/hostshim.{h,c}  The Win32 whitelist the core may use: types,
@@ -66,5 +66,5 @@ Setup on AlmaLinux 9:
 ## Test corpus
 
 Most corpora are built in the test files. `suite_text_examples` also loads
-every file in `../examples/` and requires a byte-exact save, skipping
+every file in `../../examples/` and requires a byte-exact save, skipping
 quietly if the folder is missing.

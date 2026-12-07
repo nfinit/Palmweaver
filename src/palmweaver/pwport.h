@@ -3,7 +3,7 @@
  *
  * Core modules include "pwport.h" instead of <windows.h>. On CE and desktop
  * Windows builds this expands to the real headers. On the host test build
- * (palmweaver-harness/) it expands to the whitelist shim (hostshim.h).
+ * (tools/palmweaver-harness/) it expands to the whitelist shim (hostshim.h).
  *
  * RULE: portable core code may use ONLY the APIs the host shim declares:
  * LocalAlloc/LocalFree, lstr*W, MultiByteToWideChar/WideCharToMultiByte
