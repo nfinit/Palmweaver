@@ -88,7 +88,8 @@ int Search_Find(const PwDoc *d, const wchar_t *needle, int n, int from,
  * all if memory runs out.
  */
 int Search_ReplaceAll(PwHistory *h, PwDoc *d, const wchar_t *needle, int n,
-                      const wchar_t *repl, int m, int flags, int *outCount)
+                      const wchar_t *repl, int m, int flags,
+                      int selStart, int selEnd, int *outCount)
 {
     int *at = NULL, *grown;
     int cap = 0, count = 0, pos = 0, found, status;
@@ -114,7 +115,7 @@ int Search_ReplaceAll(PwHistory *h, PwDoc *d, const wchar_t *needle, int n,
     }
     if (count == 0) return PW_OK;
 
-    status = Hist_ReplaceEach(h, d, at, count, n, repl, m, at[0], at[0] + n);
+    status = Hist_ReplaceEach(h, d, at, count, n, repl, m, selStart, selEnd);
     Pw_Free(at);
     if (status == PW_OK && outCount) *outCount = count;
     return status;

@@ -598,7 +598,11 @@ static void Command(int id)
     case IDM_EDIT_SELECTALL: View_SelectAll(); break;
     case IDM_EDIT_FIND:      Find_ShowFind(); break;
     case IDM_EDIT_FINDNEXT:  Find_Next(); break;
-    case IDM_EDIT_REPLACE:   Find_ShowReplace(); break;
+    case IDM_EDIT_REPLACE:
+        /* Modeless: it keeps the focus. The View_Focus below took it back
+         * as soon as the dialog opened (0.4.0.19-20 on the 620LX). */
+        Find_ShowReplace();
+        return;
     case IDM_EDIT_GOTO:      Find_ShowGoTo(); break;
 
     case IDM_VIEW_WORDWRAP:

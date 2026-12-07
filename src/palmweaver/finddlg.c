@@ -196,7 +196,7 @@ static void ReplaceAll(void)
     View_GetSel(&s, &e);
     View_DocWillChange();
     st = Search_ReplaceAll(F.hist, F.doc, F.find, lstrlenW(F.find),
-                           F.repl, lstrlenW(F.repl), Flags(), &count);
+                           F.repl, lstrlenW(F.repl), Flags(), s, e, &count);
     if (count > 0) {
         if (s > Doc_Length(F.doc)) s = Doc_Length(F.doc);
         View_DocChanged(s, s);
@@ -355,9 +355,9 @@ void Find_ShowReplace(void)
     }
     F.replace = dlg;
     ShowWindow(dlg, SW_SHOW);
-    /* Focus set during WM_INITDIALOG doesn't survive: the dialog is still
-     * hidden then, and showing it left the focus in the text (owner,
-     * 0.4.0.19; the modal dialogs are fine). Set it again now. */
+    /* Focus the search box once visible. (The 0.4.0.19 "opens unfocused"
+     * bug was Command() in main.c focusing the view after every command;
+     * Replace now returns before that.) */
     SetFocus(GetDlgItem(dlg, IDC_FIND_TEXT));
     SendMessageW(GetDlgItem(dlg, IDC_FIND_TEXT), EM_SETSEL, 0, -1);
 }

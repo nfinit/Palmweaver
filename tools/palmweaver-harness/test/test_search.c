@@ -55,25 +55,28 @@ void suite_search_replace(void)
     DocFromString(&d, L"cat Cat CAT concat");
     Hist_Init(&h, 100, 1L << 20);
 
-    CHECK_EQ_INT(Search_ReplaceAll(&h, &d, L"cat", 3, L"dog", 3, 0, &count), PW_OK);
+    CHECK_EQ_INT(Search_ReplaceAll(&h, &d, L"cat", 3, L"dog", 3, 0, 9, 11, &count), PW_OK);
     CHECK_EQ_INT(count, 4);
     CHECK_EQ_WSTR(DocText(&d), L"dog dog dog condog");
     CHECK_EQ_INT(h.steps, 1);
     CHECK_EQ_INT(Hist_Undo(&h, &d, &s, &e), PW_OK);
     CHECK_EQ_WSTR(DocText(&d), L"cat Cat CAT concat");
+    /* Undo puts back the selection from before, not the first match. */
+    CHECK_EQ_INT(s, 9);
+    CHECK_EQ_INT(e, 11);
 
     /* Replacement containing the needle doesn't loop forever. */
-    CHECK_EQ_INT(Search_ReplaceAll(&h, &d, L"a", 1, L"aa", 2, PW_FIND_MATCHCASE, &count), PW_OK);
+    CHECK_EQ_INT(Search_ReplaceAll(&h, &d, L"a", 1, L"aa", 2, PW_FIND_MATCHCASE, 0, 0, &count), PW_OK);
     CHECK_EQ_INT(count, 3);
     CHECK_EQ_WSTR(DocText(&d), L"caat Caat CAT concaat");
 
     /* Delete all; across lines; no matches. */
     Hist_Undo(&h, &d, &s, &e);
-    CHECK_EQ_INT(Search_ReplaceAll(&h, &d, L" ", 1, NULL, 0, 0, &count), PW_OK);
+    CHECK_EQ_INT(Search_ReplaceAll(&h, &d, L" ", 1, NULL, 0, 0, 0, 0, &count), PW_OK);
     CHECK_EQ_WSTR(DocText(&d), L"catCatCATconcat");
-    CHECK_EQ_INT(Search_ReplaceAll(&h, &d, L"zzz", 3, L"y", 1, 0, &count), PW_OK);
+    CHECK_EQ_INT(Search_ReplaceAll(&h, &d, L"zzz", 3, L"y", 1, 0, 0, 0, &count), PW_OK);
     CHECK_EQ_INT(count, 0);
-    CHECK_EQ_INT(Search_ReplaceAll(&h, &d, L"", 0, L"y", 1, 0, &count), PW_EINVAL);
+    CHECK_EQ_INT(Search_ReplaceAll(&h, &d, L"", 0, L"y", 1, 0, 0, 0, &count), PW_EINVAL);
 
     Hist_Free(&h);
     Doc_Free(&d);
@@ -184,7 +187,7 @@ void suite_search_replace_random(void)
         want[wl] = 0;
 
         CHECK_EQ_INT(Search_ReplaceAll(&h, &d, needle, n, repl, m,
-                                       fold ? 0 : PW_FIND_MATCHCASE, &count), PW_OK);
+                                       fold ? 0 : PW_FIND_MATCHCASE, 0, 0, &count), PW_OK);
         CHECK_EQ_INT(count, wantCount);
         CHECK_EQ_WSTR(DocText(&d), want);
         CHECK_EQ_INT(Doc_LineCount(&d), 1 + Pw_CountChar(want, wl, L'\n'));
@@ -213,12 +216,13 @@ void suite_search_replace_random(void)
         Doc_Init(&d);
         Doc_Replace(&d, 0, 0, big, N * 4);
         Hist_Init(&h, 200, 256L * 1024L);
-        CHECK_EQ_INT(Search_ReplaceAll(&h, &d, L"the", 3, L"THE", 3, 0, &count), PW_OK);
+        CHECK_EQ_INT(Search_ReplaceAll(&h, &d, L"the", 3, L"THE", 3, 0, 40000, 40003, &count), PW_OK);
         CHECK_EQ_INT(count, N);
         CHECK(Hist_CanUndo(&h));
         CHECK_EQ_INT(Hist_TakeDropped(&h), 0);
         CHECK(h.bytes < 256L * 1024L);
         CHECK_EQ_INT(Hist_Undo(&h, &d, &s, &e), PW_OK);
+        CHECK_EQ_INT(s, 40000);   /* back where the user was */
         CHECK_EQ_INT(Doc_CharAt(&d, 0), L'T');
         CHECK_EQ_INT(Doc_CharAt(&d, 4), L't');
         CHECK_EQ_INT(Doc_Length(&d), N * 4);
