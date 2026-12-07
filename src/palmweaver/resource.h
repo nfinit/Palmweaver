@@ -1,15 +1,50 @@
 /*
  * Palmweaver - Text Editor for Windows CE
- * resource.h - Resource identifiers and version
+ * resource.h - Version, resource IDs and command IDs.
  *
- * 0.4 rewrite. Only the version lives here until the UI layer exists.
+ * Included by palmweaver.rc as well as the C sources. The resource
+ * compiler defines RC_INVOKED; anything it shouldn't see (the version
+ * string) stays inside the #ifndef below. 2089's CE port includes its
+ * resource.h from its .rc this way on the same toolchain (NOTES 2026-12-06).
  */
 
 #ifndef RESOURCE_H
 #define RESOURCE_H
 
+#ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.0"
+#define PALMWEAVER_VERSION      L"0.4.0.1"
+#endif
+
+/* Icon: ID 1, which CE 2.0's shell shows well (as 0.3 and 2089 use). */
+#define IDI_PALMWEAVER          1
+
+/* Controls. */
+#define ID_EDIT                 1001
+#define ID_STATUSBAR            1002
+#define ID_CMDBAR               1003
+
+/*
+ * Commands. All well clear of IDOK (1) and IDCANCEL (2): a caption OK
+ * button sends IDOK, which must never be taken for a menu command.
+ */
+#define IDM_FILE_NEW            201
+#define IDM_FILE_OPEN           202
+#define IDM_FILE_SAVE           203
+#define IDM_FILE_SAVEAS         204
+#define IDM_FILE_EXIT           206
+
+#define IDM_EDIT_UNDO           301
+#define IDM_EDIT_CUT            302
+#define IDM_EDIT_COPY           303
+#define IDM_EDIT_PASTE          304
+#define IDM_EDIT_SELECTALL      305
+#define IDM_EDIT_REDO           316
+
+#define IDM_VIEW_WORDWRAP       351
+#define IDM_VIEW_STATUSBAR      353
+
+#define IDM_HELP_ABOUT          401
 
 #endif /* RESOURCE_H */

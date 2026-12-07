@@ -1,0 +1,94 @@
+/*
+ * fileio.c - Files by path: open into a PwDoc, and safe save.
+ * See fileio.h.
+ */
+#include <windows.h>
+#include "fileio.h"
+
+#define TEMP_SUFFIX L".pw~"
+
+int File_Load(const wchar_t *path, PwDoc *doc, PwTextInfo *info)
+{
+    HANDLE h;
+    DWORD size;
+    int st;
+
+    if (!path || !path[0] || !doc) return FILE_ERR_OPEN;
+    h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return FILE_ERR_OPEN;
+
+    size = GetFileSize(h, NULL);
+    if (size == 0xFFFFFFFF) {
+        CloseHandle(h);
+        return FILE_ERR_READ;
+    }
+    if (size > (DWORD)FILE_MAX_BYTES) {
+        CloseHandle(h);
+        return FILE_ERR_TOOBIG;
+    }
+
+    st = Text_Load(doc, (int)size, Text_HandleRead, Text_HandleRewind, (void *)h, info);
+    CloseHandle(h);
+    if (st == PW_OK) return FILE_OK;
+    if (st == PW_ENOMEM) return FILE_ERR_NOMEM;
+    if (st == PW_ETOOBIG) return FILE_ERR_TOOBIG;
+    return FILE_ERR_READ;
+}
+
+int File_SaveSafe(const wchar_t *path, const PwDoc *doc, int encoding,
+                  int newline, wchar_t *tempOut, int tempChars)
+{
+    wchar_t temp[MAX_PATH];
+    HANDLE h;
+    int st, closed;
+
+    if (tempOut && tempChars > 0) tempOut[0] = 0;
+    if (!path || !path[0] || !doc) return FILE_ERR_CREATE;
+    if (!Pw_StrCopy(temp, MAX_PATH, path) || !Pw_StrAppend(temp, MAX_PATH, TEMP_SUFFIX)) {
+        return FILE_ERR_PATH;
+    }
+
+    DeleteFileW(temp);   /* a stale one from an earlier failed save */
+    h = CreateFileW(temp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return FILE_ERR_CREATE;
+
+    st = Text_Save(doc, encoding, newline, Text_HandleWrite, (void *)h);
+    closed = CloseHandle(h);
+    if (st != PW_OK || !closed) {
+        DeleteFileW(temp);
+        return FILE_ERR_WRITE;
+    }
+
+    /* The temp file is complete. Only now touch the original. MoveFileW
+     * won't overwrite, so the original goes first. */
+    if (GetFileAttributesW(path) != 0xFFFFFFFF) {
+        if (!DeleteFileW(path)) {
+            DeleteFileW(temp);
+            return FILE_ERR_REPLACE;
+        }
+    }
+    if (!MoveFileW(temp, path)) {
+        if (tempOut) Pw_StrCopy(tempOut, tempChars, temp);
+        return FILE_ERR_RENAME;
+    }
+    return FILE_OK;
+}
+
+const wchar_t *File_ErrorText(int code)
+{
+    switch (code) {
+    case FILE_OK:          return L"OK.";
+    case FILE_ERR_OPEN:    return L"The file could not be opened.";
+    case FILE_ERR_TOOBIG:  return L"The file is too large to open on this device (2 MB at most).";
+    case FILE_ERR_NOMEM:   return L"There is not enough memory to open the file.";
+    case FILE_ERR_READ:    return L"The file could not be read.";
+    case FILE_ERR_PATH:    return L"The file name is too long to save safely.";
+    case FILE_ERR_CREATE:  return L"The file could not be saved: a temporary file could not be created there. The original is unchanged.";
+    case FILE_ERR_WRITE:   return L"The file could not be saved (is the storage full?). The original is unchanged.";
+    case FILE_ERR_REPLACE: return L"The file could not be replaced (is it read-only or in use?). The original is unchanged.";
+    case FILE_ERR_RENAME:  return L"The old file was removed but the new one could not be renamed into place. Your text is in the temporary file:";
+    }
+    return L"Unknown error.";
+}

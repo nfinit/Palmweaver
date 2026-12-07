@@ -1,0 +1,660 @@
+/*
+ * Palmweaver - Text Editor for Windows CE
+ * main.c - WinMain, the main window, menus, file commands, status bar.
+ *
+ * 0.4.0.1: the first build of the 0.4 rewrite. Scope (PLAN.md): main
+ * window, command bar and menus, the EDIT view onto document slices,
+ * observed undo/redo, open/save keeping each file's encoding and newline
+ * style (with safe save), and the status bar.
+ *
+ * App state lives in one struct (A). The document (PwDoc) owns the text;
+ * the view (view.c) shows it; the history (PwHistory) owns undo and the
+ * saved/dirty state. Nothing here keeps its own copy of any of those.
+ */
+#include <windows.h>
+#include <commctrl.h>
+#include "main.h"
+#include "resource.h"
+#include "doc.h"
+#include "history.h"
+#include "textio.h"
+#include "view.h"
+#include "fileio.h"
+#include "filepicker.h"
+
+/* Constants older CE SDK headers may lack (0.3 and 2089). */
+#ifndef ICON_SMALL
+#define ICON_SMALL 0
+#endif
+#ifndef SWP_FRAMECHANGED
+#define SWP_FRAMECHANGED 0x0020
+#endif
+
+#define APP_CLASS      L"PalmweaverMain"
+#define APP_NAME       L"Palmweaver"
+#define HIST_MAX_STEPS 200
+#define HIST_MAX_BYTES (256L * 1024L)   /* undo memory budget */
+#define MSG_CHARS      160
+
+HINSTANCE g_hInst;
+
+static struct {
+    HWND main;
+    HWND cmdbar;
+    HWND status;
+    HFONT font;
+    PwDoc doc;
+    PwHistory hist;
+    wchar_t path[MAX_PATH];   /* "" = untitled */
+    int encoding;             /* PW_ENC_* to save with */
+    int newline;              /* PW_NL_* to save with */
+    int wrap;
+    int showStatus;
+    wchar_t msg[MSG_CHARS];   /* temporary status message, "" = none */
+    int lastDirty;            /* -1 = title not set yet */
+    wchar_t statusCache[3][64];
+} A;
+
+static const wchar_t g_filter[] =
+    L"Text (*.txt)\0*.txt\0Markdown (*.md)\0*.md\0HTML (*.htm)\0*.htm\0All Files (*.*)\0*.*\0";
+
+/* ---- forward declarations ------------------------------------------ */
+
+static void UpdateTitle(void);
+static void UpdateStatus(void);
+static void SetMsg(const wchar_t *text);
+static int  DoSave(void);
+
+/* ---- shortcuts: one table for keys, menus and beep suppression ------ */
+
+#define MOD_C 1   /* Ctrl */
+#define MOD_S 2   /* Shift */
+#define MOD_A 4   /* Alt */
+
+typedef struct KeyBind {
+    UINT vk;
+    int mods;
+    int cmd;
+} KeyBind;
+
+static const KeyBind g_keys[] = {
+    { 'N', MOD_C, IDM_FILE_NEW },
+    { 'O', MOD_C, IDM_FILE_OPEN },
+    { 'S', MOD_C, IDM_FILE_SAVE },
+    { 'W', MOD_C, IDM_FILE_EXIT },        /* Pocket Word's close key */
+    { 'X', MOD_A, IDM_FILE_EXIT },
+    { 'Z', MOD_C, IDM_EDIT_UNDO },
+    { 'Y', MOD_C, IDM_EDIT_REDO },
+    { 'X', MOD_C, IDM_EDIT_CUT },
+    { 'C', MOD_C, IDM_EDIT_COPY },
+    { 'V', MOD_C, IDM_EDIT_PASTE },
+    { 'A', MOD_C, IDM_EDIT_SELECTALL },
+    { 'W', MOD_A, IDM_VIEW_WORDWRAP },
+    { 'B', MOD_A, IDM_VIEW_STATUSBAR }
+};
+#define NKEYS ((int)(sizeof(g_keys) / sizeof(g_keys[0])))
+
+static int CurrentMods(UINT msg)
+{
+    int m = 0;
+    if (GetKeyState(VK_CONTROL) < 0) m |= MOD_C;
+    if (GetKeyState(VK_SHIFT) < 0) m |= MOD_S;
+    if (GetKeyState(VK_MENU) < 0 || msg == WM_SYSKEYDOWN || msg == WM_SYSCHAR) m |= MOD_A;
+    return m;
+}
+
+/*
+ * Called by the view for every key message. Commands are POSTED, so they
+ * run after the control has finished with the key (closing the app from
+ * inside the control's own message would destroy it mid-message).
+ */
+static int AppShortcut(UINT msg, WPARAM wp)
+{
+    int i, mods = CurrentMods(msg);
+    UINT letter;
+
+    if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
+        for (i = 0; i < NKEYS; i++) {
+            if (g_keys[i].vk == (UINT)wp && g_keys[i].mods == mods) {
+                PostMessageW(A.main, WM_COMMAND, (WPARAM)g_keys[i].cmd, 0);
+                return 1;
+            }
+        }
+        return 0;
+    }
+    /* The WM_CHAR/WM_SYSCHAR of a handled combination: swallow it, or the
+     * EDIT control beeps (or inserts a control character). */
+    if (msg == WM_CHAR && (mods & MOD_C) && wp >= 1 && wp <= 26) {
+        letter = (UINT)(L'A' + wp - 1);
+    } else if (msg == WM_SYSCHAR) {
+        letter = (UINT)wp;
+        if (letter >= L'a' && letter <= L'z') letter -= 32;
+    } else {
+        return 0;
+    }
+    for (i = 0; i < NKEYS; i++) {
+        if (g_keys[i].vk == letter && (g_keys[i].mods & ~MOD_S) == (mods & ~MOD_S)) return 1;
+    }
+    return 0;
+}
+
+/* ---- view hooks ------------------------------------------------------ */
+
+static void OnTextChanged(void)
+{
+    UpdateTitle();
+    UpdateStatus();
+}
+
+static void OnCaretMoved(void)
+{
+    UpdateStatus();
+}
+
+static void OnProblem(int what)
+{
+    if (what == VIEW_PROBLEM_HISTDROP) {
+        SetMsg(L"Undo history cleared: that edit was too large to undo");
+    } else {
+        MessageBoxW(A.main, L"Not enough memory to complete that edit.",
+                    APP_NAME, MB_OK | MB_ICONERROR);
+    }
+}
+
+/* ---- title and status bar ------------------------------------------ */
+
+static const wchar_t *FileName(void)
+{
+    const wchar_t *name = A.path, *p;
+
+    if (!A.path[0]) return L"Untitled";
+    for (p = A.path; *p; p++) {
+        if (*p == L'\\') name = p + 1;
+    }
+    return name;
+}
+
+static void UpdateTitle(void)
+{
+    wchar_t title[MAX_PATH + 32];
+    int dirty = Hist_IsDirty(&A.hist);
+
+    /* Only when it changes: each SetWindowText redraws the taskbar
+     * button (2089, device). */
+    if (dirty == A.lastDirty) return;
+    A.lastDirty = dirty;
+    Pw_StrCopy(title, MAX_PATH + 32, FileName());
+    if (dirty) Pw_StrAppend(title, MAX_PATH + 32, L"*");
+    Pw_StrAppend(title, MAX_PATH + 32, L" - " APP_NAME);
+    SetWindowTextW(A.main, title);
+}
+
+static void TitleChanged(void)
+{
+    A.lastDirty = -1;
+    UpdateTitle();
+}
+
+static void SetPart(int part, const wchar_t *text)
+{
+    if (!A.status) return;
+    if (lstrcmpW(A.statusCache[part], text) == 0) return;
+    Pw_StrCopy(A.statusCache[part], 64, text);
+    SendMessageW(A.status, SB_SETTEXTW, (WPARAM)part, (LPARAM)text);
+}
+
+static const wchar_t *EncodingName(int enc)
+{
+    switch (enc) {
+    case PW_ENC_UTF16LE: return L"UTF-16";
+    case PW_ENC_UTF8BOM: return L"UTF-8 BOM";
+    case PW_ENC_UTF8:    return L"UTF-8";
+    case PW_ENC_ACP:     return L"ANSI";
+    }
+    return L"?";
+}
+
+static const wchar_t *NewlineName(int nl)
+{
+    switch (nl) {
+    case PW_NL_CRLF: return L"CRLF";
+    case PW_NL_LF:   return L"LF";
+    case PW_NL_CR:   return L"CR";
+    }
+    return L"?";
+}
+
+static void UpdateStatus(void)
+{
+    wchar_t buf[64];
+    int s, e, line, col;
+
+    if (!A.status) return;
+    if (A.msg[0]) {
+        SetPart(0, A.msg);
+    } else {
+        View_GetSel(&s, &e);
+        line = Doc_LineFromPos(&A.doc, e);
+        col = e - Doc_LineStart(&A.doc, line);
+        wsprintfW(buf, L"Ln %d, Col %d", line + 1, col + 1);
+        SetPart(0, buf);
+    }
+    wsprintfW(buf, L"%d lines, %d chars", Doc_LineCount(&A.doc), Doc_Length(&A.doc));
+    SetPart(1, buf);
+    wsprintfW(buf, L"%s %s", EncodingName(A.encoding), NewlineName(A.newline));
+    SetPart(2, buf);
+}
+
+/* A temporary message: stays until the next command clears it. */
+static void SetMsg(const wchar_t *text)
+{
+    Pw_StrCopy(A.msg, MSG_CHARS, text ? text : L"");
+    UpdateStatus();
+    if (A.status) UpdateWindow(A.status);
+}
+
+/* ---- documents ------------------------------------------------------- */
+
+/* Ask to save a changed document. 1 = go ahead, 0 = cancelled. */
+static int PromptSave(void)
+{
+    wchar_t q[MAX_PATH + 48];
+    int r;
+
+    if (!Hist_IsDirty(&A.hist)) return 1;
+    Pw_StrCopy(q, MAX_PATH + 48, L"Save changes to ");
+    Pw_StrAppend(q, MAX_PATH + 48, FileName());
+    Pw_StrAppend(q, MAX_PATH + 48, L"?");
+    r = MessageBoxW(A.main, q, APP_NAME, MB_YESNOCANCEL | MB_ICONQUESTION);
+    if (r == IDCANCEL) return 0;
+    if (r == IDYES) return DoSave();
+    return 1;
+}
+
+static void DoNew(void)
+{
+    if (!PromptSave()) return;
+    Doc_Replace(&A.doc, 0, Doc_Length(&A.doc), NULL, 0);   /* no allocation */
+    Hist_Clear(&A.hist, 1);
+    A.path[0] = 0;
+    A.encoding = PW_ENC_UTF16LE;   /* decision 2026-11-27 */
+    A.newline = PW_NL_CRLF;
+    A.msg[0] = 0;
+    View_Reload(0);
+    TitleChanged();
+    UpdateStatus();
+}
+
+static void OpenPath(const wchar_t *path)
+{
+    PwTextInfo info;
+    wchar_t m[MSG_CHARS];
+    int st;
+
+    SetMsg(L"Opening...");
+    st = File_Load(path, &A.doc, &info);
+    if (st != FILE_OK) {
+        SetMsg(NULL);
+        MessageBoxW(A.main, File_ErrorText(st), APP_NAME, MB_OK | MB_ICONERROR);
+        return;   /* the document is unchanged */
+    }
+    Pw_StrCopy(A.path, MAX_PATH, path);
+    A.encoding = info.encoding;
+    A.newline = info.newline;
+    Hist_Clear(&A.hist, 1);
+    View_Reload(0);
+    TitleChanged();
+
+    Pw_StrCopy(m, MSG_CHARS, L"Opened");
+    if (info.mixed) {
+        Pw_StrAppend(m, MSG_CHARS, L"; mixed line endings, will save as ");
+        Pw_StrAppend(m, MSG_CHARS, NewlineName(info.newline));
+    }
+    if (info.badBytes) Pw_StrAppend(m, MSG_CHARS, L"; some bytes were not valid text");
+    SetMsg(m);
+}
+
+static void DoOpen(void)
+{
+    wchar_t file[MAX_PATH];
+
+    if (!PromptSave()) return;
+    file[0] = 0;
+    if (!FilePicker(A.main, file, MAX_PATH, L"Open", g_filter, NULL, NULL, 0)) return;
+    OpenPath(file);
+}
+
+/* Save to path in the current encoding (asking first if ANSI would lose
+ * characters). 1 on success. */
+static int SaveTo(const wchar_t *path)
+{
+    wchar_t q[160], temp[MAX_PATH], n[16];
+    int enc = A.encoding, lost, st, r;
+
+    if (enc == PW_ENC_ACP) {
+        lost = Text_CountUnencodable(&A.doc, PW_ENC_ACP);
+        if (lost != 0) {
+            Pw_FormatInt(lost, n, 16);
+            Pw_StrCopy(q, 160, n);
+            Pw_StrAppend(q, 160, L" character(s) can't be saved in this file's ANSI "
+                                 L"encoding.\n\nSave as UTF-8 instead?\n"
+                                 L"(No saves as ANSI; they become '?'.)");
+            r = MessageBoxW(A.main, q, APP_NAME, MB_YESNOCANCEL | MB_ICONQUESTION);
+            if (r == IDCANCEL) return 0;
+            if (r == IDYES) enc = PW_ENC_UTF8BOM;
+        }
+    }
+
+    SetMsg(L"Saving...");
+    st = File_SaveSafe(path, &A.doc, enc, A.newline, temp, MAX_PATH);
+    if (st != FILE_OK) {
+        SetMsg(NULL);
+        Pw_StrCopy(q, 160, File_ErrorText(st));
+        if (st == FILE_ERR_RENAME) {
+            Pw_StrAppend(q, 160, L"\n");
+            Pw_StrAppend(q, 160, temp);
+        }
+        MessageBoxW(A.main, q, APP_NAME, MB_OK | MB_ICONERROR);
+        return 0;
+    }
+    A.encoding = enc;
+    Hist_MarkSaved(&A.hist);
+    SetMsg(L"Saved");
+    return 1;
+}
+
+static int DoSaveAs(void)
+{
+    wchar_t file[MAX_PATH];
+
+    Pw_StrCopy(file, MAX_PATH, A.path);
+    if (!FilePicker(A.main, file, MAX_PATH, L"Save As", g_filter, L"txt", NULL, 1)) return 0;
+    if (!SaveTo(file)) return 0;
+    /* Only now: a failed Save As leaves the document's path alone. */
+    Pw_StrCopy(A.path, MAX_PATH, file);
+    TitleChanged();
+    return 1;
+}
+
+static int DoSave(void)
+{
+    if (!A.path[0]) return DoSaveAs();
+    if (!SaveTo(A.path)) return 0;
+    UpdateTitle();
+    return 1;
+}
+
+/* ---- menus ------------------------------------------------------------ */
+
+static HMENU BuildMenu(void)
+{
+    HMENU bar = CreateMenu();
+    HMENU file = CreatePopupMenu();
+    HMENU edit = CreatePopupMenu();
+    HMENU view = CreatePopupMenu();
+    HMENU help = CreatePopupMenu();
+
+    AppendMenuW(file, MF_STRING, IDM_FILE_NEW, L"&New\tCtrl+N");
+    AppendMenuW(file, MF_STRING, IDM_FILE_OPEN, L"&Open...\tCtrl+O");
+    AppendMenuW(file, MF_STRING, IDM_FILE_SAVE, L"&Save\tCtrl+S");
+    AppendMenuW(file, MF_STRING, IDM_FILE_SAVEAS, L"Save &As...");
+    AppendMenuW(file, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(file, MF_STRING, IDM_FILE_EXIT, L"E&xit\tCtrl+W");
+
+    AppendMenuW(edit, MF_STRING, IDM_EDIT_UNDO, L"&Undo\tCtrl+Z");
+    AppendMenuW(edit, MF_STRING, IDM_EDIT_REDO, L"&Redo\tCtrl+Y");
+    AppendMenuW(edit, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(edit, MF_STRING, IDM_EDIT_CUT, L"Cu&t\tCtrl+X");
+    AppendMenuW(edit, MF_STRING, IDM_EDIT_COPY, L"&Copy\tCtrl+C");
+    AppendMenuW(edit, MF_STRING, IDM_EDIT_PASTE, L"&Paste\tCtrl+V");
+    AppendMenuW(edit, MF_STRING, IDM_EDIT_SELECTALL, L"Select &All\tCtrl+A");
+
+    AppendMenuW(view, MF_STRING, IDM_VIEW_WORDWRAP, L"&Word Wrap\tAlt+W");
+    AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"&Status Bar\tAlt+B");
+
+    AppendMenuW(help, MF_STRING, IDM_HELP_ABOUT, L"&About Palmweaver...");
+
+    /* CE 2.0 headers have no UINT_PTR: popup handles go as UINT (2089). */
+    AppendMenuW(bar, MF_POPUP, (UINT)file, L"&File");
+    AppendMenuW(bar, MF_POPUP, (UINT)edit, L"&Edit");
+    AppendMenuW(bar, MF_POPUP, (UINT)view, L"&View");
+    AppendMenuW(bar, MF_POPUP, (UINT)help, L"&Help");
+    return bar;
+}
+
+/* The command bar keeps its own copy of the menu: change items there,
+ * by command (2089, device). */
+static void MenuState(void)
+{
+    HMENU m = A.cmdbar ? CommandBar_GetMenu(A.cmdbar, 0) : NULL;
+
+    if (!m) return;
+    EnableMenuItem(m, IDM_EDIT_UNDO, MF_BYCOMMAND | (Hist_CanUndo(&A.hist) ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(m, IDM_EDIT_REDO, MF_BYCOMMAND | (Hist_CanRedo(&A.hist) ? MF_ENABLED : MF_GRAYED));
+    CheckMenuItem(m, IDM_VIEW_WORDWRAP, MF_BYCOMMAND | (A.wrap ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_VIEW_STATUSBAR, MF_BYCOMMAND | (A.showStatus ? MF_CHECKED : MF_UNCHECKED));
+}
+
+/* ---- layout ----------------------------------------------------------- */
+
+static void Layout(void)
+{
+    RECT rc, sr;
+    int top, sbh = 0, parts[3];
+
+    if (!A.main) return;
+    GetClientRect(A.main, &rc);
+    top = A.cmdbar ? CommandBar_Height(A.cmdbar) : 0;
+    if (A.status) {
+        SendMessageW(A.status, WM_SIZE, 0, 0);
+        if (A.showStatus) {
+            GetWindowRect(A.status, &sr);
+            sbh = sr.bottom - sr.top;
+        }
+        parts[0] = rc.right * 45 / 100;
+        parts[1] = rc.right * 78 / 100;
+        parts[2] = -1;
+        SendMessageW(A.status, SB_SETPARTS, 3, (LPARAM)parts);
+    }
+    View_Move(0, top, rc.right, rc.bottom - top - sbh);
+}
+
+/* ---- commands --------------------------------------------------------- */
+
+static void ShowAbout(void)
+{
+    MessageBoxW(A.main,
+        L"Palmweaver " PALMWEAVER_VERSION L"\n\n"
+        L"A text editor for Windows CE.\n\n"
+        L"0.4 preview: a rewrite in progress. Open, edit, undo and save "
+        L"are new; most 0.3 features return in later builds.",
+        L"About Palmweaver", MB_OK | MB_ICONINFORMATION);
+}
+
+static void Command(int id)
+{
+    /* Any command ends a temporary status message. */
+    if (A.msg[0]) {
+        A.msg[0] = 0;
+        UpdateStatus();
+    }
+
+    switch (id) {
+    case IDM_FILE_NEW:    DoNew(); break;
+    case IDM_FILE_OPEN:   DoOpen(); break;
+    case IDM_FILE_SAVE:   DoSave(); break;
+    case IDM_FILE_SAVEAS: DoSaveAs(); break;
+    case IDM_FILE_EXIT:   SendMessageW(A.main, WM_CLOSE, 0, 0); return;
+
+    case IDM_EDIT_UNDO:
+        if (!View_Undo()) SetMsg(L"Nothing to undo");
+        break;
+    case IDM_EDIT_REDO:
+        if (!View_Redo()) SetMsg(L"Nothing to redo");
+        break;
+    case IDM_EDIT_CUT:       View_Cut(); break;
+    case IDM_EDIT_COPY:      View_Copy(); break;
+    case IDM_EDIT_PASTE:     View_Paste(); break;
+    case IDM_EDIT_SELECTALL: View_SelectAll(); break;
+
+    case IDM_VIEW_WORDWRAP:
+        if (View_SetWrap(!A.wrap)) A.wrap = !A.wrap;
+        break;
+    case IDM_VIEW_STATUSBAR:
+        A.showStatus = !A.showStatus;
+        if (A.status) ShowWindow(A.status, A.showStatus ? SW_SHOW : SW_HIDE);
+        Layout();
+        break;
+
+    case IDM_HELP_ABOUT: ShowAbout(); break;
+    }
+    View_Focus();
+}
+
+/* ---- the main window -------------------------------------------------- */
+
+static int OnCreate(HWND hwnd)
+{
+    LOGFONTW lf;
+    PwViewHooks hooks;
+    static const LOGFONTW zero;
+
+    A.main = hwnd;
+
+    A.cmdbar = CommandBar_Create(g_hInst, hwnd, ID_CMDBAR);
+    if (A.cmdbar) {
+        CommandBar_InsertMenubarEx(A.cmdbar, NULL, (LPTSTR)BuildMenu(), 0);
+        CommandBar_AddAdornments(A.cmdbar, 0, 0);
+    }
+
+    A.status = CreateWindowW(STATUSCLASSNAMEW, NULL,
+                             WS_CHILD | (A.showStatus ? WS_VISIBLE : 0),
+                             0, 0, 0, 0, hwnd, (HMENU)ID_STATUSBAR, g_hInst, NULL);
+
+    lf = zero;
+    lf.lfHeight = 14;   /* as 0.3 */
+    lf.lfPitchAndFamily = FIXED_PITCH | FF_MODERN;
+    Pw_StrCopy(lf.lfFaceName, LF_FACESIZE, L"Courier New");
+    A.font = CreateFontIndirectW(&lf);
+
+    hooks.shortcut = AppShortcut;
+    hooks.textChanged = OnTextChanged;
+    hooks.caretMoved = OnCaretMoved;
+    hooks.problem = OnProblem;
+    if (!View_Create(hwnd, g_hInst, ID_EDIT, &A.doc, &A.hist, A.font, A.wrap, &hooks)) {
+        return 0;
+    }
+    Layout();
+    View_Focus();
+    TitleChanged();
+    SetMsg(L"Palmweaver " PALMWEAVER_VERSION);
+    return 1;
+}
+
+LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg) {
+    case WM_CREATE:
+        return OnCreate(hwnd) ? 0 : -1;
+
+    case WM_SIZE:
+        Layout();
+        return 0;
+
+    case WM_SETFOCUS:
+        View_Focus();
+        return 0;
+
+    case WM_INITMENUPOPUP:
+        MenuState();
+        break;
+
+    case WM_COMMAND:
+        if (LOWORD(wp) == ID_EDIT) {
+            if (HIWORD(wp) == EN_CHANGE) View_OnEditChange();
+            return 0;
+        }
+        /* IDOK (1) and IDCANCEL (2) are never menu commands. */
+        if (LOWORD(wp) > IDCANCEL) Command(LOWORD(wp));
+        return 0;
+
+    case WM_CLOSE:
+        if (PromptSave()) DestroyWindow(hwnd);
+        return 0;
+
+    case WM_DESTROY:
+        View_Destroy();
+        if (A.cmdbar) CommandBar_Destroy(A.cmdbar);
+        A.cmdbar = NULL;
+        A.status = NULL;
+        if (A.font) DeleteObject(A.font);
+        A.font = NULL;
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
+                   LPWSTR lpCmdLine, int nCmdShow)
+{
+    WNDCLASSW wc;
+    MSG msg;
+    HWND hwnd;
+    LONG style;
+
+    (void)hPrevInstance;
+    (void)lpCmdLine;
+    g_hInst = hInstance;
+
+    A.wrap = 1;
+    A.showStatus = 1;
+    A.encoding = PW_ENC_UTF16LE;
+    A.newline = PW_NL_CRLF;
+    A.lastDirty = -1;
+    if (Doc_Init(&A.doc) != PW_OK) return 1;
+    Hist_Init(&A.hist, HIST_MAX_STEPS, HIST_MAX_BYTES);
+
+    InitCommonControls();
+
+    wc.style = 0;
+    wc.lpfnWndProc = MainWndProc;
+    wc.cbClsExtra = 0;
+    wc.cbWndExtra = 0;
+    wc.hInstance = hInstance;
+    wc.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_PALMWEAVER));
+    wc.hCursor = NULL;   /* CE: the wait cursor sticks otherwise (0.3) */
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.lpszMenuName = NULL;
+    wc.lpszClassName = APP_CLASS;
+    if (!RegisterClassW(&wc)) return 1;
+
+    /* Overlapped, as 0.3 (no WS_POPUP: popups get no taskbar button). */
+    hwnd = CreateWindowW(APP_CLASS, APP_NAME, WS_VISIBLE,
+                         CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+                         NULL, NULL, hInstance, NULL);
+    if (!hwnd) return 1;
+
+    /* The emulator may add a caption to an overlapped window (2089). */
+    style = GetWindowLongW(hwnd, GWL_STYLE);
+    if (style & WS_CAPTION) {
+        SetWindowLongW(hwnd, GWL_STYLE, style & ~WS_CAPTION);
+        SetWindowPos(hwnd, NULL, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    }
+
+    SendMessageW(hwnd, WM_SETICON, ICON_SMALL,
+                 (LPARAM)LoadImage(hInstance, MAKEINTRESOURCE(IDI_PALMWEAVER),
+                                   IMAGE_ICON, 16, 16, 0));
+    ShowWindow(hwnd, nCmdShow);
+    UpdateWindow(hwnd);
+
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    Hist_Free(&A.hist);
+    Doc_Free(&A.doc);
+    return (int)msg.wParam;
+}

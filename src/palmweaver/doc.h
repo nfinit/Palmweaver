@@ -48,6 +48,12 @@ typedef struct PwDoc {
     int lineCount;
     int stepLine;
     int stepDelta;
+
+    /* Change tracking since the last Doc_ChangeReset (see Doc_ChangeSpan). */
+    int chgAny;
+    int chgLo;
+    int chgHi;
+    int chgDelta;
 } PwDoc;
 
 /* Number of characters in the document. */
@@ -93,6 +99,16 @@ int  Doc_LineEnd(const PwDoc *d, int line);
 int  Doc_LineLength(const PwDoc *d, int line);
 /* Line containing pos (pos == Doc_Length belongs to the last line). */
 int  Doc_LineFromPos(const PwDoc *d, int pos);
+
+/* Change tracking, for views that mirror the text (the EDIT control).
+ * After Doc_ChangeReset, every Doc_Replace widens one span. Doc_ChangeSpan
+ * returns 0 if nothing changed; otherwise 1 with:
+ *   - [*lo, *hi): the changed region in CURRENT positions;
+ *   - *delta: total length change.
+ * Text before lo is unchanged, and text from hi on equals the old text
+ * from hi - delta on. Doc_Adopt resets it. */
+void Doc_ChangeReset(PwDoc *d);
+int  Doc_ChangeSpan(const PwDoc *d, int *lo, int *hi, int *delta);
 
 /* Pointer to [start, start+n) as one contiguous run, moving the gap out
  * of the way if needed (O(n) at worst). Valid until the next mutation or

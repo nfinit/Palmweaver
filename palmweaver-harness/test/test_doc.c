@@ -7,6 +7,7 @@
  * line index's lazy step logic runs through all of its branches.
  */
 #include <stdlib.h>
+#include <string.h>
 #include "testutil.h"
 
 void suite_doc_basic(void)
@@ -202,5 +203,51 @@ void suite_doc_random(void)
         }
     }
     CHECK(DocMatchesModel(&d, model, len));
+    Doc_Free(&d);
+}
+
+/* Doc_ChangeSpan: text outside the span matches the text at the reset. */
+void suite_doc_changespan(void)
+{
+    enum { MAXLEN = 400 };
+    static wchar_t before[MAXLEN + 64], after[MAXLEN + 64];
+    static const wchar_t alphabet[] = L"ab\n";
+    PwDoc d;
+    wchar_t ins[8];
+    int round, k, i, lo, hi, delta, lenB, lenA;
+
+    Rng_Seed(4242UL);
+    DocFromString(&d, L"0123456789\nabcdefghij\nABCDEFGHIJ");
+    for (round = 0; round < 2000; round++) {
+        lenB = Doc_Length(&d);
+        Doc_GetText(&d, 0, lenB, before);
+        Doc_ChangeReset(&d);
+        CHECK(!Doc_ChangeSpan(&d, &lo, &hi, &delta));
+
+        for (k = 1 + Rng_Next(5); k > 0; k--) {
+            int len = Doc_Length(&d);
+            int s = Rng_Next(len + 1), e = s + Rng_Next(5), n = Rng_Next(4);
+            if (e > len) e = len;
+            if (len - (e - s) + n > MAXLEN) n = 0;
+            for (i = 0; i < n; i++) ins[i] = alphabet[Rng_Next(3)];
+            Doc_Replace(&d, s, e, ins, n);
+        }
+        lenA = Doc_Length(&d);
+        Doc_GetText(&d, 0, lenA, after);
+        if (!Doc_ChangeSpan(&d, &lo, &hi, &delta)) {
+            CHECK(0);
+            continue;
+        }
+        CHECK_EQ_INT(delta, lenA - lenB);
+        CHECK(0 <= lo && lo <= hi && hi <= lenA);
+        CHECK(hi - delta >= lo);
+        /* prefix [0, lo) and suffix [hi, lenA) unchanged */
+        if (memcmp(before, after, sizeof(wchar_t) * (size_t)lo) != 0 ||
+            memcmp(before + hi - delta, after + hi, sizeof(wchar_t) * (size_t)(lenA - hi)) != 0) {
+            fprintf(stderr, "  span [%d,%d) delta %d wrong (round %d)\n", lo, hi, delta, round);
+            CHECK(0);
+            break;
+        }
+    }
     Doc_Free(&d);
 }

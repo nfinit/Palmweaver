@@ -1,0 +1,8 @@
+/*
+ * palmweaver.rc - Resources: the icon. Menus are built in code (the
+ * command bar takes an HMENU), dialogs come in later builds.
+ */
+
+#include "resource.h"
+
+IDI_PALMWEAVER ICON "palmweaver.ico"

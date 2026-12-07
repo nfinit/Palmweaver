@@ -49,6 +49,10 @@ void suite_search_random(void);
 void suite_layout_wrap(void);
 void suite_layout_caret(void);
 void suite_layout_random(void);
+void suite_doc_changespan(void);
+void suite_slice_map(void);
+void suite_slice_choose(void);
+void suite_slice_sync(void);
 
 int main(void)
 {
@@ -80,6 +84,10 @@ int main(void)
     RUN_SUITE(suite_layout_wrap);
     RUN_SUITE(suite_layout_caret);
     RUN_SUITE(suite_layout_random);
+    RUN_SUITE(suite_doc_changespan);
+    RUN_SUITE(suite_slice_map);
+    RUN_SUITE(suite_slice_choose);
+    RUN_SUITE(suite_slice_sync);
 
     fprintf(stderr, "\n%d checks, %d failures\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

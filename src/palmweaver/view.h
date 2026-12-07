@@ -1,0 +1,73 @@
+/*
+ * view.h - The document shown in a standard EDIT control.
+ *
+ * The ONLY module that knows about the EDIT control (decision 2026-12-06:
+ * EDIT control for 0.4, custom drawing planned for 0.5). The rest of the
+ * app talks to the document through PwDoc/PwHistory and to the screen
+ * through these calls, so a custom-drawn view can replace this file.
+ *
+ * How it works (details in slice.h):
+ *   - The control holds one slice of the document, rendered with CRLF.
+ *     A small file is one slice covering all of it.
+ *   - User edits happen in the control. After each one the view reads the
+ *     control's text, finds what changed (Slice_Diff) and applies it to the
+ *     document through Hist_Edit. It observes the edit instead of
+ *     predicting it.
+ *   - Changes made to the document (undo, redo, any command) are mirrored
+ *     into the control: only the changed range if it lies in the slice,
+ *     otherwise a new slice is loaded.
+ *   - When the caret nears an edge of the slice, or scrolling reaches it,
+ *     a new slice is loaded around it, keeping its row on screen.
+ *
+ * All positions in this API are document positions.
+ */
+#ifndef VIEW_H
+#define VIEW_H
+
+#include <windows.h>
+#include "history.h"
+#include "slice.h"
+
+#define VIEW_PROBLEM_NOMEM    1   /* an edit could not be applied: undone */
+#define VIEW_PROBLEM_HISTDROP 2   /* an edit was too big for undo history */
+
+typedef struct PwViewHooks {
+    /* A key the app handles itself: return 1 and the control never sees
+     * it. Called for WM_KEYDOWN, WM_SYSKEYDOWN, WM_CHAR and WM_SYSCHAR. */
+    int  (*shortcut)(UINT msg, WPARAM wp);
+    void (*textChanged)(void);    /* the document changed */
+    void (*caretMoved)(void);     /* selection or caret may have moved */
+    void (*problem)(int what);    /* VIEW_PROBLEM_* */
+} PwViewHooks;
+
+/* Create the control as a child of parent with ID ctlId. 1 on success. */
+int  View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
+                 PwHistory *hist, HFONT font, int wrap, const PwViewHooks *hooks);
+void View_Destroy(void);
+HWND View_Hwnd(void);
+void View_Move(int x, int y, int w, int h);
+void View_Focus(void);
+
+/* The whole document was replaced (open, new): show it from `caret`. */
+void View_Reload(int caret);
+
+/* Word wrap on/off: recreates the control (CE can't switch it live). */
+int  View_SetWrap(int wrap);
+
+void View_GetSel(int *start, int *end);
+void View_SetSel(int start, int end);
+
+/* Parent forwards EN_CHANGE from the control here. */
+void View_OnEditChange(void);
+
+/* Undo/redo through the history; 1 if something was done. */
+int  View_Undo(void);
+int  View_Redo(void);
+
+/* Clipboard and selection, through the control (observed like typing). */
+void View_Cut(void);
+void View_Copy(void);
+void View_Paste(void);
+void View_SelectAll(void);
+
+#endif /* VIEW_H */

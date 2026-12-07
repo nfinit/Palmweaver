@@ -1,0 +1,618 @@
+/*
+ * view.c - The document shown in a standard EDIT control. See view.h.
+ *
+ * Rules that keep this module free of 0.3's state tangles:
+ *   - The control's text is ALWAYS the current slice rendered with CRLF.
+ *     Every path that breaks that (a user edit) is synced at once, and
+ *     anything that cannot be synced reloads the slice from the document.
+ *   - Internal queries and changes go to the control's own window
+ *     procedure (Ctl), never through ViewProc, so the view never observes
+ *     itself. selfEdit marks the view's own changes so EN_CHANGE ignores
+ *     them.
+ *   - One observed message at a time: depth counts nesting, and only the
+ *     outermost message is observed.
+ */
+#include <windows.h>
+#include "view.h"
+
+#define VIEW_TARGET_WRAP   16000   /* control chars per slice, word wrap on */
+#define VIEW_TARGET_NOWRAP 32000   /* (0.3's large-file windows were 16K/48K) */
+#define VIEW_WHOLE_MAX     48000   /* the whole document in the control up to this */
+#define VIEW_HARD_MAX      60000   /* re-slice past this: CE's EDIT breaks at 65536 */
+#define VIEW_EDGE_DIV      8       /* re-slice when the caret is within target/8 */
+#define VIEW_BUF_MIN       8192    /* scratch buffer kept from the start (chars) */
+#define EDIT_TEXT_LIMIT    0x7FFFFFFE
+
+static struct {
+    HWND hwnd;
+    HWND parent;
+    HINSTANCE inst;
+    int ctlId;
+    WNDPROC orig;
+    PwDoc *doc;
+    PwHistory *hist;
+    PwViewHooks hooks;
+    HFONT font;
+    int wrap;
+    int lineHeight;
+    int x, y, w, h;
+
+    PwSlice sl;
+    int depth;        /* nesting of messages inside ViewProc */
+    int pending;      /* EN_CHANGE seen during the observed message */
+    int selfEdit;     /* > 0 while the view changes the control itself */
+    int kind;         /* HIST_* for the observed message */
+    int preCtlStart, preCtlEnd;
+    int preDocStart, preDocEnd;
+
+    wchar_t *buf;     /* control text / rendering scratch */
+    int bufCap;
+} V;
+
+static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+
+/* ---- small helpers -------------------------------------------------- */
+
+/* Talk to the control directly, bypassing ViewProc. */
+static LRESULT Ctl(UINT msg, WPARAM wp, LPARAM lp)
+{
+    return CallWindowProcW(V.orig, V.hwnd, msg, wp, lp);
+}
+
+static int Target(void)
+{
+    return V.wrap ? VIEW_TARGET_WRAP : VIEW_TARGET_NOWRAP;
+}
+
+static void Problem(int what)
+{
+    if (V.hooks.problem) V.hooks.problem(what);
+}
+
+/* Room for `chars` characters plus a terminator. */
+static int EnsureBuf(int chars)
+{
+    wchar_t *nb;
+    int cap;
+
+    if (chars + 1 <= V.bufCap) return 1;
+    cap = chars + 1 + 1024;
+    nb = Pw_AllocChars(cap);
+    if (!nb) return 0;
+    Pw_Free(V.buf);
+    V.buf = nb;
+    V.bufCap = cap;
+    return 1;
+}
+
+static void GetCtlSel(int *s, int *e)
+{
+    DWORD a = 0, b = 0;
+    Ctl(EM_GETSEL, (WPARAM)&a, (LPARAM)&b);
+    *s = (int)a;
+    *e = (int)b;
+}
+
+static int DocToCtl(int pos)
+{
+    return Slice_DocToCtl(V.doc, &V.sl, pos);
+}
+
+static int CtlToDoc(int ctl)
+{
+    return Slice_CtlToDoc(V.doc, &V.sl, ctl);
+}
+
+static int Clamp(int v, int lo, int hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+static int VisibleRows(void)
+{
+    RECT rc;
+    int rows;
+
+    if (V.lineHeight <= 0) return 1;
+    GetClientRect(V.hwnd, &rc);
+    rows = (rc.bottom - rc.top) / V.lineHeight;
+    return rows > 0 ? rows : 1;
+}
+
+/* ---- loading slices ----------------------------------------------- */
+
+/*
+ * Show slice ns with the selection [selS, selE]. If row >= 0, scroll so
+ * that anchor sits on that screen row (keeps the text still while the
+ * slice changes under it); otherwise just bring the caret into view.
+ * If memory is short, falls back to a slice that fits the buffer already
+ * held, so the control and V.sl never disagree.
+ */
+static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int row)
+{
+    PwSlice ns = *want;
+    int n, line, first, fit;
+
+    n = Slice_CtlLength(V.doc, &ns);
+    if (!EnsureBuf(n)) {
+        fit = (V.bufCap - 2) / 2;
+        Slice_Choose(V.doc, anchor, fit, fit, &ns);
+        Problem(VIEW_PROBLEM_NOMEM);
+    }
+    if (Slice_Render(V.doc, ns.start, ns.end, V.buf, V.bufCap) < 0) {
+        /* Cannot show anything consistent: stop edits rather than diverge. */
+        Ctl(EM_SETREADONLY, TRUE, 0);
+        Problem(VIEW_PROBLEM_NOMEM);
+        return;
+    }
+
+    V.selfEdit++;
+    Ctl(WM_SETTEXT, 0, (LPARAM)V.buf);
+    V.selfEdit--;
+    V.sl = ns;
+
+    selS = Clamp(selS, ns.start, ns.end);
+    selE = Clamp(selE, ns.start, ns.end);
+    anchor = Clamp(anchor, ns.start, ns.end);
+    Ctl(EM_SETSEL, (WPARAM)DocToCtl(selS), (LPARAM)DocToCtl(selE));
+    if (row >= 0) {
+        line = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)DocToCtl(anchor), 0);
+        first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+        if (line - row != first) Ctl(EM_LINESCROLL, 0, (LPARAM)(line - row - first));
+    } else {
+        Ctl(EM_SCROLLCARET, 0, 0);
+    }
+}
+
+/* New slice around anchor, keeping anchor's screen row if it is visible. */
+static void Reslice(int anchor, int keepRow)
+{
+    PwSlice ns;
+    int s, e, row = -1;
+
+    GetCtlSel(&s, &e);
+    s = CtlToDoc(s);
+    e = CtlToDoc(e);
+    if (keepRow) {
+        row = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)DocToCtl(anchor), 0) -
+              (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+        if (row < 0 || row >= VisibleRows()) row = -1;
+    }
+    Slice_Choose(V.doc, anchor, Target(), VIEW_WHOLE_MAX, &ns);
+    LoadSlice(&ns, s, e, anchor, row);
+}
+
+/* ---- control -> document ------------------------------------------ */
+
+/*
+ * The control changed: find what changed and apply it to the document.
+ * hintCtl: earliest control offset the change can start at (-1 = none).
+ * preS/preE: document selection before the change (-1 = unknown).
+ */
+static void SyncFromControl(int hintCtl, int kind, int preS, int preE)
+{
+    PwSliceEdit ed;
+    int n, got, st, caret, row;
+
+    n = (int)Ctl(WM_GETTEXTLENGTH, 0, 0);
+    if (!EnsureBuf(n)) {
+        /* Can't even read it: put the document's text back. */
+        LoadSlice(&V.sl, V.sl.start, V.sl.start, V.sl.start, -1);
+        Problem(VIEW_PROBLEM_NOMEM);
+        return;
+    }
+    got = (int)Ctl(WM_GETTEXT, (WPARAM)(n + 1), (LPARAM)V.buf);
+    if (got < 0) got = 0;
+    if (got > n) got = n;
+
+    if (!Slice_Diff(V.doc, &V.sl, V.buf, got, hintCtl, &ed)) return;
+
+    if (preS < 0) {
+        preS = ed.start;
+        preE = ed.end;
+    }
+    st = Hist_Edit(V.hist, V.doc, ed.start, ed.end, ed.text, ed.len, kind, preS, preE);
+    if (st != PW_OK) {
+        /* The document could not take it (out of memory): undo it on
+         * screen by showing the document's text again. */
+        LoadSlice(&V.sl, preS, preE, preS, -1);
+        Problem(VIEW_PROBLEM_NOMEM);
+        return;
+    }
+    V.sl.end += ed.len - (ed.end - ed.start);
+    caret = ed.start + ed.len;
+
+    if (ed.irregular) {
+        /* A lone CR or LF got in (pasted text): the document has a line
+         * break there; show it as the control expects, CRLF. */
+        row = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)-1, 0) - (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+        LoadSlice(&V.sl, caret, caret, caret, row >= 0 ? row : -1);
+    }
+    if (Hist_TakeDropped(V.hist)) Problem(VIEW_PROBLEM_HISTDROP);
+    if (V.hooks.textChanged) V.hooks.textChanged();
+    if (Slice_CtlLength(V.doc, &V.sl) > VIEW_HARD_MAX) Reslice(caret, 1);
+}
+
+/* ---- document -> control ------------------------------------------ */
+
+/* The document changed (undo/redo/commands) since Doc_ChangeReset. */
+static void SyncFromDoc(int selS, int selE)
+{
+    PwSlice ns = V.sl;
+    int oldLen, cf, ct, df, dt;
+
+    oldLen = (int)Ctl(WM_GETTEXTLENGTH, 0, 0);
+    if (Slice_FromDocChange(V.doc, &ns, oldLen, &cf, &ct, &df, &dt) &&
+        EnsureBuf((dt - df) * 2) &&
+        Slice_Render(V.doc, df, dt, V.buf, V.bufCap) >= 0) {
+        V.selfEdit++;
+        Ctl(EM_SETSEL, (WPARAM)cf, (LPARAM)ct);
+        Ctl(EM_REPLACESEL, FALSE, (LPARAM)V.buf);
+        V.selfEdit--;
+        V.sl = ns;
+        if (selS >= V.sl.start && selE <= V.sl.end &&
+            Slice_CtlLength(V.doc, &V.sl) <= VIEW_HARD_MAX) {
+            Ctl(EM_SETSEL, (WPARAM)DocToCtl(selS), (LPARAM)DocToCtl(selE));
+            Ctl(EM_SCROLLCARET, 0, 0);
+            return;
+        }
+    }
+    /* Outside the slice (or no memory for a partial update): rebuild. */
+    Slice_Choose(V.doc, selS, Target(), VIEW_WHOLE_MAX, &ns);
+    LoadSlice(&ns, selS, selE, selS, -1);
+}
+
+/* ---- slice edges ---------------------------------------------------- */
+
+/* After caret movement: re-slice if the caret is near an inner edge. */
+static void CheckEdges(void)
+{
+    int s, e, len = Doc_Length(V.doc), edge = Target() / VIEW_EDGE_DIV;
+
+    if (V.sl.start == 0 && V.sl.end == len) return;
+    GetCtlSel(&s, &e);
+    s = CtlToDoc(s);
+    e = CtlToDoc(e);
+    if (V.sl.start > 0 && s - V.sl.start < edge) Reslice(s, 1);
+    else if (V.sl.end < len && V.sl.end - e < edge) Reslice(e, 1);
+}
+
+/* After scrolling: re-slice when the top or bottom of the slice shows,
+ * keeping the top visible line where it is. */
+static void CheckScroll(void)
+{
+    int first, count, anchor, len = Doc_Length(V.doc);
+
+    if (V.sl.start == 0 && V.sl.end == len) return;
+    first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+    count = (int)Ctl(EM_GETLINECOUNT, 0, 0);
+    if ((V.sl.start > 0 && first == 0) ||
+        (V.sl.end < len && first + VisibleRows() >= count)) {
+        anchor = CtlToDoc((int)Ctl(EM_LINEINDEX, (WPARAM)first, 0));
+        {
+            PwSlice ns;
+            int s, e;
+            GetCtlSel(&s, &e);
+            s = CtlToDoc(s);
+            e = CtlToDoc(e);
+            Slice_Choose(V.doc, anchor, Target(), VIEW_WHOLE_MAX, &ns);
+            LoadSlice(&ns, s, e, anchor, 0);
+        }
+    }
+}
+
+/* ---- the subclass procedure ----------------------------------------- */
+
+static int IsObserved(UINT msg)
+{
+    switch (msg) {
+    case WM_CHAR: case WM_KEYDOWN: case WM_KEYUP:
+    case WM_CUT: case WM_PASTE: case WM_CLEAR: case EM_REPLACESEL:
+    case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_MOUSEMOVE:
+    case WM_VSCROLL:
+        return 1;
+    }
+    return 0;
+}
+
+static int ChangesText(UINT msg)
+{
+    return msg == WM_CHAR || msg == WM_KEYDOWN || msg == WM_CUT ||
+           msg == WM_PASTE || msg == WM_CLEAR || msg == EM_REPLACESEL;
+}
+
+static int KindOf(UINT msg, WPARAM wp)
+{
+    if (msg == WM_CHAR) {
+        if (wp == 8) return HIST_BACKSPACE;
+        if (wp >= 32 || wp == L'\t' || wp == L'\r') return HIST_TYPING;
+        return HIST_OTHER;
+    }
+    if (msg == WM_KEYDOWN && wp == VK_DELETE) return HIST_DELETE;
+    return HIST_OTHER;
+}
+
+static void AfterObserved(UINT msg)
+{
+    int s, e, hint;
+
+    /* EN_CHANGE should have told us; if the length moved without one,
+     * sync anyway (same-length changes always send EN_CHANGE). */
+    if (!V.pending && ChangesText(msg) &&
+        (int)Ctl(WM_GETTEXTLENGTH, 0, 0) != Slice_CtlLength(V.doc, &V.sl)) {
+        V.pending = 1;
+    }
+
+    GetCtlSel(&s, &e);
+    if (V.pending) {
+        V.pending = 0;
+        hint = (V.preCtlStart < s) ? V.preCtlStart : s;
+        SyncFromControl(hint, V.kind, V.preDocStart, V.preDocEnd);
+    } else if (s != V.preCtlStart || e != V.preCtlEnd) {
+        Hist_Seal(V.hist);   /* caret moved: next typing is a new step */
+    }
+
+    if (msg == WM_VSCROLL) CheckScroll();
+    else if (msg != WM_MOUSEMOVE && msg != WM_LBUTTONDOWN) CheckEdges();
+
+    if (V.hooks.caretMoved) V.hooks.caretMoved();
+}
+
+static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    LRESULT r;
+    int observe, s, e;
+
+    /* A window being replaced (word wrap toggle) is no longer the view. */
+    if (hwnd != V.hwnd) return CallWindowProcW(V.orig, hwnd, msg, wp, lp);
+
+    if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_CHAR || msg == WM_SYSCHAR) &&
+        V.hooks.shortcut && V.hooks.shortcut(msg, wp)) {
+        return 0;
+    }
+    /* CE's own EDIT undo is broken (0.3, hw-proven); use ours. */
+    if (msg == WM_UNDO || msg == EM_UNDO) return View_Undo();
+
+    observe = (V.depth == 0 && V.selfEdit == 0 && IsObserved(msg));
+    if (observe) {
+        GetCtlSel(&s, &e);
+        V.preCtlStart = s;
+        V.preCtlEnd = e;
+        V.preDocStart = CtlToDoc(s);
+        V.preDocEnd = CtlToDoc(e);
+        V.kind = KindOf(msg, wp);
+        V.pending = 0;
+    }
+    V.depth++;
+    r = CallWindowProcW(V.orig, hwnd, msg, wp, lp);
+    V.depth--;
+    if (observe && V.hwnd) AfterObserved(msg);
+    return r;
+}
+
+/* ---- creating the control ------------------------------------------- */
+
+static HWND MakeEdit(void)
+{
+    DWORD style = WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL |
+                  ES_MULTILINE | ES_AUTOVSCROLL;
+    HWND h;
+    HDC dc;
+    HFONT old;
+    TEXTMETRICW tm;
+
+    if (!V.wrap) style |= WS_HSCROLL | ES_AUTOHSCROLL;
+    h = CreateWindowW(L"EDIT", NULL, style, V.x, V.y, V.w, V.h,
+                      V.parent, (HMENU)V.ctlId, V.inst, NULL);
+    if (!h) return NULL;
+
+    SendMessageW(h, EM_LIMITTEXT, (WPARAM)EDIT_TEXT_LIMIT, 0);
+    SendMessageW(h, EM_SETMARGINS, EC_LEFTMARGIN, MAKELONG(2, 0));
+    if (V.font) SendMessageW(h, WM_SETFONT, (WPARAM)V.font, TRUE);
+
+    V.lineHeight = 0;
+    dc = GetDC(h);
+    if (dc) {
+        old = V.font ? (HFONT)SelectObject(dc, V.font) : NULL;
+        if (GetTextMetricsW(dc, &tm)) V.lineHeight = tm.tmHeight;
+        if (old) SelectObject(dc, old);
+        ReleaseDC(h, dc);
+    }
+
+    V.orig = (WNDPROC)SetWindowLongW(h, GWL_WNDPROC, (LONG)ViewProc);
+    V.hwnd = h;
+    return h;
+}
+
+/* ---- public API ------------------------------------------------------ */
+
+int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
+                PwHistory *hist, HFONT font, int wrap, const PwViewHooks *hooks)
+{
+    V.hwnd = NULL;
+    V.parent = parent;
+    V.inst = inst;
+    V.ctlId = ctlId;
+    V.doc = doc;
+    V.hist = hist;
+    V.font = font;
+    V.wrap = wrap;
+    V.x = V.y = 0;
+    V.w = V.h = 1;
+    V.sl.start = V.sl.end = 0;
+    V.depth = V.pending = V.selfEdit = 0;
+    if (hooks) V.hooks = *hooks;
+
+    V.buf = Pw_AllocChars(VIEW_BUF_MIN);
+    V.bufCap = V.buf ? VIEW_BUF_MIN : 0;
+    if (!V.buf) return 0;
+    if (!MakeEdit()) return 0;
+    View_Reload(0);
+    return 1;
+}
+
+void View_Destroy(void)
+{
+    HWND h = V.hwnd;
+
+    V.hwnd = NULL;
+    if (h) DestroyWindow(h);
+    Pw_Free(V.buf);
+    V.buf = NULL;
+    V.bufCap = 0;
+}
+
+HWND View_Hwnd(void)
+{
+    return V.hwnd;
+}
+
+void View_Move(int x, int y, int w, int h)
+{
+    V.x = x;
+    V.y = y;
+    V.w = w;
+    V.h = h;
+    if (V.hwnd) MoveWindow(V.hwnd, x, y, w, h, TRUE);
+}
+
+void View_Focus(void)
+{
+    if (V.hwnd) SetFocus(V.hwnd);
+}
+
+void View_Reload(int caret)
+{
+    PwSlice ns;
+
+    if (!V.hwnd) return;
+    Ctl(EM_SETREADONLY, FALSE, 0);
+    Slice_Choose(V.doc, caret, Target(), VIEW_WHOLE_MAX, &ns);
+    LoadSlice(&ns, caret, caret, caret, -1);
+    if (V.hooks.caretMoved) V.hooks.caretMoved();
+}
+
+int View_SetWrap(int wrap)
+{
+    HWND old = V.hwnd;
+    int s, e, top;
+    PwSlice ns;
+
+    if (!old || wrap == V.wrap) return 1;
+
+    GetCtlSel(&s, &e);
+    s = CtlToDoc(s);
+    e = CtlToDoc(e);
+    top = CtlToDoc((int)Ctl(EM_LINEINDEX, (WPARAM)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0), 0));
+
+    /* Replace the control; sized first, then filled (0.3 lesson). */
+    V.hwnd = NULL;
+    DestroyWindow(old);
+    V.wrap = wrap;
+    if (!MakeEdit()) {
+        V.wrap = !wrap;
+        if (!MakeEdit()) return 0;
+    }
+    Slice_Choose(V.doc, top, Target(), VIEW_WHOLE_MAX, &ns);
+    LoadSlice(&ns, s, e, top, 0);
+    SetFocus(V.hwnd);
+    return V.wrap == wrap;
+}
+
+void View_GetSel(int *start, int *end)
+{
+    int s = 0, e = 0;
+
+    if (V.hwnd) {
+        GetCtlSel(&s, &e);
+        s = CtlToDoc(s);
+        e = CtlToDoc(e);
+    }
+    if (start) *start = s;
+    if (end) *end = e;
+}
+
+void View_SetSel(int start, int end)
+{
+    PwSlice ns;
+
+    if (!V.hwnd) return;
+    if (start >= V.sl.start && end <= V.sl.end) {
+        Ctl(EM_SETSEL, (WPARAM)DocToCtl(start), (LPARAM)DocToCtl(end));
+        Ctl(EM_SCROLLCARET, 0, 0);
+    } else {
+        Slice_Choose(V.doc, end, Target(), VIEW_WHOLE_MAX, &ns);
+        LoadSlice(&ns, start, end, end, -1);
+    }
+    Hist_Seal(V.hist);
+    if (V.hooks.caretMoved) V.hooks.caretMoved();
+}
+
+void View_OnEditChange(void)
+{
+    if (!V.hwnd || V.selfEdit) return;
+    if (V.depth > 0) {
+        V.pending = 1;   /* handled when the observed message returns */
+        return;
+    }
+    /* A change outside any message we watch: sync without hints. */
+    SyncFromControl(-1, HIST_OTHER, -1, -1);
+    if (V.hooks.caretMoved) V.hooks.caretMoved();
+}
+
+int View_Undo(void)
+{
+    int s, e, st;
+
+    if (!V.hwnd) return 0;
+    Doc_ChangeReset(V.doc);
+    st = Hist_Undo(V.hist, V.doc, &s, &e);
+    if (st == PW_ENOMEM) Problem(VIEW_PROBLEM_NOMEM);
+    if (st != PW_OK) return 0;
+    SyncFromDoc(s, e);
+    if (V.hooks.textChanged) V.hooks.textChanged();
+    if (V.hooks.caretMoved) V.hooks.caretMoved();
+    return 1;
+}
+
+int View_Redo(void)
+{
+    int s, e, st;
+
+    if (!V.hwnd) return 0;
+    Doc_ChangeReset(V.doc);
+    st = Hist_Redo(V.hist, V.doc, &s, &e);
+    if (st == PW_ENOMEM) Problem(VIEW_PROBLEM_NOMEM);
+    if (st != PW_OK) return 0;
+    SyncFromDoc(s, e);
+    if (V.hooks.textChanged) V.hooks.textChanged();
+    if (V.hooks.caretMoved) V.hooks.caretMoved();
+    return 1;
+}
+
+/* These go through ViewProc on purpose: the change is observed like a
+ * keystroke. */
+void View_Cut(void)
+{
+    if (V.hwnd) SendMessageW(V.hwnd, WM_CUT, 0, 0);
+}
+
+void View_Copy(void)
+{
+    if (V.hwnd) SendMessageW(V.hwnd, WM_COPY, 0, 0);
+}
+
+void View_Paste(void)
+{
+    if (V.hwnd) SendMessageW(V.hwnd, WM_PASTE, 0, 0);
+}
+
+void View_SelectAll(void)
+{
+    /* The control holds one slice, so for a large document this selects
+     * the slice only (known limit until selection lives in the doc). */
+    if (!V.hwnd) return;
+    SetFocus(V.hwnd);
+    Ctl(EM_SETSEL, 0, (LPARAM)-1);
+    if (V.hooks.caretMoved) V.hooks.caretMoved();
+}

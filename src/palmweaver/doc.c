@@ -208,6 +208,50 @@ static int GrowText(PwDoc *d, int need)
     return PW_OK;
 }
 
+/* ---- change tracking ------------------------------------------------ */
+
+/* Widen the change span by an edit that replaced [s, e) with n chars. */
+static void TrackChange(PwDoc *d, int s, int e, int n)
+{
+    int delta = n - (e - s);
+    int lo, hi;
+
+    if (!d->chgAny) {
+        d->chgAny = 1;
+        d->chgLo = s;
+        d->chgHi = s + n;
+        d->chgDelta = delta;
+        return;
+    }
+    /* Carry the old span through this edit, then join the edit to it.
+     * (A start after s would move, but joining the edit pulls it to s.) */
+    lo = d->chgLo;
+    hi = d->chgHi;
+    if (hi > s) hi = (hi >= e) ? hi + delta : s + n;
+    if (lo > s) lo = s;
+    if (hi < s + n) hi = s + n;
+    d->chgLo = lo;
+    d->chgHi = hi;
+    d->chgDelta += delta;
+}
+
+void Doc_ChangeReset(PwDoc *d)
+{
+    d->chgAny = 0;
+    d->chgLo = 0;
+    d->chgHi = 0;
+    d->chgDelta = 0;
+}
+
+int Doc_ChangeSpan(const PwDoc *d, int *lo, int *hi, int *delta)
+{
+    if (!d->chgAny) return 0;
+    if (lo) *lo = d->chgLo;
+    if (hi) *hi = d->chgHi;
+    if (delta) *delta = d->chgDelta;
+    return 1;
+}
+
 /* ---- public API ---------------------------------------------------- */
 
 int Doc_Init(PwDoc *d)
@@ -234,6 +278,7 @@ int Doc_Init(PwDoc *d)
     d->lineCount = 1;
     d->stepLine = 0;
     d->stepDelta = 0;
+    Doc_ChangeReset(d);
     return PW_OK;
 }
 
@@ -365,6 +410,7 @@ int Doc_Replace(PwDoc *d, int start, int end, const wchar_t *text, int len)
      * line breaks are added with absolute positions. */
     LsAddDelta(d, ls, len - delLen);
     if (nl > 0) LsInsertFromText(d, ls + 1, text, len, start);
+    TrackChange(d, start, end, len);
     return PW_OK;
 }
 
@@ -412,6 +458,7 @@ int Doc_Adopt(PwDoc *d, wchar_t *buf, int len, int cap)
     d->lineCount = j;
     d->stepLine = 0;
     d->stepDelta = 0;
+    Doc_ChangeReset(d);
     return PW_OK;
 }
 
