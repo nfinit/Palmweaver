@@ -37,6 +37,7 @@
 #define MSG_CHARS      160
 #define MSG_TIMER_ID   1
 #define MSG_TIMEOUT_MS 3000            /* temporary messages clear after this */
+#define MSG_TIMING_MS  15000           /* ...or this, while Show Timing is on */
 
 HINSTANCE g_hInst;
 
@@ -149,7 +150,9 @@ static int AppShortcut(UINT msg, WPARAM wp)
 
 static void OnTextChanged(void)
 {
-    ClearMsg();
+    /* With Show Timing on, readouts stay until replaced (or time out) so
+     * they can be read off the device. */
+    if (!A.timing) ClearMsg();
     UpdateTitle();
     UpdateStatus();
 }
@@ -161,7 +164,7 @@ static void OnCaretMoved(void)
 {
     int s, e;
 
-    if (A.msg[0]) {
+    if (A.msg[0] && !A.timing) {
         View_GetSel(&s, &e);
         if (s != A.msgSelStart || e != A.msgSelEnd) ClearMsg();
     }
@@ -278,7 +281,8 @@ static void SetMsg(const wchar_t *text)
     View_GetSel(&A.msgSelStart, &A.msgSelEnd);
     if (A.main) {
         KillTimer(A.main, MSG_TIMER_ID);
-        if (A.msg[0]) SetTimer(A.main, MSG_TIMER_ID, MSG_TIMEOUT_MS, NULL);
+        if (A.msg[0]) SetTimer(A.main, MSG_TIMER_ID,
+                               A.timing ? MSG_TIMING_MS : MSG_TIMEOUT_MS, NULL);
     }
     UpdateStatus();
     if (A.status) UpdateWindow(A.status);
