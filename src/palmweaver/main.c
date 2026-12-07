@@ -35,6 +35,8 @@
 #define HIST_MAX_STEPS 200
 #define HIST_MAX_BYTES (256L * 1024L)   /* undo memory budget */
 #define MSG_CHARS      160
+#define MSG_TIMER_ID   1
+#define MSG_TIMEOUT_MS 3000            /* temporary messages clear after this */
 
 HINSTANCE g_hInst;
 
@@ -51,6 +53,8 @@ static struct {
     int wrap;
     int showStatus;
     wchar_t msg[MSG_CHARS];   /* temporary status message, "" = none */
+    int msgSelStart;          /* selection when it was shown: moving it */
+    int msgSelEnd;            /*   clears the message */
     int lastDirty;            /* -1 = title not set yet */
     wchar_t statusCache[3][64];
 } A;
@@ -63,6 +67,7 @@ static const wchar_t g_filter[] =
 static void UpdateTitle(void);
 static void UpdateStatus(void);
 static void SetMsg(const wchar_t *text);
+static void ClearMsg(void);
 static int  DoSave(void);
 
 /* ---- shortcuts: one table for keys, menus and beep suppression ------ */
@@ -142,12 +147,22 @@ static int AppShortcut(UINT msg, WPARAM wp)
 
 static void OnTextChanged(void)
 {
+    ClearMsg();
     UpdateTitle();
     UpdateStatus();
 }
 
+/* Called for every key and pointer message the view sees, including
+ * key-ups that move nothing: only a real caret/selection move clears a
+ * message (as 0.3 cleared on real key actions). */
 static void OnCaretMoved(void)
 {
+    int s, e;
+
+    if (A.msg[0]) {
+        View_GetSel(&s, &e);
+        if (s != A.msgSelStart || e != A.msgSelEnd) ClearMsg();
+    }
     UpdateStatus();
 }
 
@@ -239,18 +254,38 @@ static void UpdateStatus(void)
         wsprintfW(buf, L"Ln %d, Col %d", line + 1, col + 1);
         SetPart(0, buf);
     }
-    wsprintfW(buf, L"%d lines, %d chars", Doc_LineCount(&A.doc), Doc_Length(&A.doc));
+    wsprintfW(buf, L"%d line%s, %d char%s",
+              Doc_LineCount(&A.doc), Doc_LineCount(&A.doc) == 1 ? L"" : L"s",
+              Doc_Length(&A.doc), Doc_Length(&A.doc) == 1 ? L"" : L"s");
     SetPart(1, buf);
     wsprintfW(buf, L"%s %s", EncodingName(A.encoding), NewlineName(A.newline));
     SetPart(2, buf);
 }
 
-/* A temporary message: stays until the next command clears it. */
+/*
+ * A temporary message in the status bar's first part. It clears on the
+ * first of: the text changing, the caret or selection moving, a command,
+ * or MSG_TIMEOUT_MS passing. 0.4.0.2 cleared only on the next command, so
+ * "Nothing to undo" stayed up while typing (owner, x86em).
+ */
 static void SetMsg(const wchar_t *text)
 {
     Pw_StrCopy(A.msg, MSG_CHARS, text ? text : L"");
+    View_GetSel(&A.msgSelStart, &A.msgSelEnd);
+    if (A.main) {
+        KillTimer(A.main, MSG_TIMER_ID);
+        if (A.msg[0]) SetTimer(A.main, MSG_TIMER_ID, MSG_TIMEOUT_MS, NULL);
+    }
     UpdateStatus();
     if (A.status) UpdateWindow(A.status);
+}
+
+static void ClearMsg(void)
+{
+    if (!A.msg[0]) return;
+    A.msg[0] = 0;
+    if (A.main) KillTimer(A.main, MSG_TIMER_ID);
+    UpdateStatus();
 }
 
 /* ---- documents ------------------------------------------------------- */
@@ -279,7 +314,7 @@ static void DoNew(void)
     A.path[0] = 0;
     A.encoding = PW_ENC_UTF16LE;   /* decision 2026-11-27 */
     A.newline = PW_NL_CRLF;
-    A.msg[0] = 0;
+    ClearMsg();
     View_Reload(0);
     TitleChanged();
     UpdateStatus();
@@ -481,10 +516,7 @@ static void ShowAbout(void)
 static void Command(int id)
 {
     /* Any command ends a temporary status message. */
-    if (A.msg[0]) {
-        A.msg[0] = 0;
-        UpdateStatus();
-    }
+    ClearMsg();
 
     switch (id) {
     case IDM_FILE_NEW:    DoNew(); break;
@@ -572,6 +604,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         View_Focus();
         return 0;
 
+    case WM_TIMER:
+        if (wp == MSG_TIMER_ID) {
+            ClearMsg();
+            return 0;
+        }
+        break;
+
     case WM_INITMENUPOPUP:
         MenuState();
         break;
@@ -590,6 +629,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_DESTROY:
+        KillTimer(hwnd, MSG_TIMER_ID);
         View_Destroy();
         if (A.cmdbar) CommandBar_Destroy(A.cmdbar);
         A.cmdbar = NULL;
