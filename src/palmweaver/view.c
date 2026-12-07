@@ -448,9 +448,19 @@ static HWND MakeEdit(void)
     TEXTMETRICW tm;
 
     if (!V.wrap) style |= WS_HSCROLL | ES_AUTOHSCROLL;
-    h = CreateWindowW(L"EDIT", NULL, style, V.x, V.y, V.w, V.h,
+    /*
+     * Create at 0x0, then move to the real size: CE's EDIT appears to set
+     * up its scrollbars on resize. Created at full size (0.4.0.5's word
+     * wrap toggle) it had no vertical scrollbar at all, while startup
+     * (created 1x1, then laid out) and 0.3's toggle (created 0x0, then
+     * resized; device-proven) both had one. Inferred, owner x86em,
+     * 2026-12-06. Callers load text after this, so it wraps at the
+     * right width (0.3 lesson: size before content).
+     */
+    h = CreateWindowW(L"EDIT", NULL, style, 0, 0, 0, 0,
                       V.parent, (HMENU)V.ctlId, V.inst, NULL);
     if (!h) return NULL;
+    MoveWindow(h, V.x, V.y, V.w, V.h, TRUE);
 
     SendMessageW(h, EM_LIMITTEXT, (WPARAM)EDIT_TEXT_LIMIT, 0);
     SendMessageW(h, EM_SETMARGINS, EC_LEFTMARGIN, MAKELONG(2, 0));
