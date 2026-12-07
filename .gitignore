@@ -17,3 +17,10 @@ src/palmweaver/x86em*/
 *.ncb
 *.opt
 *.aps
+# Local only (decided 2026-12-06): release builds, the legacy 0.3 VC6
+# project, the 0.3 source for reference (git keeps it at tag 0.3-final),
+# and test documents (the harness skips them if missing).
+bin/
+Visual Studio Workspace/
+archive/
+examples/
