@@ -7,16 +7,59 @@
 
 #define TEMP_SUFFIX L".pw~"
 
+#define READ_AHEAD  32768   /* bytes per ReadFile while opening */
+
 static DWORD g_readMs;   /* time inside ReadFile during the last File_Load */
 
-/* Text_HandleRead, timed (View > Show Timing reports it on open). */
+/*
+ * The decoder asks for 4 KB at a time. Reading the file in bigger blocks
+ * means fewer trips through the file system: on the 620LX, reading a
+ * 568 KB file from CF in 4 KB reads took 3.3 s (0.4.0.14). Without the
+ * buffer (no memory) it reads straight through.
+ */
+typedef struct Reader {
+    HANDLE h;
+    unsigned char *buf;   /* READ_AHEAD bytes, or NULL */
+    int pos, len;         /* unread bytes are buf[pos, len) */
+} Reader;
+
 static int TimedRead(void *ctx, void *buf, int want, int *got)
 {
-    DWORD t = GetTickCount();
-    int st = Text_HandleRead(ctx, buf, want, got);
+    Reader *r = (Reader *)ctx;
+    unsigned char *dst = (unsigned char *)buf;
+    DWORD t, n = 0;
+    int st, i;
 
-    g_readMs += GetTickCount() - t;
-    return st;
+    if (!got || want < 0) return PW_EINVAL;
+    *got = 0;
+    t = GetTickCount();
+    if (!r->buf) {
+        st = Text_HandleRead((void *)r->h, buf, want, got);
+        g_readMs += GetTickCount() - t;
+        return st;
+    }
+    if (r->pos == r->len) {
+        r->pos = r->len = 0;
+        if (!ReadFile(r->h, r->buf, READ_AHEAD, &n, NULL)) {
+            g_readMs += GetTickCount() - t;
+            return PW_EIO;
+        }
+        r->len = (int)n;
+        g_readMs += GetTickCount() - t;
+    }
+    if (want > r->len - r->pos) want = r->len - r->pos;
+    for (i = 0; i < want; i++) dst[i] = r->buf[r->pos + i];
+    r->pos += want;
+    *got = want;
+    return PW_OK;
+}
+
+static int ReaderRewind(void *ctx)
+{
+    Reader *r = (Reader *)ctx;
+
+    r->pos = r->len = 0;
+    return Text_HandleRewind((void *)r->h);
 }
 
 DWORD File_LastReadMs(void)
@@ -28,6 +71,7 @@ int File_Load(const wchar_t *path, PwDoc *doc, PwTextInfo *info)
 {
     HANDLE h;
     DWORD size;
+    Reader rd;
     int st;
 
     g_readMs = 0;
@@ -46,7 +90,11 @@ int File_Load(const wchar_t *path, PwDoc *doc, PwTextInfo *info)
         return FILE_ERR_TOOBIG;
     }
 
-    st = Text_Load(doc, (int)size, TimedRead, Text_HandleRewind, (void *)h, info);
+    rd.h = h;
+    rd.pos = rd.len = 0;
+    rd.buf = (unsigned char *)LocalAlloc(LMEM_FIXED, READ_AHEAD);
+    st = Text_Load(doc, (int)size, TimedRead, ReaderRewind, (void *)&rd, info);
+    if (rd.buf) LocalFree(rd.buf);
     CloseHandle(h);
     if (st == PW_OK) return FILE_OK;
     if (st == PW_ENOMEM) return FILE_ERR_NOMEM;

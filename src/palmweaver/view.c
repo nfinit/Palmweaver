@@ -19,9 +19,18 @@
 #include <windows.h>
 #include "view.h"
 
-#define VIEW_TARGET_WRAP   16000   /* default control chars per slice, wrap on; */
-                                   /* double with wrap off (0.3: 16K/48K)      */
+#define VIEW_TARGET_WRAP   4000    /* default control chars per slice, wrap on; */
+                                   /* double with wrap off. 0.4.0.14 on the     */
+                                   /* 620LX: Enter 88 ms at 4K, 200-430 at 16K */
 #define VIEW_WHOLE_MAX     48000   /* largest "whole document in one slice"    */
+#define VIEW_WHOLE_MUL     3       /* ... and at most this many targets        */
+/* Share of a new slice placed before its anchor, in eighths: more of it
+ * lies ahead in the direction of travel, so reading through a file loads
+ * a new slice about half as often as a centred one would (0.4.0.15). */
+#define LEAD_CENTRE        4
+#define LEAD_DOWN          2       /* caret moving down: 1/4 above it         */
+#define LEAD_UP            6       /* caret moving up: 3/4 above it           */
+#define LEAD_TOP_DOWN      1       /* anchor on the top row, scrolling down   */
 #define VIEW_HARD_MAX      60000   /* re-slice past this: CE's EDIT breaks at 65536 */
 #define VIEW_EDGE_DIV      8       /* re-slice when the caret is within target/8 */
 #define VIEW_BUF_MIN       8192    /* scratch buffer kept from the start (chars) */
@@ -99,6 +108,15 @@ static LRESULT Ctl(UINT msg, WPARAM wp, LPARAM lp)
 static int Target(void)
 {
     return V.wrap ? V.targetWrap : V.targetNoWrap;
+}
+
+/* Slice sizes from the word-wrap target (see View_SetSliceSize). */
+static void SetSizes(int targetWrap)
+{
+    V.targetWrap = targetWrap;
+    V.targetNoWrap = 2 * targetWrap;
+    V.wholeMax = VIEW_WHOLE_MUL * targetWrap;
+    if (V.wholeMax > VIEW_WHOLE_MAX) V.wholeMax = VIEW_WHOLE_MAX;
 }
 
 static void Problem(int what)
@@ -235,11 +253,11 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
  * rule for scrolling, where the caret was left behind on purpose and a
  * clamped slice edge would be off screen.
  */
-static void LoadAround(int anchor, int selS, int selE, int row, int moveSel)
+static void LoadAround(int anchor, int selS, int selE, int row, int moveSel, int lead)
 {
     PwSlice ns;
 
-    Slice_Choose(V.doc, anchor, Target(), V.wholeMax, &ns);
+    Slice_ChooseLead(V.doc, anchor, Target(), lead, V.wholeMax, &ns);
     if (moveSel && (selS < ns.start || selS > ns.end || selE < ns.start || selE > ns.end)) {
         selS = selE = anchor;
     }
@@ -248,16 +266,16 @@ static void LoadAround(int anchor, int selS, int selE, int row, int moveSel)
 
 /* Scrolling reached somewhere new: put `anchor` on the top row of a slice
  * around it, keeping the selection if it still fits. */
-static void LoadAtTop(int anchor)
+static void LoadAtTop(int anchor, int lead)
 {
     int s, e;
 
     GetDocSel(&s, &e);
-    LoadAround(anchor, s, e, 0, 1);
+    LoadAround(anchor, s, e, 0, 1, lead);
 }
 
 /* New slice around anchor, keeping anchor's screen row if it is visible. */
-static void Reslice(int anchor, int keepRow)
+static void Reslice(int anchor, int keepRow, int lead)
 {
     int s, e, row = -1;
 
@@ -267,7 +285,7 @@ static void Reslice(int anchor, int keepRow)
               (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
         if (row < 0 || row >= VisibleRows()) row = -1;
     }
-    LoadAround(anchor, s, e, row, 0);
+    LoadAround(anchor, s, e, row, 0, lead);
 }
 
 /* ---- control -> document ------------------------------------------ */
@@ -328,7 +346,7 @@ static void SyncFromControl(int hintCtl, int kind, int preS, int preE)
     t = GetTickCount();
     NotifyText();
     V.tApp += GetTickCount() - t;
-    if (Slice_CtlLength(V.doc, &V.sl) > VIEW_HARD_MAX) Reslice(caret, 1);
+    if (Slice_CtlLength(V.doc, &V.sl) > VIEW_HARD_MAX) Reslice(caret, 1, LEAD_CENTRE);
 }
 
 /* ---- document -> control ------------------------------------------ */
@@ -357,7 +375,7 @@ static void SyncFromDoc(int selS, int selE)
         }
     }
     /* Outside the slice (or no memory for a partial update): rebuild. */
-    LoadAround(selS, selS, selE, -1, 0);
+    LoadAround(selS, selS, selE, -1, 0, LEAD_CENTRE);
 }
 
 /* ---- slice edges ---------------------------------------------------- */
@@ -369,12 +387,13 @@ static void CheckEdges(void)
 
     if (V.sl.start == 0 && V.sl.end == len) return;
     GetDocSel(&s, &e);
-    if (V.sl.start > 0 && s - V.sl.start < edge) Reslice(s, 1);
-    else if (V.sl.end < len && V.sl.end - e < edge) Reslice(e, 1);
+    if (V.sl.start > 0 && s - V.sl.start < edge) Reslice(s, 1, LEAD_UP);
+    else if (V.sl.end < len && V.sl.end - e < edge) Reslice(e, 1, LEAD_DOWN);
 }
 
 /* After scrolling: re-slice when the top or bottom of the slice shows,
- * keeping the top visible line where it is. */
+ * keeping the top visible line where it is. The anchor is on the top row,
+ * so going up stays centred (what's below it must still fill the screen). */
 static void CheckScroll(void)
 {
     int first, count, anchor, len = Doc_Length(V.doc);
@@ -382,10 +401,12 @@ static void CheckScroll(void)
     if (V.sl.start == 0 && V.sl.end == len) return;
     first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
     count = (int)Ctl(EM_GETLINECOUNT, 0, 0);
-    if ((V.sl.start > 0 && first == 0) ||
-        (V.sl.end < len && first + VisibleRows() >= count)) {
+    if (V.sl.start > 0 && first == 0) {
         anchor = CtlToDoc((int)Ctl(EM_LINEINDEX, (WPARAM)first, 0));
-        LoadAtTop(anchor);
+        LoadAtTop(anchor, LEAD_CENTRE);
+    } else if (V.sl.end < len && first + VisibleRows() >= count) {
+        anchor = CtlToDoc((int)Ctl(EM_LINEINDEX, (WPARAM)first, 0));
+        LoadAtTop(anchor, LEAD_TOP_DOWN);
     }
 }
 
@@ -476,7 +497,7 @@ static int ScrollToLine(int line, int allowReslice)
         }
     }
     if (!allowReslice) return 0;
-    LoadAtTop(p);
+    LoadAtTop(p, LEAD_DOWN);
     return 1;
 }
 
@@ -782,9 +803,7 @@ int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
     V.trackLine = -1;
     V.timing = 0;
     V.loads = 0;
-    V.targetWrap = VIEW_TARGET_WRAP;
-    V.targetNoWrap = 2 * VIEW_TARGET_WRAP;
-    V.wholeMax = VIEW_WHOLE_MAX;
+    SetSizes(VIEW_TARGET_WRAP);
     if (hooks) V.hooks = *hooks;
 
     V.buf = Pw_AllocChars(VIEW_BUF_MIN);
@@ -918,13 +937,10 @@ void View_SetSliceSize(int targetWrap)
 {
     int s, e;
 
-    V.targetWrap = targetWrap;
-    V.targetNoWrap = 2 * targetWrap;
-    V.wholeMax = 3 * targetWrap;
-    if (V.wholeMax > VIEW_WHOLE_MAX) V.wholeMax = VIEW_WHOLE_MAX;
+    SetSizes(targetWrap);
     if (!V.hwnd) return;
     GetDocSel(&s, &e);
-    Reslice(e, 1);
+    Reslice(e, 1, LEAD_CENTRE);
     NotifyCaret();
 }
 
@@ -937,7 +953,7 @@ void View_Reload(int caret)
 {
     if (!V.hwnd) return;
     Ctl(EM_SETREADONLY, FALSE, 0);
-    LoadAround(caret, caret, caret, -1, 0);
+    LoadAround(caret, caret, caret, -1, 0, LEAD_CENTRE);
     NotifyCaret();
 }
 
@@ -959,7 +975,7 @@ int View_SetWrap(int wrap)
         V.wrap = !wrap;
         if (!MakeEdit()) return 0;
     }
-    LoadAround(top, s, e, 0, 0);
+    LoadAround(top, s, e, 0, 0, LEAD_TOP_DOWN);
     SetFocus(V.hwnd);
     return V.wrap == wrap;
 }
@@ -981,7 +997,7 @@ void View_SetSel(int start, int end)
         Ctl(EM_SCROLLCARET, 0, 0);
         SyncScrollbar();
     } else {
-        LoadAround(end, start, end, -1, 0);
+        LoadAround(end, start, end, -1, 0, LEAD_CENTRE);
     }
     Hist_Seal(V.hist);
     NotifyCaret();

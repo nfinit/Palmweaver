@@ -62,6 +62,12 @@ static int FixEdge(const PwDoc *d, int pos, int forward)
 
 void Slice_Choose(const PwDoc *d, int anchor, int target, int wholeMax, PwSlice *out)
 {
+    Slice_ChooseLead(d, anchor, target, 4, wholeMax, out);
+}
+
+void Slice_ChooseLead(const PwDoc *d, int anchor, int target, int lead,
+                      int wholeMax, PwSlice *out)
+{
     int len = Doc_Length(d);
     int lines = Doc_LineCount(d);
     int aLine, k, used, budget, left, start, end;
@@ -80,8 +86,10 @@ void Slice_Choose(const PwDoc *d, int anchor, int target, int wholeMax, PwSlice 
 
     aLine = Doc_LineFromPos(d, anchor);
 
-    /* Up from the anchor: whole lines while they fit in half the budget. */
-    budget = target / 2;
+    /* Up from the anchor: whole lines while they fit in lead/8 of it. */
+    if (lead < 0) lead = 0;
+    if (lead > 8) lead = 8;
+    budget = (int)((long)target * lead / 8);
     used = anchor - Doc_LineStart(d, aLine);
     if (used > budget) {
         start = FixEdge(d, anchor - budget, 0);   /* very long line: cut it */

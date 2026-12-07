@@ -54,6 +54,13 @@ int  Slice_CtlToDoc(const PwDoc *d, const PwSlice *s, int ctl);
  * surrogate pair, never over wholeMax. */
 void Slice_Choose(const PwDoc *d, int anchor, int target, int wholeMax, PwSlice *out);
 
+/* The same, with `lead` eighths of the target before the anchor (Slice_Choose
+ * is lead 4). Leading with the direction of travel puts more of the slice
+ * ahead, so moving through a long file loads new slices less often. What
+ * one side can't use (an end of the document) goes to the other. */
+void Slice_ChooseLead(const PwDoc *d, int anchor, int target, int lead,
+                      int wholeMax, PwSlice *out);
+
 /* Write doc [start, end) as CRLF text into out (cap includes the NUL).
  * Returns control chars written, or -1 if cap is too small. */
 int  Slice_Render(const PwDoc *d, int start, int end, wchar_t *out, int cap);

@@ -82,13 +82,28 @@ void suite_slice_choose(void)
     PwDoc d;
     PwSlice s;
     wchar_t text[3000];
-    int i, round, anchor, n;
+    int i, round, anchor, n, lead;
 
     /* Fits: the whole document. */
     DocFromString(&d, L"one\ntwo\nthree");
     Slice_Choose(&d, 5, 6, 100, &s);
     CHECK_EQ_INT(s.start, 0);
     CHECK_EQ_INT(s.end, 13);
+    Doc_Free(&d);
+
+    /* Lead: 30 lines of "abcd" (5 control chars + CR = 6 each). */
+    for (i = 0; i < 30 * 5; i++) text[i] = (i % 5 == 4) ? L'\n' : L'a' + i % 5;
+    Doc_Init(&d);
+    Doc_Replace(&d, 0, 0, text, 30 * 5);
+    Slice_ChooseLead(&d, 75, 48, 2, 48, &s);   /* line 15; 12 before, 36 after */
+    CHECK_EQ_INT(s.start, 65);
+    CHECK_EQ_INT(s.end, 104);
+    Slice_ChooseLead(&d, 75, 48, 6, 48, &s);   /* 36 before, 12 after */
+    CHECK_EQ_INT(s.start, 45);
+    CHECK_EQ_INT(s.end, 84);
+    Slice_ChooseLead(&d, 140, 48, 2, 48, &s);  /* near the end: the rest goes up */
+    CHECK_EQ_INT(s.end, 150);
+    CHECK(Slice_CtlLength(&d, &s) > 40);
     Doc_Free(&d);
 
     Rng_Seed(555UL);
@@ -109,7 +124,9 @@ void suite_slice_choose(void)
         Doc_Init(&d);
         Doc_Replace(&d, 0, 0, text, n);
         anchor = Rng_Next(n + 1);
-        Slice_Choose(&d, anchor, target, wholeMax, &s);
+        lead = (round % 2) ? 1 + Rng_Next(7) : 4;
+        if (lead == 4) Slice_Choose(&d, anchor, target, wholeMax, &s);
+        else Slice_ChooseLead(&d, anchor, target, lead, wholeMax, &s);
 
         CHECK(s.start <= anchor && anchor <= s.end);
         CHECK(Slice_CtlLength(&d, &s) <= wholeMax);
@@ -127,6 +144,14 @@ void suite_slice_choose(void)
         if (!longLines && Slice_CtlLength(&d, &s) > 0 && target >= 60) {
             CHECK(s.start == 0 || text[s.start - 1] == L'\n');
             CHECK(s.end == n || text[s.end] == L'\n');
+        }
+        /* The part before the anchor stays within its share unless the
+         * end of the document handed it the rest (+1: a surrogate edge). */
+        if (s.end < n || n + Doc_LineCount(&d) - 1 <= wholeMax) {
+            int t = target > wholeMax ? wholeMax : target;
+            if (n + Doc_LineCount(&d) - 1 > wholeMax) {
+                CHECK(anchor - s.start <= t * lead / 8 + 1);
+            }
         }
         /* Not wastefully small when the document is bigger than wholeMax. */
         if (n + Doc_LineCount(&d) - 1 > wholeMax && !longLines && target >= 60) {

@@ -712,7 +712,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
     A.wrap = 1;
     A.showStatus = 1;
-    A.sliceCmd = IDM_VIEW_SLICE_L;
+    A.sliceCmd = IDM_VIEW_SLICE_S;   /* = VIEW_TARGET_WRAP */
     A.encoding = PW_ENC_UTF16LE;
     A.newline = PW_NL_CRLF;
     A.lastDirty = -1;
