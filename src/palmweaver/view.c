@@ -42,6 +42,7 @@ static struct {
     int pending;      /* EN_CHANGE seen during the observed message */
     int selfEdit;     /* > 0 while the view changes the control itself */
     int kind;         /* HIST_* for the observed message */
+    int scrolled;     /* a WM_VSCROLL passed at any depth since the last check */
     int preCtlStart, preCtlEnd;
     int preDocStart, preDocEnd;
 
@@ -296,6 +297,9 @@ static void CheckScroll(void)
             s = CtlToDoc(s);
             e = CtlToDoc(e);
             Slice_Choose(V.doc, anchor, Target(), VIEW_WHOLE_MAX, &ns);
+            /* A caret left outside the new slice goes to the top visible
+             * line, not to a clamped slice edge off screen. */
+            if (s < ns.start || s > ns.end || e < ns.start || e > ns.end) s = e = anchor;
             LoadSlice(&ns, s, e, anchor, 0);
         }
     }
@@ -352,8 +356,12 @@ static void AfterObserved(UINT msg)
         Hist_Seal(V.hist);   /* caret moved: next typing is a new step */
     }
 
-    if (msg == WM_VSCROLL) CheckScroll();
-    else if (msg != WM_MOUSEMOVE && msg != WM_LBUTTONDOWN) CheckEdges();
+    if (V.scrolled) {
+        V.scrolled = 0;
+        CheckScroll();
+    } else if (msg != WM_MOUSEMOVE && msg != WM_LBUTTONDOWN) {
+        CheckEdges();
+    }
 
     if (V.hooks.caretMoved) V.hooks.caretMoved();
 }
@@ -383,10 +391,26 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         V.kind = KindOf(msg, wp);
         V.pending = 0;
     }
+    /*
+     * Scrollbar use arrives as WM_VSCROLL NESTED inside another message
+     * (the tap that started the drag), so note it at any depth and check
+     * the slice edges once the outermost message is done. 0.4.0.3 only
+     * looked at top-level WM_VSCROLL and never re-sliced (owner, x86em).
+     */
+    if (msg == WM_VSCROLL && V.selfEdit == 0) V.scrolled = 1;
+
     V.depth++;
     r = CallWindowProcW(V.orig, hwnd, msg, wp, lp);
     V.depth--;
-    if (observe && V.hwnd) AfterObserved(msg);
+    if (V.depth == 0 && V.hwnd) {
+        if (observe) {
+            AfterObserved(msg);
+        } else if (V.scrolled) {
+            V.scrolled = 0;
+            CheckScroll();
+            if (V.hooks.caretMoved) V.hooks.caretMoved();
+        }
+    }
     return r;
 }
 
@@ -440,7 +464,7 @@ int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
     V.x = V.y = 0;
     V.w = V.h = 1;
     V.sl.start = V.sl.end = 0;
-    V.depth = V.pending = V.selfEdit = 0;
+    V.depth = V.pending = V.selfEdit = V.scrolled = 0;
     if (hooks) V.hooks = *hooks;
 
     V.buf = Pw_AllocChars(VIEW_BUF_MIN);
