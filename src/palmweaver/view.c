@@ -27,8 +27,10 @@
 #define VIEW_BUF_MIN       8192    /* scratch buffer kept from the start (chars) */
 #define EDIT_TEXT_LIMIT    0x7FFFFFFE
 #define VIEW_SB_ID         1010    /* the document scrollbar's control ID */
-#define VIEW_TRACK_LOAD_MS 250     /* while dragging the thumb past the slice,
-                                      load slices at most this often */
+#define VIEW_TRACK_SETTLE_MS 300   /* dragging the thumb past the slice: load
+                                      once the stylus rests this long */
+#define VIEW_TRACK_TIMER   0x5057  /* timer ID on the EDIT control ('PW') */
+#define VIEW_TIMING_MIN_MS 30      /* timing readout: report slower than this */
 
 #ifndef SM_CXVSCROLL
 #define SM_CXVSCROLL 2   /* missing from some CE 2.0 headers (0.3) */
@@ -65,7 +67,13 @@ static struct {
     int sbPos, sbLines, sbRows;   /* what it shows now (-1 = unknown) */
     int tracking;     /* the thumb is being dragged: don't move it */
     int trackLine;    /* line to jump to on release, or -1 */
-    DWORD trackLoadTick;  /* GetTickCount() of the last load during a drag */
+
+    /* Timing readout (View > Show Timing), for device performance work. */
+    int timing;
+    int loads;            /* slice loads so far (to spot one in a message) */
+    DWORD loadMs;         /* the last slice load, WM_SETTEXT included */
+    int loadChars;
+    int synced;           /* a control->doc sync happened in this message */
 } V;
 
 static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
@@ -170,6 +178,7 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
 {
     PwSlice ns = *want;
     int n, line, first, fit;
+    DWORD t0 = GetTickCount();
 
     n = Slice_CtlLength(V.doc, &ns);
     if (!EnsureBuf(n)) {
@@ -200,6 +209,9 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
     } else {
         Ctl(EM_SCROLLCARET, 0, 0);
     }
+    V.loads++;
+    V.loadMs = GetTickCount() - t0;
+    V.loadChars = Slice_CtlLength(V.doc, &V.sl);
     SyncScrollbar();
 }
 
@@ -284,6 +296,7 @@ static void SyncFromControl(int hintCtl, int kind, int preS, int preE)
     }
     V.sl.end += ed.len - (ed.end - ed.start);
     caret = ed.start + ed.len;
+    V.synced = 1;
 
     if (ed.irregular) {
         /* A lone CR or LF got in (pasted text): the document has a line
@@ -431,6 +444,25 @@ static void TrackMessage(int line)
     V.hooks.message(m);
 }
 
+/* Timing readout: where an observed message's time went. ctlMs is the
+ * EDIT control's own handling; syncMs is ours afterwards (reading the
+ * control, diffing, history, slice loads). */
+static void ReportTiming(DWORD ctlMs, DWORD syncMs, int loadsBefore)
+{
+    wchar_t m[96];
+    int loaded = (V.loads != loadsBefore);
+
+    if (!V.timing || !V.hooks.message) return;
+    if (!V.synced && !loaded && ctlMs + syncMs < VIEW_TIMING_MIN_MS) return;
+    if (loaded) {
+        wsprintfW(m, L"EDIT %lu ms, ours %lu ms (load %lu ms, %d ch)",
+                  ctlMs, syncMs, V.loadMs, V.loadChars);
+    } else {
+        wsprintfW(m, L"EDIT %lu ms, ours %lu ms", ctlMs, syncMs);
+    }
+    V.hooks.message(m);
+}
+
 /* ---- the subclass procedure ----------------------------------------- */
 
 /*
@@ -522,7 +554,8 @@ static void AfterObserved(UINT msg)
 static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     LRESULT r;
-    int observe, s, e;
+    int observe, s, e, loadsBefore = 0;
+    DWORD t0 = 0, t1 = 0;
 
     /* A window being replaced (word wrap toggle) is no longer the view. */
     if (hwnd != V.hwnd) return CallWindowProcW(V.orig, hwnd, msg, wp, lp);
@@ -534,6 +567,28 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     /* CE's own EDIT undo is broken (0.3, hw-proven); use ours. */
     if (msg == WM_UNDO || msg == EM_UNDO) return View_Undo();
 
+    /* The stylus rested while dragging the thumb past the slice. */
+    if (msg == WM_TIMER && wp == VIEW_TRACK_TIMER) {
+        KillTimer(hwnd, VIEW_TRACK_TIMER);
+        if (V.tracking && V.trackLine >= 0) {
+            e = V.trackLine;
+            V.trackLine = -1;
+            loadsBefore = V.loads;
+            ScrollToLine(e, 1);
+            if (V.timing && V.loads != loadsBefore) ReportTiming(0, V.loadMs, loadsBefore);
+        }
+        return 0;
+    }
+
+    /* Ctrl+Home / Ctrl+End: the document's ends, not the slice's (the
+     * control alone would stop at the slice edge). */
+    if (msg == WM_KEYDOWN && (wp == VK_HOME || wp == VK_END) &&
+        GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_SHIFT) >= 0) {
+        s = (wp == VK_HOME) ? 0 : Doc_Length(V.doc);
+        View_SetSel(s, s);
+        return 0;
+    }
+
     observe = (V.depth == 0 && V.selfEdit == 0 && IsObserved(msg));
     if (observe) {
         GetCtlSel(&s, &e);
@@ -543,6 +598,9 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         V.preDocEnd = CtlToDoc(e);
         V.kind = KindOf(msg, wp);
         V.pending = 0;
+        V.synced = 0;
+        loadsBefore = V.loads;
+        t0 = GetTickCount();
     }
     /*
      * Scrollbar use arrives as WM_VSCROLL NESTED inside another message
@@ -555,10 +613,12 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     V.depth++;
     r = CallWindowProcW(V.orig, hwnd, msg, wp, lp);
     V.depth--;
+    if (observe) t1 = GetTickCount();
     if (V.depth == 0 && V.hwnd) {
         if (msg == WM_LBUTTONDBLCLK) TrimWordSelection();
         if (observe) {
             AfterObserved(msg);
+            if (V.timing) ReportTiming(t1 - t0, GetTickCount() - t1, loadsBefore);
         } else if (V.scrolled) {
             V.scrolled = 0;
             CheckScroll();
@@ -643,6 +703,8 @@ int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
     V.depth = V.pending = V.selfEdit = V.scrolled = 0;
     V.tracking = 0;
     V.trackLine = -1;
+    V.timing = 0;
+    V.loads = 0;
     if (hooks) V.hooks = *hooks;
 
     V.buf = Pw_AllocChars(VIEW_BUF_MIN);
@@ -725,32 +787,31 @@ int View_OnScroll(WPARAM wp, LPARAM lp)
         if (GetScrollInfo(V.sb, SB_CTL, &si)) line = si.nTrackPos;
         if (code == SB_THUMBTRACK) {
             /*
-             * Live within the loaded slice. Past it, load the slice there
-             * too, but at most every VIEW_TRACK_LOAD_MS: each load replaces
-             * up to 16K chars, which a 75 MHz SH3 can't do per drag step
-             * (2089's lesson: paint on a clock, not per input). Between
-             * loads, remember the line; release always lands exactly.
-             * 0.4.0.8 loaded only on release (owner, x86em).
+             * Live within the loaded slice. Past it, load only once the
+             * stylus RESTS (VIEW_TRACK_SETTLE_MS without movement) or on
+             * release. Loading while it moves, even every 250 ms (0.4.0.9),
+             * stalled the whole SH3 and the thumb lagged behind the stylus
+             * (owner, 620LX). If CE's tracking loop doesn't deliver the
+             * timer, this is simply load-on-release.
              */
-            if (!V.tracking) V.trackLoadTick = GetTickCount() - VIEW_TRACK_LOAD_MS;
             V.tracking = 1;
             if (ScrollToLine(line, 0)) {
                 V.trackLine = -1;
-            } else if (GetTickCount() - V.trackLoadTick >= VIEW_TRACK_LOAD_MS) {
-                ScrollToLine(line, 1);
-                V.trackLoadTick = GetTickCount();
-                V.trackLine = -1;
+                KillTimer(V.hwnd, VIEW_TRACK_TIMER);
             } else {
                 V.trackLine = line;
+                SetTimer(V.hwnd, VIEW_TRACK_TIMER, VIEW_TRACK_SETTLE_MS, NULL);
             }
             TrackMessage(line);
         } else {
+            KillTimer(V.hwnd, VIEW_TRACK_TIMER);
             V.tracking = 0;
             V.trackLine = -1;
             ScrollToLine(line, 1);
         }
         break;
     case SB_ENDSCROLL:
+        KillTimer(V.hwnd, VIEW_TRACK_TIMER);
         V.tracking = 0;
         if (V.trackLine >= 0) {
             line = V.trackLine;
@@ -766,6 +827,11 @@ int View_OnScroll(WPARAM wp, LPARAM lp)
     SyncScrollbar();
     NotifyCaret();
     return 1;
+}
+
+void View_SetTiming(int on)
+{
+    V.timing = on;
 }
 
 void View_Focus(void)

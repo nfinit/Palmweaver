@@ -64,6 +64,10 @@ void View_SetSel(int start, int end);
  * of the parent. Returns 1 if it was the view's scrollbar. */
 int  View_OnScroll(WPARAM wp, LPARAM lp);
 
+/* Timing readout for device performance work: after slow or text-changing
+ * messages, report "EDIT x ms, ours y ms" through hooks.message. */
+void View_SetTiming(int on);
+
 /* Parent forwards EN_CHANGE from the control here. */
 void View_OnEditChange(void);
 

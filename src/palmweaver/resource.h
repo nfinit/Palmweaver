@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.10"
+#define PALMWEAVER_VERSION      L"0.4.0.11"
 #endif
 
 /* Icon: ID 1, which CE 2.0's shell shows well (as 0.3 and 2089 use). */
@@ -44,6 +44,7 @@
 
 #define IDM_VIEW_WORDWRAP       351
 #define IDM_VIEW_STATUSBAR      353
+#define IDM_VIEW_TIMING         357
 
 #define IDM_HELP_ABOUT          401
 

@@ -52,6 +52,7 @@ static struct {
     int newline;              /* PW_NL_* to save with */
     int wrap;
     int showStatus;
+    int timing;               /* View > Show Timing */
     wchar_t msg[MSG_CHARS];   /* temporary status message, "" = none */
     int msgSelStart;          /* selection when it was shown: moving it */
     int msgSelEnd;            /*   clears the message */
@@ -325,11 +326,14 @@ static void DoNew(void)
 static void OpenPath(const wchar_t *path)
 {
     PwTextInfo info;
-    wchar_t m[MSG_CHARS];
+    wchar_t m[MSG_CHARS], t[48];
     int st;
+    DWORD t0, tLoad;
 
     SetMsg(L"Opening...");
+    t0 = GetTickCount();
     st = File_Load(path, &A.doc, &info);
+    tLoad = GetTickCount() - t0;
     if (st != FILE_OK) {
         SetMsg(NULL);
         MessageBoxW(A.main, File_ErrorText(st), APP_NAME, MB_OK | MB_ICONERROR);
@@ -348,6 +352,11 @@ static void OpenPath(const wchar_t *path)
         Pw_StrAppend(m, MSG_CHARS, NewlineName(info.newline));
     }
     if (info.badBytes) Pw_StrAppend(m, MSG_CHARS, L"; some bytes were not valid text");
+    if (A.timing) {
+        /* read+decode, then the whole open including the first slice */
+        wsprintfW(t, L" (read %lu ms, total %lu ms)", tLoad, GetTickCount() - t0);
+        Pw_StrAppend(m, MSG_CHARS, t);
+    }
     SetMsg(m);
 }
 
@@ -448,6 +457,8 @@ static HMENU BuildMenu(void)
 
     AppendMenuW(view, MF_STRING, IDM_VIEW_WORDWRAP, L"&Word Wrap\tAlt+W");
     AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"&Status Bar\tAlt+B");
+    AppendMenuW(view, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(view, MF_STRING, IDM_VIEW_TIMING, L"Show &Timing");
 
     AppendMenuW(help, MF_STRING, IDM_HELP_ABOUT, L"&About Palmweaver...");
 
@@ -470,6 +481,7 @@ static void MenuState(void)
     EnableMenuItem(m, IDM_EDIT_REDO, MF_BYCOMMAND | (Hist_CanRedo(&A.hist) ? MF_ENABLED : MF_GRAYED));
     CheckMenuItem(m, IDM_VIEW_WORDWRAP, MF_BYCOMMAND | (A.wrap ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_STATUSBAR, MF_BYCOMMAND | (A.showStatus ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_VIEW_TIMING, MF_BYCOMMAND | (A.timing ? MF_CHECKED : MF_UNCHECKED));
 }
 
 /* ---- layout ----------------------------------------------------------- */
@@ -545,6 +557,13 @@ static void Command(int id)
         A.showStatus = !A.showStatus;
         if (A.status) ShowWindow(A.status, A.showStatus ? SW_SHOW : SW_HIDE);
         Layout();
+        break;
+
+    case IDM_VIEW_TIMING:
+        A.timing = !A.timing;
+        View_SetTiming(A.timing);
+        SetMsg(A.timing ? L"Timing on: slow or editing actions report their ms here"
+                        : L"Timing off");
         break;
 
     case IDM_HELP_ABOUT: ShowAbout(); break;
