@@ -11,6 +11,10 @@
  *     them.
  *   - One observed message at a time: depth counts nesting, and only the
  *     outermost message is observed.
+ *   - The vertical scrollbar is our own SCROLLBAR control beside the EDIT
+ *     (which has none), and covers the WHOLE document in lines. Its thumb
+ *     is set from one place (SyncScrollbar, cached), and its input is
+ *     turned into control scrolls or slice loads (View_OnScroll).
  */
 #include <windows.h>
 #include "view.h"
@@ -22,6 +26,11 @@
 #define VIEW_EDGE_DIV      8       /* re-slice when the caret is within target/8 */
 #define VIEW_BUF_MIN       8192    /* scratch buffer kept from the start (chars) */
 #define EDIT_TEXT_LIMIT    0x7FFFFFFE
+#define VIEW_SB_ID         1010    /* the document scrollbar's control ID */
+
+#ifndef SM_CXVSCROLL
+#define SM_CXVSCROLL 2   /* missing from some CE 2.0 headers (0.3) */
+#endif
 
 static struct {
     HWND hwnd;
@@ -48,9 +57,16 @@ static struct {
 
     wchar_t *buf;     /* control text / rendering scratch */
     int bufCap;
+
+    HWND sb;          /* the whole-document vertical scrollbar */
+    int sbWidth;
+    int sbPos, sbLines, sbRows;   /* what it shows now (-1 = unknown) */
+    int tracking;     /* the thumb is being dragged: don't move it */
+    int trackLine;    /* line to jump to on release, or -1 */
 } V;
 
 static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+static void SyncScrollbar(void);
 
 /* ---- small helpers -------------------------------------------------- */
 
@@ -163,6 +179,7 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
     } else {
         Ctl(EM_SCROLLCARET, 0, 0);
     }
+    SyncScrollbar();
 }
 
 /* New slice around anchor, keeping anchor's screen row if it is visible. */
@@ -255,6 +272,7 @@ static void SyncFromDoc(int selS, int selE)
             Slice_CtlLength(V.doc, &V.sl) <= VIEW_HARD_MAX) {
             Ctl(EM_SETSEL, (WPARAM)DocToCtl(selS), (LPARAM)DocToCtl(selE));
             Ctl(EM_SCROLLCARET, 0, 0);
+            SyncScrollbar();
             return;
         }
     }
@@ -303,6 +321,91 @@ static void CheckScroll(void)
             LoadSlice(&ns, s, e, anchor, 0);
         }
     }
+}
+
+/* ---- the document scrollbar --------------------------------------- */
+
+/* Document line at the top of the screen. */
+static int TopLine(void)
+{
+    int first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+    int ctl = (int)Ctl(EM_LINEINDEX, (WPARAM)first, 0);
+    return Doc_LineFromPos(V.doc, CtlToDoc(ctl < 0 ? 0 : ctl));
+}
+
+/*
+ * Put the thumb where the screen is: position = document line at the top,
+ * range = all lines, page = visible rows. Only calls SetScrollInfo when
+ * something changed (each call redraws the bar). Left alone while the
+ * thumb is being dragged, so it doesn't fight the stylus.
+ *
+ * With word wrap the range counts file lines, not wrapped rows, so a file
+ * of long paragraphs gets a slightly uneven thumb; positions stay right.
+ */
+static void SyncScrollbar(void)
+{
+    SCROLLINFO si;
+    int pos, lines, rows;
+
+    if (!V.sb || !V.hwnd || V.tracking) return;
+    pos = TopLine();
+    lines = Doc_LineCount(V.doc);
+    rows = VisibleRows();
+    if (pos == V.sbPos && lines == V.sbLines && rows == V.sbRows) return;
+    V.sbPos = pos;
+    V.sbLines = lines;
+    V.sbRows = rows;
+
+    si.cbSize = sizeof(si);
+    si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    si.nMin = 0;
+    si.nMax = lines - 1;
+    si.nPage = (UINT)rows;
+    si.nPos = pos;
+    si.nTrackPos = 0;
+    SetScrollInfo(V.sb, SB_CTL, &si, TRUE);
+}
+
+/* Scroll so document line `line` is at the top. Within the slice this is a
+ * control scroll; otherwise (or when allowReslice and the slice would run
+ * out below) a new slice is loaded around it. Returns 1 if it moved. */
+static int ScrollToLine(int line, int allowReslice)
+{
+    int p, first, vis, s, e, rowsLeft;
+    PwSlice ns;
+
+    if (line < 0) line = 0;
+    if (line >= Doc_LineCount(V.doc)) line = Doc_LineCount(V.doc) - 1;
+    p = Doc_LineStart(V.doc, line);
+
+    if (p >= V.sl.start && p <= V.sl.end) {
+        vis = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)DocToCtl(p), 0);
+        rowsLeft = (int)Ctl(EM_GETLINECOUNT, 0, 0) - vis;
+        if (!allowReslice || rowsLeft > VisibleRows() || V.sl.end == Doc_Length(V.doc)) {
+            first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+            if (vis != first) Ctl(EM_LINESCROLL, 0, (LPARAM)(vis - first));
+            return 1;
+        }
+    }
+    if (!allowReslice) return 0;
+
+    GetCtlSel(&s, &e);
+    s = CtlToDoc(s);
+    e = CtlToDoc(e);
+    Slice_Choose(V.doc, p, Target(), VIEW_WHOLE_MAX, &ns);
+    /* A caret left outside the new slice goes to the top visible line. */
+    if (s < ns.start || s > ns.end || e < ns.start || e > ns.end) s = e = p;
+    LoadSlice(&ns, s, e, p, 0);
+    return 1;
+}
+
+static void TrackMessage(int line)
+{
+    wchar_t m[64];
+
+    if (!V.hooks.message) return;
+    wsprintfW(m, L"Line %d of %d", line + 1, Doc_LineCount(V.doc));
+    V.hooks.message(m);
 }
 
 /* ---- the subclass procedure ----------------------------------------- */
@@ -361,6 +464,11 @@ static void AfterObserved(UINT msg)
 {
     int s, e, hint;
 
+    /* Back in the text: a thumb drag is over even if CE never sent its
+     * closing SB_THUMBPOSITION/SB_ENDSCROLL. */
+    V.tracking = 0;
+    V.trackLine = -1;
+
     /* EN_CHANGE should have told us; if the length moved without one,
      * sync anyway (same-length changes always send EN_CHANGE). */
     if (!V.pending && ChangesText(msg) &&
@@ -384,6 +492,7 @@ static void AfterObserved(UINT msg)
         CheckEdges();
     }
 
+    SyncScrollbar();
     if (V.hooks.caretMoved) V.hooks.caretMoved();
 }
 
@@ -430,7 +539,10 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         } else if (V.scrolled) {
             V.scrolled = 0;
             CheckScroll();
+            SyncScrollbar();
             if (V.hooks.caretMoved) V.hooks.caretMoved();
+        } else if (msg == WM_TIMER || msg == WM_SIZE) {
+            SyncScrollbar();   /* e.g. auto-scroll while selecting */
         }
     }
     return r;
@@ -438,10 +550,18 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 /* ---- creating the control ------------------------------------------- */
 
+static int EditWidth(void)
+{
+    int w = V.w - (V.sb ? V.sbWidth : 0);
+    return w > 0 ? w : 0;
+}
+
 static HWND MakeEdit(void)
 {
-    DWORD style = WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL |
-                  ES_MULTILINE | ES_AUTOVSCROLL;
+    /* No WS_VSCROLL: the document scrollbar (V.sb) replaces it. No border
+     * either, so the two sit flush with nothing to patch (0.3 needed a 1px
+     * "seam" static and a corner filler). */
+    DWORD style = WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL;
     HWND h;
     HDC dc;
     HFONT old;
@@ -460,7 +580,7 @@ static HWND MakeEdit(void)
     h = CreateWindowW(L"EDIT", NULL, style, 0, 0, 0, 0,
                       V.parent, (HMENU)V.ctlId, V.inst, NULL);
     if (!h) return NULL;
-    MoveWindow(h, V.x, V.y, V.w, V.h, TRUE);
+    MoveWindow(h, V.x, V.y, EditWidth(), V.h, TRUE);
 
     SendMessageW(h, EM_LIMITTEXT, (WPARAM)EDIT_TEXT_LIMIT, 0);
     SendMessageW(h, EM_SETMARGINS, EC_LEFTMARGIN, MAKELONG(2, 0));
@@ -477,6 +597,7 @@ static HWND MakeEdit(void)
 
     V.orig = (WNDPROC)SetWindowLongW(h, GWL_WNDPROC, (LONG)ViewProc);
     V.hwnd = h;
+    V.sbPos = V.sbLines = V.sbRows = -1;
     return h;
 }
 
@@ -497,11 +618,21 @@ int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
     V.w = V.h = 1;
     V.sl.start = V.sl.end = 0;
     V.depth = V.pending = V.selfEdit = V.scrolled = 0;
+    V.tracking = 0;
+    V.trackLine = -1;
     if (hooks) V.hooks = *hooks;
 
     V.buf = Pw_AllocChars(VIEW_BUF_MIN);
     V.bufCap = V.buf ? VIEW_BUF_MIN : 0;
     if (!V.buf) return 0;
+
+    V.sbWidth = GetSystemMetrics(SM_CXVSCROLL);
+    if (V.sbWidth <= 0) V.sbWidth = 13;
+    V.sb = CreateWindowW(L"SCROLLBAR", NULL, WS_CHILD | WS_VISIBLE | SBS_VERT,
+                         0, 0, 0, 0, parent, (HMENU)VIEW_SB_ID, inst, NULL);
+    /* Without it, the app still works; the document just can't be
+     * scrolled with a bar (keys and the caret still page it). */
+
     if (!MakeEdit()) return 0;
     View_Reload(0);
     return 1;
@@ -513,6 +644,8 @@ void View_Destroy(void)
 
     V.hwnd = NULL;
     if (h) DestroyWindow(h);
+    if (V.sb) DestroyWindow(V.sb);
+    V.sb = NULL;
     Pw_Free(V.buf);
     V.buf = NULL;
     V.bufCap = 0;
@@ -529,7 +662,73 @@ void View_Move(int x, int y, int w, int h)
     V.y = y;
     V.w = w;
     V.h = h;
-    if (V.hwnd) MoveWindow(V.hwnd, x, y, w, h, TRUE);
+    if (V.hwnd) MoveWindow(V.hwnd, x, y, EditWidth(), h, TRUE);
+    if (V.sb) MoveWindow(V.sb, x + EditWidth(), y, w - EditWidth(), h, TRUE);
+    V.sbPos = -1;
+    SyncScrollbar();
+}
+
+int View_OnScroll(WPARAM wp, LPARAM lp)
+{
+    SCROLLINFO si;
+    int code = (int)LOWORD(wp), line, rows;
+
+    if (!V.sb || (HWND)lp != V.sb || !V.hwnd) return 0;
+    rows = VisibleRows();
+
+    switch (code) {
+    case SB_LINEUP:
+    case SB_LINEDOWN:
+    case SB_PAGEUP:
+    case SB_PAGEDOWN:
+        CheckScroll();   /* at a slice edge: load more first */
+        if (code == SB_LINEUP) Ctl(EM_LINESCROLL, 0, (LPARAM)-1);
+        else if (code == SB_LINEDOWN) Ctl(EM_LINESCROLL, 0, 1);
+        else if (code == SB_PAGEUP) Ctl(EM_LINESCROLL, 0, (LPARAM)-(rows > 1 ? rows - 1 : 1));
+        else Ctl(EM_LINESCROLL, 0, (LPARAM)(rows > 1 ? rows - 1 : 1));
+        CheckScroll();
+        break;
+    case SB_TOP:
+        ScrollToLine(0, 1);
+        break;
+    case SB_BOTTOM:
+        ScrollToLine(Doc_LineCount(V.doc) - 1, 1);
+        break;
+    case SB_THUMBTRACK:
+    case SB_THUMBPOSITION:
+        line = (int)HIWORD(wp);   /* 16-bit; the 32-bit value below wins */
+        si.cbSize = sizeof(si);
+        si.fMask = SIF_TRACKPOS;
+        if (GetScrollInfo(V.sb, SB_CTL, &si)) line = si.nTrackPos;
+        if (code == SB_THUMBTRACK) {
+            /* Live within the loaded slice; past it, say where and jump
+             * once on release (a reload per drag step is too slow). */
+            V.tracking = 1;
+            if (ScrollToLine(line, 0)) V.trackLine = -1;
+            else V.trackLine = line;
+            TrackMessage(line);
+        } else {
+            V.tracking = 0;
+            V.trackLine = -1;
+            ScrollToLine(line, 1);
+        }
+        break;
+    case SB_ENDSCROLL:
+        V.tracking = 0;
+        if (V.trackLine >= 0) {
+            line = V.trackLine;
+            V.trackLine = -1;
+            ScrollToLine(line, 1);
+        }
+        CheckScroll();
+        break;
+    default:
+        return 1;
+    }
+    V.sbPos = -1;   /* re-send: the stylus may have left the thumb elsewhere */
+    SyncScrollbar();
+    if (V.hooks.caretMoved) V.hooks.caretMoved();
+    return 1;
 }
 
 void View_Focus(void)

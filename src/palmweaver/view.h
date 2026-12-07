@@ -18,6 +18,8 @@
  *     otherwise a new slice is loaded.
  *   - When the caret nears an edge of the slice, or scrolling reaches it,
  *     a new slice is loaded around it, keeping its row on screen.
+ *   - The vertical scrollbar is the view's own and covers the whole
+ *     document, not the slice (0.4.0.8).
  *
  * All positions in this API are document positions.
  */
@@ -38,6 +40,7 @@ typedef struct PwViewHooks {
     void (*textChanged)(void);    /* the document changed */
     void (*caretMoved)(void);     /* selection or caret may have moved */
     void (*problem)(int what);    /* VIEW_PROBLEM_* */
+    void (*message)(const wchar_t *text);  /* a short status message */
 } PwViewHooks;
 
 /* Create the control as a child of parent with ID ctlId. 1 on success. */
@@ -56,6 +59,10 @@ int  View_SetWrap(int wrap);
 
 void View_GetSel(int *start, int *end);
 void View_SetSel(int start, int end);
+
+/* Parent forwards its WM_VSCROLL here: the document scrollbar is a child
+ * of the parent. Returns 1 if it was the view's scrollbar. */
+int  View_OnScroll(WPARAM wp, LPARAM lp);
 
 /* Parent forwards EN_CHANGE from the control here. */
 void View_OnEditChange(void);

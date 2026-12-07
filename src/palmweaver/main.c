@@ -582,6 +582,7 @@ static int OnCreate(HWND hwnd)
     hooks.textChanged = OnTextChanged;
     hooks.caretMoved = OnCaretMoved;
     hooks.problem = OnProblem;
+    hooks.message = SetMsg;
     if (!View_Create(hwnd, g_hInst, ID_EDIT, &A.doc, &A.hist, A.font, A.wrap, &hooks)) {
         return 0;
     }
@@ -611,6 +612,10 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             ClearMsg();
             return 0;
         }
+        break;
+
+    case WM_VSCROLL:
+        if (View_OnScroll(wp, lp)) return 0;
         break;
 
     case WM_INITMENUPOPUP:
