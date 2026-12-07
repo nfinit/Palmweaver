@@ -85,12 +85,12 @@ static struct {
     DWORD loadSetMs;      /* ... of which WM_SETTEXT */
     DWORD loadPosMs;      /* ... of which placing the caret and scrolling */
     DWORD loadPaintMs;    /* ... of which painting the result */
-    int freeze;           /* WM_SETREDRAW off during loads (Diagnostics) */
+    int freeze;           /* WM_SETREDRAW off during loads (Debug menu; on) */
     int loadChars;
     int synced;           /* a control->doc sync happened in this message */
     DWORD tRead, tDiff, tEdit, tView, tApp;   /* ms per phase, this message */
 
-    /* Slice sizes (View > Diagnostics > Slice Size), in control chars. */
+    /* Slice sizes (Debug > Slice Size), in control chars. */
     int targetWrap;
     int targetNoWrap;
     int wholeMax;

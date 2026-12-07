@@ -92,11 +92,13 @@ appcheck:
 	elif command -v $(APPCC) >/dev/null 2>&1; then \
 		for f in $(APP_SRC); do \
 			echo "appcheck: $$f"; \
-			$(APPCC) -std=c89 -pedantic -Wall -Wextra -Werror \
-				-DUNICODE -D_UNICODE -include wincheck/cecompat.h \
-				-fsyntax-only $$f || exit 1; \
+			for cfg in -DNDEBUG -DDEBUG; do \
+				$(APPCC) -std=c89 -pedantic -Wall -Wextra -Werror \
+					-DUNICODE -D_UNICODE $$cfg -include wincheck/cecompat.h \
+					-fsyntax-only $$f || exit 1; \
+			done; \
 		done; \
-		echo "appcheck: app sources compile clean (C89, -Werror)"; \
+		echo "appcheck: app sources compile clean (C89, -Werror; release and debug)"; \
 		if command -v $(APPRC) >/dev/null 2>&1; then \
 			for r in $(APP_RC); do \
 				echo "appcheck: $$r"; \

@@ -53,9 +53,9 @@ static struct {
     int newline;              /* PW_NL_* to save with */
     int wrap;
     int showStatus;
-    int timing;               /* View > Diagnostics > Show Timing */
-    int sliceCmd;             /* IDM_VIEW_SLICE_* checked */
-    int freeze;               /* View > Diagnostics > Freeze Redraw While Loading */
+    int timing;               /* Debug > Show Timing (always 0 without debug tools) */
+    int sliceCmd;             /* IDM_DEBUG_SLICE_* checked */
+    int freeze;               /* Debug > Freeze Redraw While Loading */
     wchar_t msg[MSG_CHARS];   /* temporary status message, "" = none */
     int msgSelStart;          /* selection when it was shown: moving it */
     int msgSelEnd;            /*   clears the message */
@@ -449,6 +449,9 @@ static HMENU BuildMenu(void)
     HMENU edit = CreatePopupMenu();
     HMENU view = CreatePopupMenu();
     HMENU help = CreatePopupMenu();
+#if PW_DEBUG_TOOLS
+    HMENU debug = CreatePopupMenu();
+#endif
 
     AppendMenuW(file, MF_STRING, IDM_FILE_NEW, L"&New\tCtrl+N");
     AppendMenuW(file, MF_STRING, IDM_FILE_OPEN, L"&Open...\tCtrl+O");
@@ -467,19 +470,16 @@ static HMENU BuildMenu(void)
 
     AppendMenuW(view, MF_STRING, IDM_VIEW_WORDWRAP, L"&Word Wrap\tAlt+W");
     AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"&Status Bar\tAlt+B");
-    {
-        /* Device performance work; not a user feature (yet). */
-        HMENU diag = CreatePopupMenu();
-        HMENU slice = CreatePopupMenu();
-        AppendMenuW(slice, MF_STRING, IDM_VIEW_SLICE_L, L"&Large (16K)");
-        AppendMenuW(slice, MF_STRING, IDM_VIEW_SLICE_M, L"&Medium (8K)");
-        AppendMenuW(slice, MF_STRING, IDM_VIEW_SLICE_S, L"&Small (4K)");
-        AppendMenuW(diag, MF_STRING, IDM_VIEW_TIMING, L"Show &Timing");
-        AppendMenuW(diag, MF_STRING, IDM_VIEW_FREEZE, L"&Freeze Redraw While Loading");
-        AppendMenuW(diag, MF_POPUP, (UINT)slice, L"&Slice Size");
-        AppendMenuW(view, MF_SEPARATOR, 0, NULL);
-        AppendMenuW(view, MF_POPUP, (UINT)diag, L"&Diagnostics");
-    }
+
+#if PW_DEBUG_TOOLS
+    /* Development tools; see PW_DEBUG_TOOLS in resource.h. */
+    AppendMenuW(debug, MF_STRING, IDM_DEBUG_TIMING, L"Show &Timing");
+    AppendMenuW(debug, MF_STRING, IDM_DEBUG_FREEZE, L"&Freeze Redraw While Loading");
+    AppendMenuW(debug, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_L, L"Slice Size &Large (16K)");
+    AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_M, L"Slice Size &Medium (8K)");
+    AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_S, L"Slice Size &Small (4K)");
+#endif
 
     AppendMenuW(help, MF_STRING, IDM_HELP_ABOUT, L"&About Palmweaver...");
 
@@ -487,6 +487,9 @@ static HMENU BuildMenu(void)
     AppendMenuW(bar, MF_POPUP, (UINT)file, L"&File");
     AppendMenuW(bar, MF_POPUP, (UINT)edit, L"&Edit");
     AppendMenuW(bar, MF_POPUP, (UINT)view, L"&View");
+#if PW_DEBUG_TOOLS
+    AppendMenuW(bar, MF_POPUP, (UINT)debug, L"&Debug");
+#endif
     AppendMenuW(bar, MF_POPUP, (UINT)help, L"&Help");
     return bar;
 }
@@ -502,11 +505,13 @@ static void MenuState(void)
     EnableMenuItem(m, IDM_EDIT_REDO, MF_BYCOMMAND | (Hist_CanRedo(&A.hist) ? MF_ENABLED : MF_GRAYED));
     CheckMenuItem(m, IDM_VIEW_WORDWRAP, MF_BYCOMMAND | (A.wrap ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_STATUSBAR, MF_BYCOMMAND | (A.showStatus ? MF_CHECKED : MF_UNCHECKED));
-    CheckMenuItem(m, IDM_VIEW_TIMING, MF_BYCOMMAND | (A.timing ? MF_CHECKED : MF_UNCHECKED));
-    CheckMenuItem(m, IDM_VIEW_FREEZE, MF_BYCOMMAND | (A.freeze ? MF_CHECKED : MF_UNCHECKED));
-    CheckMenuItem(m, IDM_VIEW_SLICE_L, MF_BYCOMMAND | (A.sliceCmd == IDM_VIEW_SLICE_L ? MF_CHECKED : MF_UNCHECKED));
-    CheckMenuItem(m, IDM_VIEW_SLICE_M, MF_BYCOMMAND | (A.sliceCmd == IDM_VIEW_SLICE_M ? MF_CHECKED : MF_UNCHECKED));
-    CheckMenuItem(m, IDM_VIEW_SLICE_S, MF_BYCOMMAND | (A.sliceCmd == IDM_VIEW_SLICE_S ? MF_CHECKED : MF_UNCHECKED));
+#if PW_DEBUG_TOOLS
+    CheckMenuItem(m, IDM_DEBUG_TIMING, MF_BYCOMMAND | (A.timing ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_DEBUG_FREEZE, MF_BYCOMMAND | (A.freeze ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_DEBUG_SLICE_L, MF_BYCOMMAND | (A.sliceCmd == IDM_DEBUG_SLICE_L ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_DEBUG_SLICE_M, MF_BYCOMMAND | (A.sliceCmd == IDM_DEBUG_SLICE_M ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_DEBUG_SLICE_S, MF_BYCOMMAND | (A.sliceCmd == IDM_DEBUG_SLICE_S ? MF_CHECKED : MF_UNCHECKED));
+#endif
 }
 
 /* ---- layout ----------------------------------------------------------- */
@@ -542,10 +547,16 @@ static void Layout(void)
 
 /* ---- commands --------------------------------------------------------- */
 
+#if PW_DEBUG_TOOLS
+#define ABOUT_DEBUG L" (debug tools)"
+#else
+#define ABOUT_DEBUG L""
+#endif
+
 static void ShowAbout(void)
 {
     MessageBoxW(A.main,
-        L"Palmweaver " PALMWEAVER_VERSION L"\n\n"
+        L"Palmweaver " PALMWEAVER_VERSION ABOUT_DEBUG L"\n\n"
         L"A text editor for Windows CE.\n\n"
         L"0.4 preview: a rewrite in progress. Open, edit, undo and save "
         L"are new; most 0.3 features return in later builds.",
@@ -584,7 +595,8 @@ static void Command(int id)
         Layout();
         break;
 
-    case IDM_VIEW_TIMING:
+#if PW_DEBUG_TOOLS
+    case IDM_DEBUG_TIMING:
         A.timing = !A.timing;
         View_SetTiming(A.timing);
         Layout();   /* the readout gets a wider status part */
@@ -592,17 +604,18 @@ static void Command(int id)
                         : L"Timing off");
         break;
 
-    case IDM_VIEW_FREEZE:
+    case IDM_DEBUG_FREEZE:
         A.freeze = !A.freeze;
         View_SetFreeze(A.freeze);
         break;
 
-    case IDM_VIEW_SLICE_L:
-    case IDM_VIEW_SLICE_M:
-    case IDM_VIEW_SLICE_S:
+    case IDM_DEBUG_SLICE_L:
+    case IDM_DEBUG_SLICE_M:
+    case IDM_DEBUG_SLICE_S:
         A.sliceCmd = id;
-        View_SetSliceSize(id == IDM_VIEW_SLICE_L ? 16000 : id == IDM_VIEW_SLICE_M ? 8000 : 4000);
+        View_SetSliceSize(id == IDM_DEBUG_SLICE_L ? 16000 : id == IDM_DEBUG_SLICE_M ? 8000 : 4000);
         break;
+#endif
 
     case IDM_HELP_ABOUT: ShowAbout(); break;
     }
@@ -720,7 +733,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
     A.wrap = 1;
     A.showStatus = 1;
-    A.sliceCmd = IDM_VIEW_SLICE_S;   /* = VIEW_TARGET_WRAP */
+    A.sliceCmd = IDM_DEBUG_SLICE_S;  /* = VIEW_TARGET_WRAP */
     A.freeze = 1;                    /* = the view's default */
     A.encoding = PW_ENC_UTF16LE;
     A.newline = PW_NL_CRLF;

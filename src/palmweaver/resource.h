@@ -14,7 +14,22 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.17"
+#define PALMWEAVER_VERSION      L"0.4.0.18"
+
+/*
+ * Debug menu (timing readout, slice sizes, redraw freeze): development
+ * tools, compiled in only when PW_DEBUG_TOOLS is 1. By default that
+ * follows the build configuration: the Debug configs define DEBUG, the
+ * Release configs NDEBUG. To time an optimized build, set it to 1 here
+ * (or /D PW_DEBUG_TOOLS=1); a build with it on says "debug tools" in About.
+ */
+#ifndef PW_DEBUG_TOOLS
+#ifdef DEBUG
+#define PW_DEBUG_TOOLS          1
+#else
+#define PW_DEBUG_TOOLS          0
+#endif
+#endif
 #endif
 
 /* Icon: ID 1, which CE 2.0's shell shows well (as 0.3 and 2089 use). */
@@ -44,12 +59,13 @@
 
 #define IDM_VIEW_WORDWRAP       351
 #define IDM_VIEW_STATUSBAR      353
-#define IDM_VIEW_TIMING         357
-#define IDM_VIEW_SLICE_L        358   /* Diagnostics > Slice Size */
-#define IDM_VIEW_SLICE_M        359
-#define IDM_VIEW_SLICE_S        360
-#define IDM_VIEW_FREEZE         361   /* Diagnostics > Freeze Redraw While Loading */
-
 #define IDM_HELP_ABOUT          401
+
+/* Debug menu (PW_DEBUG_TOOLS builds only). */
+#define IDM_DEBUG_TIMING        501
+#define IDM_DEBUG_FREEZE        502
+#define IDM_DEBUG_SLICE_L       503
+#define IDM_DEBUG_SLICE_M       504
+#define IDM_DEBUG_SLICE_S       505
 
 #endif /* RESOURCE_H */
