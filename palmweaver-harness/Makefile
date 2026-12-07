@@ -71,7 +71,8 @@ wincheck:
 		for f in $(CORE_SRC); do \
 			echo "wincheck: $$f"; \
 			$(WINCC) -std=c90 -pedantic -Wall -Wextra -Werror \
-				-DUNICODE -D_UNICODE -fsyntax-only $$f || exit 1; \
+				-DUNICODE -D_UNICODE -include wincheck/cecompat.h \
+				-fsyntax-only $$f || exit 1; \
 		done; \
 		echo "wincheck: core compiles against real Win32 headers"; \
 	else \
