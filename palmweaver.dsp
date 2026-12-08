@@ -294,6 +294,10 @@ SOURCE=.\src\editops.c
 
 SOURCE=.\src\cmdline.c
 # End Source File
+# Begin Source File
+
+SOURCE=.\src\quicknote.c
+# End Source File
 # End Group
 # Begin Group "Header Files"
 
@@ -377,6 +381,10 @@ SOURCE=.\src\editops.h
 # Begin Source File
 
 SOURCE=.\src\cmdline.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\src\quicknote.h
 # End Source File
 # End Group
 # Begin Group "Resource Files"
