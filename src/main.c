@@ -38,6 +38,9 @@
 #ifndef SWP_FRAMECHANGED
 #define SWP_FRAMECHANGED 0x0020
 #endif
+#ifndef KEYEVENTF_SILENT
+#define KEYEVENTF_SILENT 0x0004   /* CE: no key click (CE 2.0 winuser.h) */
+#endif
 
 #define FONT_DEFAULT_FACE L"Courier New"
 #define FONT_DEFAULT_SIZE 14           /* px cell height, as 0.3 */
@@ -80,6 +83,7 @@ HINSTANCE g_hInst;
 static struct {
     HWND main;
     HWND cmdbar;
+    WNDPROC cmdbarProc;       /* the command bar's own procedure (CmdBarProc) */
     HWND status;
     HFONT font;
     PwDoc doc;
@@ -225,6 +229,7 @@ static void ClearMsg(void);
 static int  DoSave(void);
 static void Layout(void);
 static void MenuBarDone(void);
+static LRESULT MenuChar(WPARAM wp, LPARAM lp);
 static int  ApplyFont(void);
 static void SayFont(int r);
 static void SelUpdate(HWND focus);
@@ -1656,8 +1661,19 @@ static int DoSave(void)
 
 /* ---- menus ------------------------------------------------------------ */
 
+/* The menu bar's titles, in order (MenuChar reads their letters). */
+static const wchar_t *const g_menuTitles[] = {
+    L"&File", L"&Edit", L"&View",
+#if PW_DEBUG_TOOLS
+    L"&Debug",
+#endif
+    L"&Help"
+};
+#define NMENUS ((int)(sizeof(g_menuTitles) / sizeof(g_menuTitles[0])))
+
 static HMENU BuildMenu(void)
 {
+    int i = 0;
     HMENU bar = CreateMenu();
     HMENU file = CreatePopupMenu();
     HMENU recent = CreatePopupMenu();
@@ -1683,7 +1699,7 @@ static HMENU BuildMenu(void)
     AppendMenuW(file, MF_STRING, IDM_FILE_SAVEAS, L"Save &As...");
     AppendMenuW(endings, MF_STRING, IDM_FILE_NL_CRLF, L"&CRLF (Windows)");
     AppendMenuW(endings, MF_STRING, IDM_FILE_NL_LF, L"&LF (Unix)");
-    AppendMenuW(file, MF_POPUP, (UINT)endings, L"Line &Endings");
+    AppendMenuW(file, MF_POPUP, (UINT)endings, L"&Line Endings");   /* E: Edit (MenuChar) */
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     AppendMenuW(file, MF_STRING, IDM_FILE_OPTIONS, L"O&ptions...");
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
@@ -1753,13 +1769,13 @@ static HMENU BuildMenu(void)
     A.recentShown = 0;
 
     /* CE 2.0 headers have no UINT_PTR: popup handles go as UINT (2089). */
-    AppendMenuW(bar, MF_POPUP, (UINT)file, L"&File");
-    AppendMenuW(bar, MF_POPUP, (UINT)edit, L"&Edit");
-    AppendMenuW(bar, MF_POPUP, (UINT)view, L"&View");
+    AppendMenuW(bar, MF_POPUP, (UINT)file, g_menuTitles[i++]);
+    AppendMenuW(bar, MF_POPUP, (UINT)edit, g_menuTitles[i++]);
+    AppendMenuW(bar, MF_POPUP, (UINT)view, g_menuTitles[i++]);
 #if PW_DEBUG_TOOLS
-    AppendMenuW(bar, MF_POPUP, (UINT)debug, L"&Debug");
+    AppendMenuW(bar, MF_POPUP, (UINT)debug, g_menuTitles[i++]);
 #endif
-    AppendMenuW(bar, MF_POPUP, (UINT)help, L"&Help");
+    AppendMenuW(bar, MF_POPUP, (UINT)help, g_menuTitles[i++]);
     return bar;
 }
 
@@ -2168,6 +2184,70 @@ static void MenuBarDone(void)
     if (A.fullscreen && A.cmdbar) ShowWindow(A.cmdbar, SW_HIDE);
 }
 
+/* A menu title's letter (after its "&"), in upper case; 0 if none. */
+static wchar_t MenuLetter(const wchar_t *s)
+{
+    wchar_t c;
+
+    for (; *s; s++) {
+        if (*s != L'&') continue;
+        c = s[1];
+        if (c == L'&') {   /* "&&" is a plain "&" */
+            s++;
+            continue;
+        }
+        return (c >= L'a' && c <= L'z') ? (wchar_t)(c - 32) : c;
+    }
+    return 0;
+}
+
+/*
+ * WM_MENUCHAR: a letter no item of the open menu takes. On CE, Alt opens
+ * the File menu outright (the desktop only lights the bar), so Alt then V
+ * met File's items, matched none, and beeped (owner, 0.4.0.68). If the
+ * letter is another menu's on the bar, walk there with Left/Right: the
+ * command bar then does everything a tap would (its button, the bar in
+ * full screen). keybd_event queues the keys behind this message.
+ * MNC_SELECT of the first item (never a submenu here) first, so Right
+ * can't open a highlighted submenu instead of moving on. Only from a
+ * menu on the bar: in a nested one, Left/Right close and open. Returns
+ * -1 when it isn't ours (default handling: the beep).
+ */
+static LRESULT MenuChar(WPARAM wp, LPARAM lp)
+{
+    HMENU bar = A.cmdbar ? CommandBar_GetMenu(A.cmdbar, 0) : NULL;
+    wchar_t ch = (wchar_t)LOWORD(wp);
+    int i, from = -1, to = -1, steps;
+    BYTE vk;
+
+    if (!bar || !lp) return -1;
+    if (ch >= L'a' && ch <= L'z') ch = (wchar_t)(ch - 32);
+    for (i = 0; i < NMENUS; i++) {
+        if (GetSubMenu(bar, i) == (HMENU)lp) from = i;
+        if (MenuLetter(g_menuTitles[i]) == ch) to = i;
+    }
+    if (from < 0 || to < 0) return -1;
+    vk = (BYTE)(to > from ? VK_RIGHT : VK_LEFT);
+    for (steps = to > from ? to - from : from - to; steps > 0; steps--) {
+        keybd_event(vk, 0, KEYEVENTF_SILENT, 0);
+        keybd_event(vk, 0, KEYEVENTF_KEYUP | KEYEVENTF_SILENT, 0);
+    }
+    return MAKELRESULT(0, MNC_SELECT);   /* its own letter: stay, no beep */
+}
+
+/* The command bar may own its menus rather than pass their messages to
+ * us: catch WM_MENUCHAR here too, whichever window it goes to. */
+static LRESULT CALLBACK CmdBarProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    LRESULT r;
+
+    if (msg == WM_MENUCHAR) {
+        r = MenuChar(wp, lp);
+        if (r != -1) return r;
+    }
+    return CallWindowProcW(A.cmdbarProc, hwnd, msg, wp, lp);
+}
+
 static void SetFullScreen(int on)
 {
     on = on ? 1 : 0;
@@ -2556,6 +2636,8 @@ static int OnCreate(HWND hwnd)
     if (A.cmdbar) {
         CommandBar_InsertMenubarEx(A.cmdbar, NULL, (LPTSTR)BuildMenu(), 0);
         CommandBar_AddAdornments(A.cmdbar, 0, 0);
+        A.cmdbarProc = (WNDPROC)GetWindowLongW(A.cmdbar, GWL_WNDPROC);
+        if (A.cmdbarProc) SetWindowLongW(A.cmdbar, GWL_WNDPROC, (LONG)CmdBarProc);
     }
 
     A.status = CreateWindowW(STATUSCLASSNAMEW, NULL,
@@ -2680,6 +2762,12 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         MenuBarDone();
         SelMenuDone();
         break;
+
+    case WM_MENUCHAR: {
+        LRESULT r = MenuChar(wp, lp);
+        if (r != -1) return r;
+        break;
+    }
 
 
     case WM_COMMAND:
