@@ -11,9 +11,6 @@ AGENTS/
 .claude/
 # VC++ 6 / CE Toolkit build output (on the NT4 VM; never commit)
 /obj/
-src/palmweaver/WCE*/
-src/palmweaver/WMIPS*/
-src/palmweaver/x86em*/
 *.plg
 *.ncb
 *.opt

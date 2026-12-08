@@ -4,15 +4,15 @@
 #   make test SAN=    build and run without sanitizers
 #   make wincheck     compile the portable core against real Win32 headers
 #                     via mingw-w64 (skips gracefully if not installed)
-#   make appcheck     compile-check EVERY ../../src/palmweaver/*.c against
+#   make appcheck     compile-check EVERY ../../src/*.c against
 #                     mingw-w64 Win32 headers, C89 + -Werror (includes UI
 #                     files that cannot run on the host)
 #   make clean
 #
-# The core is built IN PLACE from ../../src/palmweaver (no copies). Objects
-# and binaries go under build/ and bin/ -- never inside src/ -- because the
-# NT4 VM workflow copies src/ wholesale and build artifacts must not ride
-# along.
+# The core is built IN PLACE from ../../src (no copies). Objects
+# and binaries go under build/ and bin/ here -- never inside src/ -- so the
+# sources stay clean (the NT4 VM gets the whole repo; VC6 builds into the
+# repo root's bin/ and obj/).
 #
 # Notes:
 #   -fshort-wchar    REQUIRED: 16-bit wchar_t to match CE UTF-16. A wrong
@@ -20,7 +20,7 @@
 #   -std=c90 -pedantic -Werror
 #                    enforces the CE language floor on every change.
 
-APPDIR  = ../../src/palmweaver
+APPDIR  = ../../src
 
 CC     ?= cc
 WINCC  ?= x86_64-w64-mingw32-gcc
