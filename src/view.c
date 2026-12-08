@@ -36,6 +36,7 @@
 #define GUIDE_PAT_H        8   /* px: its pattern's height (8: the old minimum for brushes) */
 #define VIEW_GUIDE_MSG     (WM_USER + 0x50)   /* posted to the control: paint the indicator's rows */
 #define GUIDE_ROW_MAX      0x7FFFFFFF         /* "to the last row" */
+#define GUIDE_COL_MAX      200                /* columns measured (ColumnLimit's max) */
 #ifndef CLR_INVALID   /* GetNearestColor's failure value (standard) */
 #define CLR_INVALID        0xFFFFFFFF
 #endif
@@ -128,6 +129,7 @@ static struct {
     int tabSpaces;    /* Tab inserts spaces to the next stop this wide; 0 = a tab */
     int tabChars;     /* a tab character shows this many columns wide; 0 = the control's default */
     int aveW;         /* the font's average char width, px (MakeEdit) */
+    int guideW;       /* px: guideCol characters measured in the font; 0 = unknown */
     int guideCol;     /* column indicator after this column; 0 = off */
     COLORREF guideColor;
     HBRUSH guideBrush;   /* the background with the stripe in it, or NULL */
@@ -178,6 +180,7 @@ static void SyncGuide(int force);
 static void PaintGuide(void);
 static void RequestGuide(int from, int to);
 static void GuideDue(void);
+static void MeasureGuide(void);
 static int MayPaintRows(UINT msg, WPARAM wp);
 static void GuideAfterEdit(void);
 static void AutoWrap(WPARAM ch);
@@ -1175,7 +1178,8 @@ static HWND MakeEdit(void)
     V.gCount = -1;
     if (V.gutter) InvalidateRect(V.gutter, NULL, FALSE);
     V.guidePending = V.guideWaits = 0;   /* one posted to an old control died with it */
-    if (V.guideCol) SyncGuide(1);   /* the font, and so the column's x, may differ */
+    MeasureGuide();   /* the font, and so the column's x, may differ */
+    if (V.guideCol) SyncGuide(1);
     return h;
 }
 
@@ -1542,6 +1546,35 @@ static int MayPaintRows(UINT msg, WPARAM wp)
     return 0;
 }
 
+/*
+ * The column's x from the text itself: the width of guideCol characters
+ * in the control's font. guideCol * tmAveCharWidth drifted from the text
+ * (620LX, 0.4.0.51: auto-wrap broke a few characters past the stripe):
+ * a fraction of a pixel per character adds up over 80.
+ */
+static void MeasureGuide(void)
+{
+    wchar_t run[GUIDE_COL_MAX];
+    HDC dc;
+    HGDIOBJ old = NULL;
+    SIZE sz;
+    int i, n = V.guideCol;
+
+    V.guideW = 0;
+    if (!V.hwnd || n <= 0) return;
+    if (n > GUIDE_COL_MAX) n = GUIDE_COL_MAX;
+    for (i = 0; i < n; i++) run[i] = L'x';
+    dc = GetDC(V.hwnd);
+    if (!dc) return;
+    if (V.font) old = SelectObject(dc, V.font);
+    if (GetTextExtentPoint32W(dc, run, n, &sz) && sz.cx > 0) {
+        V.guideW = sz.cx;
+        if (V.guideCol > n) V.guideW = (int)((long)sz.cx * V.guideCol / n);
+    }
+    if (old) SelectObject(dc, old);
+    ReleaseDC(V.hwnd, dc);
+}
+
 /* Where the stripe belongs now (client x), or -1: off or out of view. */
 static int GuideX(void)
 {
@@ -1550,7 +1583,7 @@ static int GuideX(void)
     LRESULT pos;
 
     if (!V.guideCol || !V.hwnd || V.aveW <= 0) return -1;
-    x = EDIT_MARGIN + V.guideCol * V.aveW - GUIDE_W / 2;
+    x = EDIT_MARGIN + (V.guideW > 0 ? V.guideW : V.guideCol * V.aveW) - GUIDE_W / 2;
     if (!V.wrap) {
         /* Scrolled sideways: the first visible row's start says how far
          * (works with the horizontal scrollbar hidden, too). */
@@ -1627,6 +1660,7 @@ void View_SetColumnGuide(int col, COLORREF color)
 {
     V.guideCol = col < 0 ? 0 : col;
     V.guideColor = color;
+    MeasureGuide();
     SyncGuide(1);
 }
 
