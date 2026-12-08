@@ -109,6 +109,12 @@ void View_SetFreeze(int on);
  * has, so 8-bit screens don't dither it). Until called, system colours. */
 void View_SetColors(COLORREF text, COLORREF back);
 
+/* Column indicator: a 2 px stripe in `color` after column `col` (the
+ * font's average width; exact for fixed-width fonts), behind the text:
+ * it shows where a row has no text. 0 = off. Follows sideways scrolling.
+ * May be called before View_Create. */
+void View_SetColumnGuide(int col, COLORREF color);
+
 /* The main window passes WM_CTLCOLOREDIT/STATIC here first; 1 (and
  * *result, the brush to return) if it was for the view's control. */
 int  View_OnCtlColor(UINT msg, WPARAM wp, LPARAM lp, LRESULT *result);

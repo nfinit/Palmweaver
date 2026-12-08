@@ -82,6 +82,8 @@ static struct {
     int fontSize;             /* its cell height in px: one of g_fontSizes */
     int fixedOnly;            /* Options lists fixed-width fonts only */
     int inverse;              /* View > Inverse Colors */
+    int showGuide;            /* View > Column Indicator (at colLimit) */
+    COLORREF colGuide;        /* its colour as shown (ApplyColors) */
     int theme;                /* View > Theme: 0 = Default (system colours) */
     int themedSel;            /* View > Theme > Themed Selection */
     int colorScreen;          /* more than 4 bits a pixel: themes offered */
@@ -135,6 +137,7 @@ static const PwSetting g_settings[] = {
     { L"FontSize",      PW_SET_INT, FONT_DEFAULT_SIZE, 8, 24, &A.fontSize, NULL, 0, NULL },
     { L"FixedFontsOnly", PW_SET_BOOL, 0, 0, 1, &A.fixedOnly, NULL, 0, NULL },
     { L"InverseColors", PW_SET_BOOL, 0, 0, 1, &A.inverse,    NULL, 0, NULL },
+    { L"ShowColumnIndicator", PW_SET_BOOL, 0, 0, 1, &A.showGuide, NULL, 0, NULL },
     { L"Theme",         PW_SET_INT,  0, 0, THEME_COUNT - 1, &A.theme, NULL, 0, NULL },
     { L"ThemedSelection", PW_SET_BOOL, 1, 0, 1, &A.themedSel, NULL, 0, NULL },
     /* Not preferences: the system's selection colours, saved before ours
@@ -253,6 +256,7 @@ static const KeyBind g_keys[] = {
     { 'W', MOD_A, IDM_VIEW_WORDWRAP },
     { 'L', MOD_A, IDM_VIEW_LINENUMS },
     { 'I', MOD_A, IDM_VIEW_INVERSE },
+    { 'C', MOD_A, IDM_VIEW_GUIDE },
     { 'B', MOD_A, IDM_VIEW_STATUSBAR },
     { 'S', MOD_A, IDM_VIEW_SCROLLBARS },
     { VK_RETURN, MOD_A, IDM_VIEW_FULLSCREEN }
@@ -955,14 +959,25 @@ static void DoReflow(void)
     Pw_Free(out);
 }
 
-/* Themes as 0.3 had them: {text, background}. Default is the system's
- * window colours (row 0 unused). */
-static const COLORREF g_themes[THEME_COUNT][2] = {
-    { RGB(0, 0, 0),       RGB(255, 255, 255) },   /* Default */
-    { RGB(0, 255, 0),     RGB(0, 0, 0) },         /* Green */
-    { RGB(255, 191, 0),   RGB(0, 0, 0) },         /* Amber */
-    { RGB(255, 255, 255), RGB(0, 0, 128) },       /* Blue */
+/* Themes as 0.3 had them: {text, background}, and the column indicator
+ * (new in 0.4): red (owner), or a dim tone of a phosphor theme's text.
+ * Default's text and background are the system's window colours (row 0's
+ * pair unused). */
+#define THEME_TEXT  0
+#define THEME_BACK  1
+#define THEME_GUIDE 2
+static const COLORREF g_themes[THEME_COUNT][3] = {
+    { RGB(0, 0, 0),       RGB(255, 255, 255), RGB(255, 0, 0) },    /* Default */
+    { RGB(0, 255, 0),     RGB(0, 0, 0),       RGB(0, 128, 0) },    /* Green */
+    { RGB(255, 191, 0),   RGB(0, 0, 0),       RGB(128, 96, 0) },   /* Amber */
+    { RGB(255, 255, 255), RGB(0, 0, 128),     RGB(255, 0, 0) },    /* Blue */
 };
+
+/* The column indicator at the reflow width, or none. */
+static void ApplyGuide(void)
+{
+    View_SetColumnGuide(A.showGuide ? A.colLimit : 0, A.colGuide);
+}
 
 /* The nearest colour the screen shows solid (an 8-bit palette has no
  * amber): text and the empty area below it then match, as no brush
@@ -988,8 +1003,8 @@ static void ApplyColors(void)
     HDC dc;
 
     if (theme > 0 && theme < THEME_COUNT) {
-        text = g_themes[theme][0];
-        back = g_themes[theme][1];
+        text = g_themes[theme][THEME_TEXT];
+        back = g_themes[theme][THEME_BACK];
     } else {
         text = GetSysColor(COLOR_WINDOWTEXT);
         back = GetSysColor(COLOR_WINDOW);
@@ -1002,9 +1017,11 @@ static void ApplyColors(void)
     dc = GetDC(NULL);
     A.colText = Solid(dc, text);
     A.colBack = Solid(dc, back);
+    A.colGuide = Solid(dc, g_themes[theme >= 0 && theme < THEME_COUNT ? theme : 0][THEME_GUIDE]);
     if (dc) ReleaseDC(NULL, dc);
     A.colorsSet = 1;
     View_SetColors(A.colText, A.colBack);
+    ApplyGuide();
     SelUpdate(GetFocus());
 }
 
@@ -1083,6 +1100,7 @@ static void DoOptions(void)
     if (o.colLimit != A.colLimit) {
         A.colLimit = o.colLimit;
         SaveSetting(&A.colLimit);
+        ApplyGuide();
     }
     if (o.fixedOnly != A.fixedOnly) {
         A.fixedOnly = o.fixedOnly;
@@ -1255,6 +1273,7 @@ static HMENU BuildMenu(void)
 
     AppendMenuW(view, MF_STRING, IDM_VIEW_WORDWRAP, L"&Word Wrap\tAlt+W");
     AppendMenuW(view, MF_STRING, IDM_VIEW_LINENUMS, L"&Line Numbers\tAlt+L");
+    AppendMenuW(view, MF_STRING, IDM_VIEW_GUIDE, L"&Column Indicator\tAlt+C");
     AppendMenuW(view, MF_STRING, IDM_VIEW_INVERSE, L"&Inverse Colors\tAlt+I");
     if (A.colorScreen) {   /* 0.3: themes on colour screens only */
         AppendMenuW(theme, MF_STRING, IDM_VIEW_THEME0, L"&Default");
@@ -1318,6 +1337,7 @@ static void MenuState(void)
     CheckMenuItem(m, IDM_VIEW_WORDWRAP, MF_BYCOMMAND | (A.wrap ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_LINENUMS, MF_BYCOMMAND | (A.lineNums ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_INVERSE, MF_BYCOMMAND | (A.inverse ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_VIEW_GUIDE, MF_BYCOMMAND | (A.showGuide ? MF_CHECKED : MF_UNCHECKED));
     for (i = 0; i < THEME_COUNT; i++) {
         CheckMenuItem(m, IDM_VIEW_THEME0 + i, MF_BYCOMMAND | (A.theme == i ? MF_CHECKED : MF_UNCHECKED));
     }
@@ -1801,6 +1821,11 @@ static void Command(int id)
         A.inverse = !A.inverse;
         ApplyColors();
         SaveSetting(&A.inverse);
+        break;
+    case IDM_VIEW_GUIDE:
+        A.showGuide = !A.showGuide;
+        ApplyGuide();
+        SaveSetting(&A.showGuide);
         break;
     case IDM_VIEW_THEME0:
     case IDM_VIEW_THEME0 + 1:
