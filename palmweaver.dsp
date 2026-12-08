@@ -248,6 +248,10 @@ SOURCE=.\src\optdlg.c
 # End Source File
 # Begin Source File
 
+SOURCE=.\src\recent.c
+# End Source File
+# Begin Source File
+
 SOURCE=.\src\regstore.c
 # End Source File
 # Begin Source File
@@ -321,6 +325,10 @@ SOURCE=.\src\finddlg.h
 # Begin Source File
 
 SOURCE=.\src\optdlg.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\src\recent.h
 # End Source File
 # Begin Source File
 

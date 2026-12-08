@@ -26,6 +26,7 @@
 #include "regstore.h"
 #include "editops.h"
 #include "optdlg.h"
+#include "recent.h"
 
 /* Constants older CE SDK headers may lack (0.3 and 2089). */
 #ifndef ICON_SMALL
@@ -64,6 +65,10 @@ static struct {
     int tabSize;              /* ... that many columns per stop */
     int colLimit;             /* Reflow wraps here */
     wchar_t lastDir[MAX_PATH];
+    wchar_t recent[PW_RECENT_MAX][MAX_PATH];   /* File > Recent Files, newest first */
+    HMENU recentMenu;         /* its popup as built (see RecentMenu) */
+    unsigned long recentHash; /* the list the popup shows (RecentHash) */
+    int recentShown;          /* 0 until the popup has been filled */
     int timing;               /* Debug > Show Timing (always 0 without debug tools) */
     int sliceCmd;             /* IDM_DEBUG_SLICE_* checked */
     int freeze;               /* Debug > Freeze Redraw While Loading */
@@ -89,6 +94,23 @@ static const PwSetting g_settings[] = {
     { L"LastDir",       PW_SET_STR,  0, 0, 0, NULL, A.lastDir, MAX_PATH, NULL },
 };
 #define SETTINGS_COUNT ((int)(sizeof(g_settings) / sizeof(g_settings[0])))
+
+/*
+ * Recent Files: a table of its own, because it is read back from the
+ * registry before every change. A second Palmweaver (Quick Note, later)
+ * may have changed it; 0.3 kept one copy per process and the last to exit
+ * won (V03_LESSONS 9).
+ */
+static const PwSetting g_recentSettings[PW_RECENT_MAX] = {
+    { L"Recent0", PW_SET_STR, 0, 0, 0, NULL, A.recent[0], MAX_PATH, NULL },
+    { L"Recent1", PW_SET_STR, 0, 0, 0, NULL, A.recent[1], MAX_PATH, NULL },
+    { L"Recent2", PW_SET_STR, 0, 0, 0, NULL, A.recent[2], MAX_PATH, NULL },
+    { L"Recent3", PW_SET_STR, 0, 0, 0, NULL, A.recent[3], MAX_PATH, NULL },
+    { L"Recent4", PW_SET_STR, 0, 0, 0, NULL, A.recent[4], MAX_PATH, NULL },
+};
+static wchar_t *g_recent[PW_RECENT_MAX] = {
+    A.recent[0], A.recent[1], A.recent[2], A.recent[3], A.recent[4]
+};
 
 static const wchar_t g_filter[] =
     L"Text (*.txt)\0*.txt\0Markdown (*.md)\0*.md\0HTML (*.htm)\0*.htm\0All Files (*.*)\0*.*\0";
@@ -378,7 +400,9 @@ static void DoNew(void)
     UpdateStatus();
 }
 
-static void OpenPath(const wchar_t *path)
+/* Open path into the editor. 1 on success; on failure the document is
+ * unchanged and the user has been told. */
+static int OpenPath(const wchar_t *path)
 {
     PwTextInfo info;
     wchar_t m[MSG_CHARS], t[80];
@@ -392,7 +416,7 @@ static void OpenPath(const wchar_t *path)
     if (st != FILE_OK) {
         SetMsg(NULL);
         MessageBoxW(A.main, File_ErrorText(st), APP_NAME, MB_OK | MB_ICONERROR);
-        return;   /* the document is unchanged */
+        return 0;   /* the document is unchanged */
     }
     Pw_StrCopy(A.path, MAX_PATH, path);
     A.encoding = info.encoding;
@@ -417,6 +441,7 @@ static void OpenPath(const wchar_t *path)
         Pw_StrAppend(m, MSG_CHARS, t);
     }
     SetMsg(m);
+    return 1;
 }
 
 /* Write one setting (its variable, e.g. &A.wrap) to the registry. */
@@ -440,6 +465,120 @@ static void RememberDir(void)
         Pw_StrCopy(A.lastDir, MAX_PATH, dir);
         SaveSetting(A.lastDir);
     }
+}
+
+/* ---- recent files ------------------------------------------------------ */
+
+/* The list as the registry has it now (gaps and repeats tidied). */
+static void LoadRecent(void)
+{
+    PwSettingsStore store;
+
+    Reg_GetStore(&store);
+    Settings_Load(g_recentSettings, PW_RECENT_MAX, &store);
+    Recent_Compact(g_recent, PW_RECENT_MAX, MAX_PATH);
+}
+
+static void SaveRecent(void)
+{
+    PwSettingsStore store;
+    int i, ok = 1;
+
+    Reg_GetStore(&store);
+    for (i = 0; i < PW_RECENT_MAX; i++) {
+        if (Settings_Save(g_recentSettings, PW_RECENT_MAX, &store, A.recent[i]) != PW_OK) ok = 0;
+    }
+    if (!ok) SetMsg(L"Could not save Recent Files to the registry");
+}
+
+/* After a file was opened or saved under a new name. */
+static void AddRecent(const wchar_t *path)
+{
+    LoadRecent();
+    if (Recent_Add(g_recent, PW_RECENT_MAX, MAX_PATH, path)) SaveRecent();
+}
+
+static void DropRecent(const wchar_t *path)
+{
+    LoadRecent();
+    if (Recent_Remove(g_recent, PW_RECENT_MAX, path)) SaveRecent();
+}
+
+/* A fingerprint of the list, so the popup is rebuilt only when it changed. */
+static unsigned long RecentHash(void)
+{
+    unsigned long h = 5381;
+    const wchar_t *p;
+    int i;
+
+    for (i = 0; i < PW_RECENT_MAX; i++) {
+        for (p = A.recent[i]; *p; p++) h = h * 33 + (unsigned long)*p;
+        h = h * 33 + 1;
+    }
+    return h;
+}
+
+#define FILE_MENU_POS   0   /* File on the menu bar */
+#define RECENT_MENU_POS 2   /* Recent Files in File (BuildMenu) */
+
+/*
+ * The Recent Files popup the user sees. The command bar keeps its own copy
+ * of the menu (2089, device), so look it up there; if that fails, use the
+ * popup as built (the same thing if the bar didn't copy it).
+ */
+static HMENU RecentMenu(void)
+{
+    HMENU bar = A.cmdbar ? CommandBar_GetMenu(A.cmdbar, 0) : NULL;
+    HMENU file = bar ? GetSubMenu(bar, FILE_MENU_POS) : NULL;
+    HMENU m = file ? GetSubMenu(file, RECENT_MENU_POS) : NULL;
+
+    return m ? m : A.recentMenu;
+}
+
+/* Called as menus open (MenuState): reload, and rebuild if it changed. */
+static void UpdateRecentMenu(void)
+{
+    wchar_t label[PW_RECENT_LABEL_CAP];
+    HMENU m = RecentMenu();
+    unsigned long h;
+    int i, count;
+
+    if (!m) return;
+    LoadRecent();
+    h = RecentHash();
+    if (A.recentShown && h == A.recentHash) return;
+    for (i = 0; i < 16 && RemoveMenu(m, 0, MF_BYPOSITION); i++) {}
+    count = Recent_Count(g_recent, PW_RECENT_MAX);
+    if (count == 0) AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"(none)");
+    for (i = 0; i < count; i++) {
+        if (Recent_Label(A.recent[i], i + 1, label, PW_RECENT_LABEL_CAP) > 0) {
+            AppendMenuW(m, MF_STRING, IDM_FILE_RECENT + i, label);
+        }
+    }
+    A.recentHash = h;
+    A.recentShown = 1;
+}
+
+/*
+ * File > Recent Files > n. A file that is gone is taken off the list,
+ * before asking to save the current one (0.3 kept it: V03_LESSONS 25).
+ */
+static void DoOpenRecent(int i)
+{
+    wchar_t path[MAX_PATH], m[MAX_PATH + 64];
+
+    if (i < 0 || i >= Recent_Count(g_recent, PW_RECENT_MAX)) return;
+    Pw_StrCopy(path, MAX_PATH, A.recent[i]);
+    if (GetFileAttributesW(path) == 0xFFFFFFFF) {
+        DropRecent(path);
+        Pw_StrCopy(m, MAX_PATH + 64, L"Can't find ");
+        Pw_StrAppend(m, MAX_PATH + 64, path);
+        Pw_StrAppend(m, MAX_PATH + 64, L"\n\nIt has been removed from Recent Files.");
+        MessageBoxW(A.main, m, APP_NAME, MB_OK | MB_ICONEXCLAMATION);
+        return;
+    }
+    if (!PromptSave()) return;
+    if (OpenPath(path)) AddRecent(path);
 }
 
 /* ---- editing commands ---------------------------------------------- */
@@ -598,6 +737,7 @@ static void ResetSettings(void)
     int cleared = Reg_Clear();
 
     Settings_Reset(g_settings, SETTINGS_COUNT);
+    Settings_Reset(g_recentSettings, PW_RECENT_MAX);   /* the menu follows as it opens */
     if (A.wrap != oldWrap && !View_SetWrap(A.wrap)) A.wrap = oldWrap;   /* no memory: as shown */
     if (A.showStatus != oldStatus) {
         if (A.status) ShowWindow(A.status, A.showStatus ? SW_SHOW : SW_HIDE);
@@ -649,7 +789,7 @@ static void DoOpen(void)
     file[0] = 0;
     if (!FilePicker(A.main, file, MAX_PATH, L"Open", g_filter, NULL, NULL, 0)) return;
     RememberDir();
-    OpenPath(file);
+    if (OpenPath(file)) AddRecent(file);
 }
 
 /* Save to path in the current encoding (asking first if ANSI would lose
@@ -702,6 +842,7 @@ static int DoSaveAs(void)
     /* Only now: a failed Save As leaves the document's path alone. */
     Pw_StrCopy(A.path, MAX_PATH, file);
     TitleChanged();
+    AddRecent(file);
     return 1;
 }
 
@@ -719,6 +860,7 @@ static HMENU BuildMenu(void)
 {
     HMENU bar = CreateMenu();
     HMENU file = CreatePopupMenu();
+    HMENU recent = CreatePopupMenu();
     HMENU edit = CreatePopupMenu();
     HMENU insert = CreatePopupMenu();
     HMENU view = CreatePopupMenu();
@@ -729,6 +871,10 @@ static HMENU BuildMenu(void)
 
     AppendMenuW(file, MF_STRING, IDM_FILE_NEW, L"&New\tCtrl+N");
     AppendMenuW(file, MF_STRING, IDM_FILE_OPEN, L"&Open...\tCtrl+O");
+    /* at RECENT_MENU_POS; filled as the menu opens (UpdateRecentMenu) */
+    AppendMenuW(recent, MF_STRING | MF_GRAYED, 0, L"(none)");
+    AppendMenuW(file, MF_POPUP, (UINT)recent, L"&Recent Files");
+    AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     AppendMenuW(file, MF_STRING, IDM_FILE_SAVE, L"&Save\tCtrl+S");
     AppendMenuW(file, MF_STRING, IDM_FILE_SAVEAS, L"Save &As...");
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
@@ -774,6 +920,9 @@ static HMENU BuildMenu(void)
 
     AppendMenuW(help, MF_STRING, IDM_HELP_ABOUT, L"&About Palmweaver...");
 
+    A.recentMenu = recent;
+    A.recentShown = 0;
+
     /* CE 2.0 headers have no UINT_PTR: popup handles go as UINT (2089). */
     AppendMenuW(bar, MF_POPUP, (UINT)file, L"&File");
     AppendMenuW(bar, MF_POPUP, (UINT)edit, L"&Edit");
@@ -791,6 +940,7 @@ static void MenuState(void)
 {
     HMENU m = A.cmdbar ? CommandBar_GetMenu(A.cmdbar, 0) : NULL;
 
+    UpdateRecentMenu();
     if (!m) return;
     EnableMenuItem(m, IDM_EDIT_UNDO, MF_BYCOMMAND | (Hist_CanUndo(&A.hist) ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(m, IDM_EDIT_REDO, MF_BYCOMMAND | (Hist_CanRedo(&A.hist) ? MF_ENABLED : MF_GRAYED));
@@ -940,6 +1090,12 @@ static void Command(int id)
 #endif
 
     case IDM_HELP_ABOUT: ShowAbout(); break;
+
+    default:
+        if (id >= IDM_FILE_RECENT && id < IDM_FILE_RECENT + PW_RECENT_MAX) {
+            DoOpenRecent(id - IDM_FILE_RECENT);
+        }
+        break;
     }
     View_Focus();
 }
@@ -1070,6 +1226,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         Reg_GetStore(&store);
         Settings_Load(g_settings, SETTINGS_COUNT, &store);
         if (A.lastDir[0]) FilePickerSetLastDir(A.lastDir);
+        LoadRecent();
     }
     A.sliceCmd = IDM_DEBUG_SLICE_S;  /* = VIEW_TARGET_WRAP */
     A.freeze = 1;                    /* = the view's default */

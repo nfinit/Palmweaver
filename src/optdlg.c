@@ -94,7 +94,8 @@ static int ConfirmReset(HWND dlg)
     return MessageBoxW(dlg,
         L"Reset every setting to its default?\n\n"
         L"This includes Word Wrap, Line Numbers, Inverse Colors, the "
-        L"status bar and the last folder used, as well as these options.",
+        L"status bar, the last folder used and Recent Files, as well as "
+        L"these options.",
         L"Reset All", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
 }
 
