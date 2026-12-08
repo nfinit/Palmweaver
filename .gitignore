@@ -10,6 +10,7 @@ AGENTS/
 .gemini/
 .claude/
 # VC++ 6 / CE Toolkit build output (on the NT4 VM; never commit)
+src/palmweaver/build/
 src/palmweaver/WCE*/
 src/palmweaver/WMIPS*/
 src/palmweaver/x86em*/
