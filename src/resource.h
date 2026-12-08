@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.70"
+#define PALMWEAVER_VERSION      L"0.4.0.71"
 
 /*
  * Debug menu (timing readout, slice sizes, redraw freeze): development
@@ -129,6 +129,7 @@
 #define IDC_OPT_FIXEDONLY       1152
 #define IDC_OPT_HIDETASKBAR     1153
 #define IDC_OPT_TEXTSTATUS      1154   /* Text status line in full screen */
+#define IDC_OPT_LINEREVERSE     1155   /* ...in reverse video (greyed without it) */
 #define IDC_OPT_DSLABEL1        1160
 /* Quick Note (1170-1189) */
 #define IDC_OPT_QNPLACE         1170   /* Preferred volume: */

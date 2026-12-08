@@ -28,6 +28,7 @@ typedef struct PwOptions {
     int colLimit;   /* 20-200: Reflow wraps here */
     int hideTaskbar; /* 1 = full screen hides the taskbar too */
     int textStatus; /* 1 = full screen shows a text status line, not the bar */
+    int lineReverse; /* 1 = that line in reverse video */
     wchar_t fontFace[LF_FACESIZE];   /* the editor font's family */
     int fontSize;   /* its size: one of sizes[] */
     const int *sizes;   /* in: the sizes to offer, ascending */

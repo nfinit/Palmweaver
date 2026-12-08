@@ -132,6 +132,7 @@ static struct {
     int fsHint;               /* status bar up just for the entry hint (no line) */
     int textStatus;           /* Options: full screen shows a status line in the
                                * editor's font, not the status bar (FullScreenStatus) */
+    int lineReverse;          /* Options: that line in reverse video (FullScreenStatusReverse) */
     RECT lineRect;            /* the status line's strip; empty when not shown */
     DWORD linePainted;        /* GetTickCount of its last paint */
     wchar_t lineParts[3][MSG_CHARS];   /* the status bar's three texts, for the line */
@@ -176,6 +177,7 @@ static const PwSetting g_settings[] = {
     { L"SelHighlightText", PW_SET_INT, 0, 0, COLOR_MAX, &A.selOrig[1], NULL, 0, NULL },
     { L"HideTaskbar",   PW_SET_BOOL, 1, 0, 1, &A.hideTaskbar, NULL, 0, NULL },
     { L"FullScreenStatus", PW_SET_BOOL, 1, 0, 1, &A.textStatus, NULL, 0, NULL },
+    { L"FullScreenStatusReverse", PW_SET_BOOL, 0, 0, 1, &A.lineReverse, NULL, 0, NULL },
     /* Not a preference: set while the taskbar is hidden, so a start after
      * a crash can bring it back (see FixTaskbar). */
     { L"TaskbarHidden", PW_SET_BOOL, 0, 0, 1, &A.taskbarFlag, NULL, 0, NULL },
@@ -559,6 +561,7 @@ static void PaintLine(HDC dc)
     const wchar_t *left = A.lineParts[0];
     const wchar_t *right[4];
     RECT r = A.lineRect, band;
+    COLORREF fg, bg;
     LineFit f;
     HFONT old = NULL;
     SIZE sz;
@@ -568,9 +571,13 @@ static void PaintLine(HDC dc)
     A.linePainted = GetTickCount();
     if (A.font) old = (HFONT)SelectObject(dc, A.font);
 
+    /* Reverse video swaps the editor's colours; its top row is then a
+     * gap in the background colour, not the rule (the bar marks it). */
+    fg = A.lineReverse ? A.colBack : A.colText;
+    bg = A.lineReverse ? A.colText : A.colBack;
     band = r;   /* the rule: a solid fill */
     band.bottom = band.top + 1;
-    SetBkColor(dc, View_RuleColor());
+    SetBkColor(dc, A.lineReverse ? A.colBack : View_RuleColor());
     ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &band, L"", 0, NULL);
     band.top = band.bottom;
     band.bottom = r.bottom;
@@ -594,8 +601,8 @@ static void PaintLine(HDC dc)
 
     /* Two opaque draws cover the band: the right half (with the gap
      * before it) and the left half, cut where the gap starts. */
-    SetTextColor(dc, A.colText);
-    SetBkColor(dc, A.colBack);
+    SetTextColor(dc, fg);
+    SetBkColor(dc, bg);
     y = band.top + 1;
     x = r.right - LINE_PAD;
     n = (i >= 0) ? lstrlenW(right[i]) : 0;
@@ -1497,6 +1504,7 @@ static void DoOptions(void)
     o.colLimit = A.colLimit;
     o.hideTaskbar = A.hideTaskbar;
     o.textStatus = A.textStatus;
+    o.lineReverse = A.lineReverse;
     Pw_StrCopy(o.fontFace, LF_FACESIZE, A.fontFace);
     o.fontSize = A.fontSize;
     o.sizes = g_fontSizes;
@@ -1545,6 +1553,11 @@ static void DoOptions(void)
         A.textStatus = o.textStatus;
         SaveSetting(&A.textStatus);
         if (A.fullscreen) Layout();   /* the line and the bar trade places */
+    }
+    if (o.lineReverse != A.lineReverse) {
+        A.lineReverse = o.lineReverse;
+        SaveSetting(&A.lineReverse);
+        InvalidateLine();
     }
     if (o.hideTaskbar != A.hideTaskbar) {
         A.hideTaskbar = o.hideTaskbar;

@@ -316,6 +316,7 @@ static int Accept(HWND dlg)
     O.o->colLimit = colLimit;
     O.o->hideTaskbar = Checked(dlg, IDC_OPT_HIDETASKBAR);
     O.o->textStatus = Checked(dlg, IDC_OPT_TEXTSTATUS);
+    O.o->lineReverse = Checked(dlg, IDC_OPT_LINEREVERSE);
     O.o->fixedOnly = Checked(dlg, IDC_OPT_FIXEDONLY);
     O.o->newlineMode = Checked(dlg, IDC_OPT_NLCRLF) ? OPT_NL_CRLF :
                        Checked(dlg, IDC_OPT_NLLF) ? OPT_NL_LF : OPT_NL_AUTO;
@@ -349,6 +350,9 @@ static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                      O.o->hideTaskbar ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(GetDlgItem(dlg, IDC_OPT_TEXTSTATUS), BM_SETCHECK,
                      O.o->textStatus ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(GetDlgItem(dlg, IDC_OPT_LINEREVERSE), BM_SETCHECK,
+                     O.o->lineReverse ? BST_CHECKED : BST_UNCHECKED, 0);
+        EnableWindow(GetDlgItem(dlg, IDC_OPT_LINEREVERSE), O.o->textStatus);
         SendMessageW(GetDlgItem(dlg, O.o->newlineMode == OPT_NL_CRLF ? IDC_OPT_NLCRLF :
                                      O.o->newlineMode == OPT_NL_LF ? IDC_OPT_NLLF : IDC_OPT_NLAUTO),
                      BM_SETCHECK, BST_CHECKED, 0);
@@ -370,6 +374,9 @@ static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             return TRUE;
         case IDC_OPT_QNPATH:
             if (HIWORD(wp) == EN_CHANGE) ShowQnFolder(dlg);
+            return TRUE;
+        case IDC_OPT_TEXTSTATUS:   /* reverse video means nothing without the line */
+            EnableWindow(GetDlgItem(dlg, IDC_OPT_LINEREVERSE), Checked(dlg, IDC_OPT_TEXTSTATUS));
             return TRUE;
         case IDC_OPT_FIXEDONLY: {
             wchar_t keep[LF_FACESIZE];
