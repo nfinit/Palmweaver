@@ -823,7 +823,7 @@ static int NewFileNewline(void)
 }
 
 /*
- * File > Line Endings, or Options forcing a style while a file is open.
+ * Tools > Line Endings, or Options forcing a style while a file is open.
  * The text doesn't change (the document holds bare LFs), but what Save
  * writes does, so a document with a file is now changed (Hist_MarkUnsaved).
  * Not an undo step.
@@ -1463,7 +1463,7 @@ static void ResetSettings(void)
                    : L"Settings reset, but the registry could not be cleared");
 }
 
-/* File > Options: save only what changed. */
+/* Tools > Options: save only what changed. */
 /*
  * Options changed Quick Note's preferred volume (placeChanged) or its
  * path. A card gets its marker now, so a card that can't take one is
@@ -1685,7 +1685,7 @@ static int DoSave(void)
 
 /* The menu bar's titles, in order (MenuChar reads their letters). */
 static const wchar_t *const g_menuTitles[] = {
-    L"&File", L"&Edit", L"&View",
+    L"&File", L"&Edit", L"&View", L"&Tools",
 #if PW_DEBUG_TOOLS
     L"&Debug",
 #endif
@@ -1705,6 +1705,7 @@ static HMENU BuildMenu(void)
     HMENU find = CreatePopupMenu();
     HMENU view = CreatePopupMenu();
     HMENU fontSize = CreatePopupMenu();
+    HMENU tools = CreatePopupMenu();
     HMENU help = CreatePopupMenu();
     HMENU theme = CreatePopupMenu();
     HMENU endings = CreatePopupMenu();
@@ -1721,11 +1722,6 @@ static HMENU BuildMenu(void)
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     AppendMenuW(file, MF_STRING, IDM_FILE_SAVE, L"&Save\tCtrl+S");
     AppendMenuW(file, MF_STRING, IDM_FILE_SAVEAS, L"Save &As...");
-    AppendMenuW(endings, MF_STRING, IDM_FILE_NL_CRLF, L"&CRLF (Windows)");
-    AppendMenuW(endings, MF_STRING, IDM_FILE_NL_LF, L"&LF (Unix)");
-    AppendMenuW(file, MF_POPUP, (UINT)endings, L"&Line Endings");   /* E: Edit (MenuChar) */
-    AppendMenuW(file, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(file, MF_STRING, IDM_FILE_OPTIONS, L"O&ptions...");
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     AppendMenuW(file, MF_STRING, IDM_FILE_EXIT, L"E&xit\tCtrl+W");
 
@@ -1752,7 +1748,6 @@ static HMENU BuildMenu(void)
     AppendMenuW(insert, MF_STRING, IDM_EDIT_INSDATETIME, L"Date && T&ime\tCtrl+:");
     AppendMenuW(insert, MF_STRING, IDM_EDIT_INSRULE, L"Horizontal &Rule\tCtrl+R");
     AppendMenuW(edit, MF_POPUP, (UINT)insert, L"&Insert");
-    AppendMenuW(edit, MF_STRING, IDM_EDIT_REFLOW, L"Refl&ow Paragraph\tCtrl+J");
 
     AppendMenuW(view, MF_STRING, IDM_VIEW_WORDWRAP, L"&Word Wrap\tAlt+W");
     AppendMenuW(view, MF_STRING, IDM_VIEW_LINENUMS, L"&Line Numbers\tAlt+L");
@@ -1767,7 +1762,7 @@ static HMENU BuildMenu(void)
         AppendMenuW(theme, MF_STRING, IDM_VIEW_THEME0 + 3, L"&Blue");
         AppendMenuW(theme, MF_SEPARATOR, 0, NULL);
         AppendMenuW(theme, MF_STRING, IDM_VIEW_THEMEDSEL, L"Themed &Selection");
-        AppendMenuW(view, MF_POPUP, (UINT)theme, L"&Theme");
+        AppendMenuW(view, MF_POPUP, (UINT)theme, L"The&me");   /* T: Tools (MenuChar) */
     } else {
         DestroyMenu(theme);
     }
@@ -1792,6 +1787,15 @@ static HMENU BuildMenu(void)
     AppendMenuW(debug, MF_STRING, IDM_DEBUG_GEOMETRY, L"Window &Geometry...");
 #endif
 
+    /* Tools: one-off actions and their dialogs (owner, 2026-12-08).
+     * Settings live in Options, on/off states in View. */
+    AppendMenuW(tools, MF_STRING, IDM_EDIT_REFLOW, L"&Reflow Paragraph\tCtrl+J");
+    AppendMenuW(endings, MF_STRING, IDM_FILE_NL_CRLF, L"&CRLF (Windows)");
+    AppendMenuW(endings, MF_STRING, IDM_FILE_NL_LF, L"&LF (Unix)");
+    AppendMenuW(tools, MF_POPUP, (UINT)endings, L"&Line Endings");
+    AppendMenuW(tools, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(tools, MF_STRING, IDM_FILE_OPTIONS, L"&Options...");
+
     AppendMenuW(help, MF_STRING, IDM_HELP_ABOUT, L"&About Palmweaver...");
 
     A.recentMenu = recent;
@@ -1801,6 +1805,7 @@ static HMENU BuildMenu(void)
     AppendMenuW(bar, MF_POPUP, (UINT)file, g_menuTitles[i++]);
     AppendMenuW(bar, MF_POPUP, (UINT)edit, g_menuTitles[i++]);
     AppendMenuW(bar, MF_POPUP, (UINT)view, g_menuTitles[i++]);
+    AppendMenuW(bar, MF_POPUP, (UINT)tools, g_menuTitles[i++]);
 #if PW_DEBUG_TOOLS
     AppendMenuW(bar, MF_POPUP, (UINT)debug, g_menuTitles[i++]);
 #endif

@@ -1,5 +1,5 @@
 /*
- * optdlg.h - The Options window (File > Options).
+ * optdlg.h - The Options window (Tools > Options).
  *
  * A modal dialog (IDD_OPTIONS in palmweaver.rc) over the settings that
  * have no menu item, on three pages: Editor (what the Tab key types, its
@@ -52,7 +52,7 @@ typedef struct PwOptions {
 
 /* Line endings (0.3's NewlineMode values). Auto: each file keeps its own,
  * new files get CRLF. CRLF or LF: files are converted to it as they open
- * (saved that way), and new files use it. File > Line Endings changes
+ * (saved that way), and new files use it. Tools > Line Endings changes
  * one document either way. */
 #define OPT_NL_AUTO 0
 #define OPT_NL_CRLF 1
