@@ -1702,6 +1702,7 @@ static HMENU BuildMenu(void)
     AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_S, L"Slice Size &Small (4K)");
     AppendMenuW(debug, MF_SEPARATOR, 0, NULL);
     AppendMenuW(debug, MF_STRING, IDM_DEBUG_VOLUMES, L"List &Volumes...");
+    AppendMenuW(debug, MF_STRING, IDM_DEBUG_GEOMETRY, L"Window &Geometry...");
 #endif
 
     AppendMenuW(help, MF_STRING, IDM_HELP_ABOUT, L"&About Palmweaver...");
@@ -2291,6 +2292,55 @@ static BOOL CALLBACK AboutProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 
 /* Help > About Palmweaver. Without the dialog (out of memory), the old
  * message box says the same in brief. */
+#if PW_DEBUG_TOOLS
+/* "name: l,t r,b (w x h)" for one rectangle, appended to text. */
+static void AddRect(wchar_t *text, int cap, const wchar_t *name, const RECT *r)
+{
+    wchar_t t[96];
+
+    wsprintfW(t, L"%s: %d,%d %d,%d (%d x %d)\n", name, (int)r->left, (int)r->top,
+              (int)r->right, (int)r->bottom, (int)(r->right - r->left), (int)(r->bottom - r->top));
+    Pw_StrAppend(text, cap, t);
+}
+
+/*
+ * Debug > Window Geometry: the screen, the work area, the main window,
+ * its client area, the view's control and scrollbar, the status bar and
+ * the full-screen status line, in screen coordinates (the line in client
+ * ones), and the full-screen flags. For the line drawn off the bottom of
+ * x86em's screen (0.4.0.66).
+ */
+static void ShowGeometry(void)
+{
+    wchar_t text[VOL_TEXT_CHARS], t[160];
+    RECT r;
+
+    text[0] = 0;
+    wsprintfW(t, L"Screen: %d x %d\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    Pw_StrAppend(text, VOL_TEXT_CHARS, t);
+#ifdef SPI_GETWORKAREA   /* not sure CE 2.0's headers have it */
+    if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &r, 0)) AddRect(text, VOL_TEXT_CHARS, L"Work area", &r);
+#endif
+    GetWindowRect(A.main, &r);
+    AddRect(text, VOL_TEXT_CHARS, L"Window", &r);
+    GetClientRect(A.main, &r);
+    AddRect(text, VOL_TEXT_CHARS, L"Client", &r);
+    if (View_Hwnd()) {
+        GetWindowRect(View_Hwnd(), &r);
+        AddRect(text, VOL_TEXT_CHARS, L"Text", &r);
+    }
+    if (A.status) {
+        GetWindowRect(A.status, &r);
+        AddRect(text, VOL_TEXT_CHARS, Shown(A.status) ? L"Status bar" : L"Status bar (hidden)", &r);
+    }
+    AddRect(text, VOL_TEXT_CHARS, L"Line (client)", &A.lineRect);
+    wsprintfW(t, L"\nfull %d, sized %d, taskbar hidden %d, line option %d, up %d, hint %d, shown %d",
+              A.fullscreen, A.fsSized, A.taskbarHidden, A.textStatus, A.fsStatus, A.fsHint, LineShown());
+    Pw_StrAppend(text, VOL_TEXT_CHARS, t);
+    MessageBoxW(A.main, text, L"Window Geometry", MB_OK);
+}
+#endif
+
 static void ShowAbout(void)
 {
     if (DialogBoxParamW(g_hInst, MAKEINTRESOURCEW(IDD_ABOUT), A.main,
@@ -2429,6 +2479,7 @@ static void Command(int id)
         break;
 
     case IDM_DEBUG_VOLUMES: ListVolumes(); break;
+    case IDM_DEBUG_GEOMETRY: ShowGeometry(); break;
 #endif
 
     case IDM_HELP_ABOUT: ShowAbout(); break;
