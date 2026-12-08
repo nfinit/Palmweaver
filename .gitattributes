@@ -3,3 +3,6 @@
 *.dsw text eol=crlf
 *.ico binary
 *.bmp binary
+
+# cmd.exe needs CRLF line endings in batch files.
+*.bat text eol=crlf

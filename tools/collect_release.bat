@@ -1,86 +1,73 @@
 @echo off
-REM Collect release binaries into Releases\latest
-REM Run from tools directory
+REM Collect the Release builds into bin\release\<version>\<cpu>\.
+REM Run from the tools directory:   collect_release 0.4.0
+REM
+REM Every bin\<config>\ folder holding an .exe is collected, except
+REM bin\release itself and Debug configurations (names containing "Dbg"),
+REM so a new CPU target needs no edit here. Known configurations get 0.3's
+REM short folder names (sh3, mips, x86em, ...); any other keeps its
+REM configuration name. An existing version folder is never overwritten.
+REM
+REM Plain NT 4.0 cmd.exe: no delayed expansion, no %~ modifiers.
 
-set DEST=..\Releases\latest
-set SRC=..\Visual Studio Workspace\Palmweaver\Palmweaver
+if "%1"=="" goto usage
+if not exist ..\bin\nul goto nobin
+if exist ..\bin\release\%1\nul goto exists
 
-REM Clear existing latest directory
-if exist "%DEST%" rmdir /S /Q "%DEST%"
-mkdir "%DEST%"
+echo Version in src\resource.h:
+findstr /c:"define PALMWEAVER_VERSION" ..\src\resource.h
+echo.
 
-REM SH3
-if exist "%SRC%\WCESH3Rel\Palmweaver.exe" (
-    mkdir "%DEST%\sh3"
-    echo Collecting SH3...
-    copy "%SRC%\WCESH3Rel\Palmweaver.exe" "%DEST%\sh3\"
-) else (
-    echo SH3 not found
-)
-
-REM SH4
-if exist "%SRC%\WCESH4Rel\Palmweaver.exe" (
-    mkdir "%DEST%\sh4"
-    echo Collecting SH4...
-    copy "%SRC%\WCESH4Rel\Palmweaver.exe" "%DEST%\sh4\"
-) else (
-    echo SH4 not found
-)
-
-REM MIPS
-if exist "%SRC%\WMIPSRel\Palmweaver.exe" (
-    mkdir "%DEST%\mips"
-    echo Collecting MIPS...
-    copy "%SRC%\WMIPSRel\Palmweaver.exe" "%DEST%\mips\"
-) else (
-    echo MIPS not found
-)
-
-REM MIPSFP
-if exist "%SRC%\WMIPSFPRel\Palmweaver.exe" (
-    mkdir "%DEST%\mipsfp"
-    echo Collecting MIPSFP...
-    copy "%SRC%\WMIPSFPRel\Palmweaver.exe" "%DEST%\mipsfp\"
-) else (
-    echo MIPSFP not found
-)
-
-REM ARM
-if exist "%SRC%\WCEARMRel\Palmweaver.exe" (
-    mkdir "%DEST%\arm"
-    echo Collecting ARM...
-    copy "%SRC%\WCEARMRel\Palmweaver.exe" "%DEST%\arm\"
-) else (
-    echo ARM not found
-)
-
-REM PPC
-if exist "%SRC%\WCEPPCRel\Palmweaver.exe" (
-    mkdir "%DEST%\ppc"
-    echo Collecting PPC...
-    copy "%SRC%\WCEPPCRel\Palmweaver.exe" "%DEST%\ppc\"
-) else (
-    echo PPC not found
-)
-
-REM x86
-if exist "%SRC%\WCEX86Rel\Palmweaver.exe" (
-    mkdir "%DEST%\x86"
-    echo Collecting x86...
-    copy "%SRC%\WCEX86Rel\Palmweaver.exe" "%DEST%\x86\"
-) else (
-    echo x86 not found
-)
-
-REM x86 Emulator
-if exist "%SRC%\x86emRel\Palmweaver.exe" (
-    mkdir "%DEST%\x86em"
-    echo Collecting x86em...
-    copy "%SRC%\x86emRel\Palmweaver.exe" "%DEST%\x86em\"
-) else (
-    echo x86em not found
-)
+pushd ..\bin
+set DEST=release\%1
+set FOUND=0
+mkdir %DEST%
+for /d %%D in (*) do call :one %%D
+if "%FOUND%"=="0" rmdir %DEST%
+popd
 
 echo.
-echo Done.
+if "%FOUND%"=="0" echo Nothing collected: no Release build found in bin\.
+if "%FOUND%"=="1" echo Done: bin\release\%1
+goto end
+
+REM One bin\<config> folder (current directory: bin).
+:one
+if /i "%1"=="release" goto :eof
+echo %1| find /i "Dbg" >nul
+if not errorlevel 1 goto :eof
+if exist %1\*.exe goto collect
+echo %1: no .exe, skipped
+goto :eof
+:collect
+set CPU=%1
+if /i "%1"=="WCESH3Rel" set CPU=sh3
+if /i "%1"=="WCESH4Rel" set CPU=sh4
+if /i "%1"=="WMIPSRel" set CPU=mips
+if /i "%1"=="WMIPSFPRel" set CPU=mipsfp
+if /i "%1"=="WCEARMRel" set CPU=arm
+if /i "%1"=="WCEPPCRel" set CPU=ppc
+if /i "%1"=="WCEX86Rel" set CPU=x86
+if /i "%1"=="x86emRel" set CPU=x86em
+mkdir %DEST%\%CPU%
+copy %1\*.exe %DEST%\%CPU% >nul
+echo %1 -^> %DEST%\%CPU%
+set FOUND=1
+goto :eof
+
+:usage
+echo Usage: collect_release ^<version^>   (e.g. collect_release 0.4.0)
+echo Run from the tools directory.
+goto end
+
+:nobin
+echo No ..\bin folder: run this from the tools directory.
+goto end
+
+:exists
+echo bin\release\%1 already exists; not overwriting it.
+echo Delete or rename it first to collect again.
+goto end
+
+:end
 pause
