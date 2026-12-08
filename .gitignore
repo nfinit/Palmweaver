@@ -10,7 +10,7 @@ AGENTS/
 .gemini/
 .claude/
 # VC++ 6 / CE Toolkit build output (on the NT4 VM; never commit)
-src/palmweaver/build/
+/obj/
 src/palmweaver/WCE*/
 src/palmweaver/WMIPS*/
 src/palmweaver/x86em*/
@@ -18,7 +18,8 @@ src/palmweaver/x86em*/
 *.ncb
 *.opt
 *.aps
-# Local only (decided 2026-12-06): release builds, the legacy 0.3 VC6
+# Local only (decided 2026-12-06): VC6 output (bin/<config>/) and release
+# builds (bin/release/<version>/), the legacy 0.3 VC6
 # project, the 0.3 source for reference (git keeps it at tag 0.3-final),
 # and test documents (the harness skips them if missing).
 bin/

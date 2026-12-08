@@ -37,13 +37,13 @@ CFG=Palmweaver - Win32 (WCE SH3) Release
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 0
-# PROP BASE Output_Dir "build\WCESH3Rel"
-# PROP BASE Intermediate_Dir "build\WCESH3Rel"
+# PROP BASE Output_Dir "..\..\bin\WCESH3Rel"
+# PROP BASE Intermediate_Dir "..\..\obj\WCESH3Rel"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 0
-# PROP Output_Dir "build\WCESH3Rel"
-# PROP Intermediate_Dir "build\WCESH3Rel"
+# PROP Output_Dir "..\..\bin\WCESH3Rel"
+# PROP Intermediate_Dir "..\..\obj\WCESH3Rel"
 # PROP Target_Dir ""
 CPP=shcl.exe
 # ADD BASE CPP /nologo /M$(CECrt) /W3 /GX- /O2 /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "NDEBUG" /D "SHx" /D "SH3" /D "_SH3_" /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_MBCS" /c
@@ -67,13 +67,13 @@ LINK32=link.exe
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 1
-# PROP BASE Output_Dir "build\WCESH3Dbg"
-# PROP BASE Intermediate_Dir "build\WCESH3Dbg"
+# PROP BASE Output_Dir "..\..\bin\WCESH3Dbg"
+# PROP BASE Intermediate_Dir "..\..\obj\WCESH3Dbg"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 1
-# PROP Output_Dir "build\WCESH3Dbg"
-# PROP Intermediate_Dir "build\WCESH3Dbg"
+# PROP Output_Dir "..\..\bin\WCESH3Dbg"
+# PROP Intermediate_Dir "..\..\obj\WCESH3Dbg"
 # PROP Target_Dir ""
 CPP=shcl.exe
 # ADD BASE CPP /nologo /M$(CECrtDebug) /W3 /GX- /Zi /Od /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "DEBUG" /D "SHx" /D "SH3" /D "_SH3_" /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_MBCS" /c
@@ -97,13 +97,13 @@ LINK32=link.exe
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 0
-# PROP BASE Output_Dir "build\WMIPSRel"
-# PROP BASE Intermediate_Dir "build\WMIPSRel"
+# PROP BASE Output_Dir "..\..\bin\WMIPSRel"
+# PROP BASE Intermediate_Dir "..\..\obj\WMIPSRel"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 0
-# PROP Output_Dir "build\WMIPSRel"
-# PROP Intermediate_Dir "build\WMIPSRel"
+# PROP Output_Dir "..\..\bin\WMIPSRel"
+# PROP Intermediate_Dir "..\..\obj\WMIPSRel"
 # PROP Target_Dir ""
 CPP=clmips.exe
 # ADD BASE CPP /nologo /M$(CECrt) /W3 /GX- /O2 /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "NDEBUG" /D "MIPS" /D "_MIPS_" /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_MBCS" /QMRWCE /c
@@ -127,13 +127,13 @@ LINK32=link.exe
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 1
-# PROP BASE Output_Dir "build\WMIPSDbg"
-# PROP BASE Intermediate_Dir "build\WMIPSDbg"
+# PROP BASE Output_Dir "..\..\bin\WMIPSDbg"
+# PROP BASE Intermediate_Dir "..\..\obj\WMIPSDbg"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 1
-# PROP Output_Dir "build\WMIPSDbg"
-# PROP Intermediate_Dir "build\WMIPSDbg"
+# PROP Output_Dir "..\..\bin\WMIPSDbg"
+# PROP Intermediate_Dir "..\..\obj\WMIPSDbg"
 # PROP Target_Dir ""
 CPP=clmips.exe
 # ADD BASE CPP /nologo /M$(CECrtDebug) /W3 /GX- /Zi /Od /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "DEBUG" /D "MIPS" /D "_MIPS_" /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_MBCS" /QMRWCE /c
@@ -157,13 +157,13 @@ LINK32=link.exe
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 0
-# PROP BASE Output_Dir "build\x86emRel"
-# PROP BASE Intermediate_Dir "build\x86emRel"
+# PROP BASE Output_Dir "..\..\bin\x86emRel"
+# PROP BASE Intermediate_Dir "..\..\obj\x86emRel"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 0
-# PROP Output_Dir "build\x86emRel"
-# PROP Intermediate_Dir "build\x86emRel"
+# PROP Output_Dir "..\..\bin\x86emRel"
+# PROP Intermediate_Dir "..\..\obj\x86emRel"
 # PROP Target_Dir ""
 CPP=cl.exe
 # ADD BASE CPP /nologo /ML /W3 /GX- /O2 /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_UNICODE" /D "WIN32" /D "STRICT" /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "_WIN32_WCE_EMULATION" /D "INTERNATIONAL" /D "USA" /D "INTLMSG_CODEPAGE" /D "NDEBUG" /D "x86" /D "i486" /D "_x86_" /D "_MBCS" /c
@@ -185,13 +185,13 @@ LINK32=link.exe
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 1
-# PROP BASE Output_Dir "build\x86emDbg"
-# PROP BASE Intermediate_Dir "build\x86emDbg"
+# PROP BASE Output_Dir "..\..\bin\x86emDbg"
+# PROP BASE Intermediate_Dir "..\..\obj\x86emDbg"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 1
-# PROP Output_Dir "build\x86emDbg"
-# PROP Intermediate_Dir "build\x86emDbg"
+# PROP Output_Dir "..\..\bin\x86emDbg"
+# PROP Intermediate_Dir "..\..\obj\x86emDbg"
 # PROP Target_Dir ""
 CPP=cl.exe
 # ADD BASE CPP /nologo /MLd /W3 /Gm /GX- /Zi /Od /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_UNICODE" /D "WIN32" /D "STRICT" /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "_WIN32_WCE_EMULATION" /D "INTERNATIONAL" /D "USA" /D "INTLMSG_CODEPAGE" /D "_DEBUG" /D "x86" /D "i486" /D "_x86_" /D "_MBCS" /c
