@@ -165,6 +165,8 @@ static struct {
     int loadChars;
     int synced;           /* a control->doc sync happened in this message */
     DWORD tRead, tDiff, tEdit, tView, tApp;   /* ms per phase, this message */
+    DWORD tGuide, tErase, tPaint;   /* ms, the last indicator pass (after its
+                                     * UpdateWindow), erase, EDIT WM_PAINT */
 
     /* Slice sizes (Debug > Slice Size), in control chars. */
     int targetWrap;
@@ -848,7 +850,7 @@ static void ResetPhases(void)
  */
 static void ReportTiming(DWORD ctlMs, int loadsBefore)
 {
-    wchar_t m[112];
+    wchar_t m[160];
     DWORD ours = V.tRead + V.tDiff + V.tEdit + V.tView + V.tApp;
     int loaded = (V.loads != loadsBefore);
 
@@ -856,7 +858,12 @@ static void ReportTiming(DWORD ctlMs, int loadsBefore)
     if (!V.synced && !loaded && ctlMs + ours < VIEW_TIMING_MIN_MS) return;
     wsprintfW(m, L"EDIT %lu|rd %lu df %lu ed %lu vw %lu ui %lu",
               ctlMs, V.tRead, V.tDiff, V.tEdit, V.tView, V.tApp);
-    AppendLoad(m, 112, loaded);
+    if (V.guideCol) {   /* the previous key's: they come after the readout */
+        wchar_t g[48];
+        wsprintfW(g, L"|gd %lu er %lu pt %lu", V.tGuide, V.tErase, V.tPaint);
+        Pw_StrAppend(m, 160, g);
+    }
+    AppendLoad(m, 160, loaded);
     V.hooks.message(m);
 }
 
@@ -983,9 +990,20 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
      * only colours rows holding text from WM_CTLCOLOREDIT (0.3,
      * hw-proven). */
     if (msg == WM_ERASEBKGND && V.bgBrush) {
-        RECT rc;
-        GetClientRect(hwnd, &rc);
-        FillRect((HDC)wp, &rc, BackBrush());
+        RECT rc, gr;
+        DWORD te = GetTickCount();
+        if (GetClipBox((HDC)wp, &rc) == ERROR) GetClientRect(hwnd, &rc);
+        /* Two solid fills, not the stripe's pattern brush: tiling a
+         * screen-wide pattern may be what made Backspace slow with the
+         * indicator on (620LX, 0.4.0.52: typing draws, deleting erases). */
+        FillRect((HDC)wp, &rc, V.bgBrush);
+        if (V.guideX >= 0 && V.guideSolid) {
+            gr = rc;
+            if (gr.left < V.guideX) gr.left = V.guideX;
+            if (gr.right > V.guideX + GUIDE_W) gr.right = V.guideX + GUIDE_W;
+            if (gr.left < gr.right) FillRect((HDC)wp, &gr, V.guideSolid);
+        }
+        V.tErase = GetTickCount() - te;
         return 1;
     }
 
@@ -1065,9 +1083,11 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
      */
     if (msg == WM_VSCROLL && V.selfEdit == 0) V.scrolled = 1;
 
+    if (msg == WM_PAINT) t0 = GetTickCount();
     V.depth++;
     r = CallWindowProcW(V.orig, hwnd, msg, wp, lp);
     V.depth--;
+    if (msg == WM_PAINT) V.tPaint = GetTickCount() - t0;
     if (observe) t1 = GetTickCount();
     if (V.depth == 0 && V.hwnd) {
         if (msg == WM_LBUTTONDBLCLK) TrimWordSelection();
@@ -1359,6 +1379,7 @@ static void PaintGuide(void)
     HDC dc;
     int first, last, from, to, row, idx, len, topY, endX;
     LRESULT pos;
+    DWORD t;
 
     if (V.guideX < 0 || !V.guideSolid || !V.hwnd || V.lineHeight <= 0) {
         V.guidePending = 0;
@@ -1370,6 +1391,7 @@ static void PaintGuide(void)
      * its request only joins this pass (as all rows). */
     UpdateWindow(V.hwnd);
     V.guidePending = 0;
+    t = GetTickCount();
     GetClientRect(V.hwnd, &rc);
     first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
     last = first + (rc.bottom + V.lineHeight - 1) / V.lineHeight - 1;
@@ -1417,6 +1439,7 @@ static void PaintGuide(void)
     }
     ShowCaret(V.hwnd);
     ReleaseDC(V.hwnd, dc);
+    V.tGuide = GetTickCount() - t;
 }
 
 /*
