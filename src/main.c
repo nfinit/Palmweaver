@@ -44,9 +44,6 @@
 #define MSG_TIMER_ID   1
 #define MSG_TIMEOUT_MS 3000            /* temporary messages clear after this */
 #define MSG_TIMING_MS  15000           /* ...or this, while Show Timing is on */
-#ifndef WM_EXITMENULOOP
-#define WM_EXITMENULOOP 0x0212         /* may never come on CE 2.0: harmless */
-#endif
 #define PWM_CHECKFRONT (WM_USER + 1)   /* full screen: who is in front now? */
 #define PWM_RELAYOUT   (WM_USER + 2)   /* Layout() once the current message is done */
 #define TASKBAR_CLASS  L"HHTaskBar"    /* the H/PC taskbar (V03_LESSONS) */
@@ -1132,8 +1129,9 @@ static int IsOurs(HWND w)
  * Full screen hides the command bar, but Alt alone still opens its menu
  * (the system does that). Show the bar while a menu is open so it's clear
  * where the menu came from: on top of the text, which doesn't move. It
- * goes when the menu ends: a command, WM_EXITMENULOOP / WM_MENUSELECT's
- * "closed" if CE sends them, or else the next key or tap.
+ * goes when the menu ends: WM_EXITMENULOOP (in CE 2.0's headers, and 0.3
+ * relied on it on the 620LX: V03_LESSONS), a command, or the next key or
+ * tap as a fallback. CE 2.0's headers have no WM_MENUSELECT.
  */
 static void MenuBarShow(void)
 {
@@ -1408,9 +1406,6 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         MenuBarDone();
         break;
 
-    case WM_MENUSELECT:   /* flags 0xFFFF with no menu: it closed */
-        if (HIWORD(wp) == 0xFFFF && lp == 0) MenuBarDone();
-        break;
 
     case WM_COMMAND:
         if (LOWORD(wp) == ID_EDIT) {
