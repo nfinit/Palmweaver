@@ -249,6 +249,12 @@ static void GetDocSel(int *s, int *e)
 
 static void NotifyCaret(void)
 {
+    /* Every change the view makes itself ends here (Select All, Find,
+     * undo, slice loads): those repaint rows outside the messages
+     * ViewProc checks, so the indicator's rows are asked for here too
+     * (620LX, 0.4.0.49: Ctrl+A left the selected rows without it).
+     * Typing asks for its own rows (GuideAfterEdit). */
+    if (V.guideCol && !V.guideTyping) RequestGuide(-1, -1);
     if (V.hooks.caretMoved) V.hooks.caretMoved();
 }
 
