@@ -79,7 +79,6 @@ static void DiscardRedo(PwHistory *h)
     }
     h->count = h->undoCount;
     if (h->savedAt > h->undoCount) h->savedAt = -1;
-    if (h->cleanAt > h->undoCount) h->cleanAt = -1;
 }
 
 /* Drop the oldest step. Returns 0 if nothing can be evicted (empty, or
@@ -106,10 +105,6 @@ static int EvictOldestStep(PwHistory *h)
         h->savedAt -= k;
         if (h->savedAt < 0) h->savedAt = -1;
     }
-    if (h->cleanAt >= 0) {
-        h->cleanAt -= k;
-        if (h->cleanAt < 0) h->cleanAt = -1;
-    }
     return 1;
 }
 
@@ -128,7 +123,6 @@ static void DropAll(PwHistory *h)
 {
     FreeAll(h);
     h->savedAt = -1;
-    h->cleanAt = -1;
     h->dropped = 1;
     if (h->groupDepth > 0) h->groupPoisoned = 1;
 }
@@ -180,9 +174,7 @@ static int MergeKind(const PwHistory *h, int start, int end,
     int delLen = end - start;
 
     if (kind == HIST_OTHER || h->count == 0 || h->count != h->undoCount) return HIST_OTHER;
-    if (h->groupDepth > 0 || h->savedAt == h->undoCount || h->cleanAt == h->undoCount) {
-        return HIST_OTHER;
-    }
+    if (h->groupDepth > 0 || h->savedAt == h->undoCount) return HIST_OTHER;
     last = &h->e[h->count - 1];
     if (last->group != 0 || last->sealed || last->kind != kind) return HIST_OTHER;
 
@@ -341,7 +333,6 @@ void Hist_Init(PwHistory *h, int maxSteps, long maxBytes)
     h->nextGroupId = 1;
     h->groupPoisoned = 0;
     h->savedAt = 0;
-    h->cleanAt = -1;
     h->dropped = 0;
 }
 
@@ -357,7 +348,6 @@ void Hist_Clear(PwHistory *h, int docIsSaved)
 {
     FreeAll(h);
     h->savedAt = docIsSaved ? 0 : -1;
-    h->cleanAt = -1;
     h->groupPoisoned = (h->groupDepth > 0);
 }
 
@@ -615,24 +605,16 @@ void Hist_MarkSaved(PwHistory *h)
 {
     Hist_Seal(h);
     h->savedAt = h->undoCount;
-    h->cleanAt = -1;
 }
 
 void Hist_MarkUnsaved(PwHistory *h)
 {
     h->savedAt = -1;   /* no undo position matches the file */
-    h->cleanAt = -1;
-}
-
-void Hist_MarkClean(PwHistory *h)
-{
-    Hist_Seal(h);   /* typing after it is a step of its own */
-    h->cleanAt = h->undoCount;
 }
 
 int Hist_IsDirty(const PwHistory *h)
 {
-    return h->savedAt != h->undoCount && h->cleanAt != h->undoCount;
+    return h->savedAt != h->undoCount;
 }
 
 int Hist_TakeDropped(PwHistory *h)

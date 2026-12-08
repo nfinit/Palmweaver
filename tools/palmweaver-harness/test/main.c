@@ -33,7 +33,6 @@ void suite_doc_random(void);
 void suite_hist_merge(void);
 void suite_hist_group(void);
 void suite_hist_saved(void);
-void suite_hist_clean(void);
 void suite_hist_limits(void);
 void suite_hist_oom(void);
 void suite_hist_random(void);
@@ -88,7 +87,6 @@ int main(void)
     RUN_SUITE(suite_hist_merge);
     RUN_SUITE(suite_hist_group);
     RUN_SUITE(suite_hist_saved);
-    RUN_SUITE(suite_hist_clean);
     RUN_SUITE(suite_hist_limits);
     RUN_SUITE(suite_hist_oom);
     RUN_SUITE(suite_hist_random);

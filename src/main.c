@@ -911,36 +911,18 @@ static void QuickNoteSaid(const QnPlace *q)
 }
 
 /*
- * The caret to the note's end, after a line break if the text doesn't
- * end with one. The break is an undo step (Ctrl+Z takes it back, owner
- * 0.4.0.59), but no change to save if the note had none
- * (Hist_MarkClean): closing an untouched note doesn't ask (0.3 did).
- */
-static void NoteToEnd(void)
-{
-    int len = Doc_Length(&A.doc), clean = !Hist_IsDirty(&A.hist);
-
-    View_Focus();   /* before the selection moves (CE) */
-    if (len > 0 && PW_DOC_AT(&A.doc, len - 1) != L'\n') {
-        if (ApplyEdit(len, len, L"\n", 1, len, len, len + 1) && clean) {
-            Hist_MarkClean(&A.hist);
-        }
-        UpdateTitle();
-    } else {
-        View_SetSel(len, len);
-    }
-}
-
-/*
- * Today's note in this window, the caret at its end (NoteToEnd). If it
- * isn't the note already shown (the first time, a new day, a card put in
- * or out), it is opened after the save prompt, or started empty if there
- * is none yet.
+ * Today's note in this window. Already showing it (Ctrl+Q again, or from
+ * another window): the caret goes to the end, after a line break if the
+ * text doesn't end with one (an undo step, like typing). Otherwise (the
+ * first time, a new day, a card put in or out) it is opened after the
+ * save prompt, or started empty if there is none yet; that line break
+ * is then no change (0.3 made it one: closing an untouched note asked).
  */
 static void QuickNoteHere(void)
 {
     static QnPlace q;   /* ~1.6 KB: not on the stack */
     wchar_t m[MAX_PATH + 48];
+    int len;
 
     if (!Qn_Locate(A.qnCard, &q)) {
         Pw_StrCopy(m, MAX_PATH + 48, L"Quick Note can't make its folder:\n");
@@ -954,7 +936,13 @@ static void QuickNoteHere(void)
     }
 
     if (A.path[0] && lstrcmpiW(A.path, q.path) == 0) {
-        NoteToEnd();
+        len = Doc_Length(&A.doc);
+        View_Focus();   /* before the selection moves (CE) */
+        if (len > 0 && PW_DOC_AT(&A.doc, len - 1) != L'\n') {
+            ApplyEdit(len, len, L"\n", 1, len, len, len + 1);
+        } else {
+            View_SetSel(len, len);
+        }
         QuickNoteSaid(&q);
         return;
     }
@@ -968,10 +956,16 @@ static void QuickNoteHere(void)
         Pw_StrCopy(A.path, MAX_PATH, q.path);
         A.encoding = PW_ENC_UTF16LE;   /* as File > New */
         A.newline = NewFileNewline();
-        View_Reload(0);
         TitleChanged();
     }
-    NoteToEnd();
+    /* Outside the history, so it is neither a change nor an undo step. */
+    len = Doc_Length(&A.doc);
+    if (len > 0 && PW_DOC_AT(&A.doc, len - 1) != L'\n' &&
+        Doc_Replace(&A.doc, len, len, L"\n", 1) == PW_OK) {
+        len++;
+    }
+    View_Reload(len);
+    View_Focus();
     UpdateStatus();
     QuickNoteSaid(&q);
 }
