@@ -1306,6 +1306,8 @@ static HMENU BuildMenu(void)
     AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_L, L"Slice Size &Large (16K)");
     AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_M, L"Slice Size &Medium (8K)");
     AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_S, L"Slice Size &Small (4K)");
+    AppendMenuW(debug, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(debug, MF_STRING, IDM_DEBUG_VOLUMES, L"List &Volumes...");
 #endif
 
     AppendMenuW(help, MF_STRING, IDM_HELP_ABOUT, L"&About Palmweaver...");
@@ -1756,6 +1758,55 @@ static void SetFullScreen(int on)
 #define ABOUT_DEBUG L""
 #endif
 
+#if PW_DEBUG_TOOLS
+#define VOL_TEXT_CHARS 1024   /* the list's text; longer lists are cut */
+
+/*
+ * Debug > List Volumes: every folder in the root, its attributes, and
+ * which look like cards. CE shows a mounted card as a root folder with
+ * FILE_ATTRIBUTE_TEMPORARY whatever its name ("Storage Card" on 2.0,
+ * often renamed "Disk" on the owner's 2.11/3.0 devices, which 0.3's
+ * "\Storage Card*" missed). This checks that on real devices before
+ * Quick Note relies on it (PLAN: Quick Note).
+ */
+static void ListVolumes(void)
+{
+    wchar_t text[VOL_TEXT_CHARS], num[48];
+    WIN32_FIND_DATAW fd;
+    HANDLE h;
+    DWORD at;
+    int dirs = 0, files = 0, cards = 0;
+
+    text[0] = 0;
+    h = FindFirstFileW(L"\\*", &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            at = fd.dwFileAttributes;
+            if (!(at & FILE_ATTRIBUTE_DIRECTORY)) {
+                files++;
+                continue;
+            }
+            dirs++;
+            Pw_StrAppend(text, VOL_TEXT_CHARS, L"\\");
+            Pw_StrAppend(text, VOL_TEXT_CHARS, fd.cFileName);   /* not through wsprintf */
+            wsprintfW(num, L"   0x%04lX", (unsigned long)at);
+            Pw_StrAppend(text, VOL_TEXT_CHARS, num);
+            if (at & FILE_ATTRIBUTE_TEMPORARY) {
+                cards++;
+                Pw_StrAppend(text, VOL_TEXT_CHARS, L"   card");
+            }
+            Pw_StrAppend(text, VOL_TEXT_CHARS, L"\n");
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    wsprintfW(num, L"\n%d folder%s (%d card%s), %d file%s in \\",
+              dirs, dirs == 1 ? L"" : L"s", cards, cards == 1 ? L"" : L"s",
+              files, files == 1 ? L"" : L"s");
+    Pw_StrAppend(text, VOL_TEXT_CHARS, num);
+    MessageBoxW(A.main, text, L"Volumes", MB_OK);
+}
+#endif
+
 static void ShowAbout(void)
 {
     MessageBoxW(A.main,
@@ -1891,6 +1942,8 @@ static void Command(int id)
         A.sliceCmd = id;
         View_SetSliceSize(id == IDM_DEBUG_SLICE_L ? 16000 : id == IDM_DEBUG_SLICE_M ? 8000 : 4000);
         break;
+
+    case IDM_DEBUG_VOLUMES: ListVolumes(); break;
 #endif
 
     case IDM_HELP_ABOUT: ShowAbout(); break;
