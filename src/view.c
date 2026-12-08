@@ -127,6 +127,7 @@ static struct {
     COLORREF guideColor;
     HBRUSH guideBrush;   /* the background with the stripe in it, or NULL */
     HBITMAP guideBmp;    /* its pattern (kept while the brush lives) */
+    HBRUSH guideSolid;   /* the stripe's colour, for the rows (PaintGuide) */
     int guideX;       /* the stripe's client x in guideBrush; -1 none shown */
 
     HWND sb;          /* the whole-document vertical scrollbar */
@@ -161,6 +162,8 @@ static void SyncSides(void);
 static void Place(void);
 static int Remake(int wrap, int sbOn);
 static void SyncGuide(int force);
+static void PaintGuide(void);
+static int MayPaintRows(UINT msg, WPARAM wp);
 static HBRUSH BackBrush(void);
 static void DropGuide(void);
 
@@ -739,7 +742,10 @@ static void SyncSides(void)
 {
     SyncGutter();
     SyncThumb();
-    if (V.guideCol && !V.wrap) SyncGuide(0);   /* caret moves by API scroll too */
+    if (V.guideCol) {   /* the view's own changes (slices, undo) repaint rows too */
+        if (!V.wrap) SyncGuide(0);
+        PaintGuide();
+    }
 }
 
 /* Scroll so document line `line` is at the top. Within the slice this is a
@@ -1036,9 +1042,11 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         /* The indicator moves with sideways scrolling (any message can
          * cause it: keys, taps, the scrollbar), or off the edge on a
          * resize. */
-        if (V.guideCol && msg != WM_PAINT && msg != WM_ERASEBKGND &&
-            (!V.wrap || msg == WM_SIZE)) {
-            SyncGuide(0);
+        if (V.guideCol) {
+            if (msg != WM_PAINT && msg != WM_ERASEBKGND && (!V.wrap || msg == WM_SIZE)) {
+                SyncGuide(0);
+            }
+            if (MayPaintRows(msg, wp)) PaintGuide();
         }
     }
     return r;
@@ -1164,6 +1172,7 @@ int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
     V.bgBrush = V.numBrush = NULL;
     V.guideBrush = NULL;   /* guideCol stays: View_SetColumnGuide may come first */
     V.guideBmp = NULL;
+    V.guideSolid = NULL;
     V.guideX = -1;
 
     /* The gutter. Without it the app still works, with no line numbers. */
@@ -1249,20 +1258,24 @@ static COLORREF Blend(COLORREF a, COLORREF b)
 /* ---- the column indicator ------------------------------------------ */
 
 /*
- * The stripe is part of the background: the control's background brush
- * (WM_CTLCOLOREDIT, and our WM_ERASEBKGND) becomes a pattern brush with
- * the stripe at its x. Whenever the control paints a row, or the space
- * below the rows, it paints the stripe itself, by whatever path it
- * paints (typing draws without WM_PAINT). 0.3 drew a line after
- * WM_PAINT and chased every other repaint (CE_UI notes: about 40
- * builds, and an overlay window that didn't draw on CE 2.0). Text in the
- * indicator's column covers it: it shows only where there is no text
- * (a long line breaks it, which marks the line too).
+ * Two halves, both behind the text (a row whose text reaches the column
+ * has no stripe there, which marks it):
  *
- * The pattern is as wide as the screen, plus the stripe, so its repeat
- * never shows. The stripe's x moves with horizontal scrolling (word
- * wrap off), checked after each message: the brush is rebuilt and the
- * control repainted when it moves.
+ *  - Below the last row: the background brush (WM_CTLCOLOREDIT, our
+ *    WM_ERASEBKGND) is a pattern brush with the stripe in it, so every
+ *    erase draws it, scroll blits included. The pattern is as wide as
+ *    the screen plus the stripe, so its repeat never shows.
+ *  - The rows: CE's EDIT fills each row's empty end with the text
+ *    background colour, not the brush (620LX, 0.4.0.43: the stripe
+ *    showed only below the text). So PaintGuide draws it on each
+ *    visible row whose text ends before the column, after any message
+ *    that may have repainted rows (one check at the end of ViewProc
+ *    instead of 0.3's hunt for each trigger), and after the view's own
+ *    changes (SyncSides).
+ *
+ * The stripe's x moves with horizontal scrolling (word wrap off),
+ * checked after each message: the brush is rebuilt and the control
+ * repainted when it moves.
  */
 
 static HBRUSH BackBrush(void)
@@ -1274,9 +1287,77 @@ static void DropGuide(void)
 {
     if (V.guideBrush) DeleteObject(V.guideBrush);
     if (V.guideBmp) DeleteObject(V.guideBmp);
+    if (V.guideSolid) DeleteObject(V.guideSolid);
     V.guideBrush = NULL;
     V.guideBmp = NULL;
+    V.guideSolid = NULL;
     V.guideX = -1;
+}
+
+/*
+ * The stripe on each visible row whose text ends left of it (the brush
+ * covers below the rows). Per row: its start, length and last char's x,
+ * from the control. A row's end is its last char's x plus an average
+ * width (exact for fixed-width fonts; a tab there may end further, over
+ * blank space only).
+ */
+static void PaintGuide(void)
+{
+    RECT rc, r;
+    HDC dc;
+    int first, count, last, row, idx, len, topY, endX;
+    LRESULT pos;
+
+    if (V.guideX < 0 || !V.guideSolid || !V.hwnd || V.lineHeight <= 0) return;
+    GetClientRect(V.hwnd, &rc);
+    first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+    count = (int)Ctl(EM_GETLINECOUNT, 0, 0);
+    last = first + (rc.bottom + V.lineHeight - 1) / V.lineHeight;
+    if (last > count) last = count;
+    pos = Ctl(EM_POSFROMCHAR, (WPARAM)Ctl(EM_LINEINDEX, (WPARAM)first, 0), 0);
+    topY = (pos != -1) ? (short)HIWORD(pos) : 0;   /* signed: 0.3 lesson */
+    if (topY < 0 || topY >= V.lineHeight) topY = 0;
+
+    dc = GetDC(V.hwnd);
+    if (!dc) return;
+    HideCaret(V.hwnd);   /* the caret is XORed: draw under it, not across it */
+    r.left = V.guideX < 0 ? 0 : V.guideX;
+    r.right = V.guideX + GUIDE_W;
+    for (row = first; row < last; row++) {
+        idx = (int)Ctl(EM_LINEINDEX, (WPARAM)row, 0);
+        if (idx < 0) break;
+        len = (int)Ctl(EM_LINELENGTH, (WPARAM)idx, 0);
+        if (len > 0) {
+            pos = Ctl(EM_POSFROMCHAR, (WPARAM)(idx + len - 1), 0);
+            if (pos == -1) continue;
+            endX = (short)LOWORD(pos) + V.aveW;
+            if (endX > V.guideX) continue;   /* text reaches the column */
+        }
+        r.top = topY + (row - first) * V.lineHeight;
+        r.bottom = r.top + V.lineHeight;
+        if (r.top >= rc.bottom) break;
+        if (r.bottom > rc.bottom) r.bottom = rc.bottom;
+        FillRect(dc, &r, V.guideSolid);
+    }
+    ShowCaret(V.hwnd);
+    ReleaseDC(V.hwnd, dc);
+}
+
+/* Messages after which the control may have repainted rows. */
+static int MayPaintRows(UINT msg, WPARAM wp)
+{
+    switch (msg) {
+    case WM_PAINT: case WM_CHAR: case WM_KEYDOWN: case WM_KEYUP:
+    case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
+    case WM_VSCROLL: case WM_HSCROLL: case WM_TIMER:
+    case WM_SETFOCUS: case WM_KILLFOCUS:
+    case WM_CUT: case WM_PASTE: case WM_CLEAR: case WM_UNDO:
+    case EM_REPLACESEL: case EM_SETSEL: case WM_SETTEXT: case EM_LINESCROLL:
+        return 1;
+    case WM_MOUSEMOVE:   /* selecting by dragging */
+        return (wp & MK_LBUTTON) != 0;
+    }
+    return 0;
 }
 
 /* Where the stripe belongs now (client x), or -1: off or out of view. */
@@ -1335,6 +1416,8 @@ static void MakeGuide(int x)
             V.guideBmp = bmp;   /* CE may not copy it: keep it with the brush */
             bmp = NULL;
         }
+        V.guideSolid = stripe;   /* the rows' stripe (PaintGuide) */
+        stripe = NULL;
     }
     if (bmp) DeleteObject(bmp);
     if (back) DeleteObject(back);
