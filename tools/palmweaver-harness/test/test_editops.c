@@ -246,3 +246,74 @@ void suite_editops_reflow_random(void)
         if (m2 == m) CHECK(memcmp(out, again, sizeof(wchar_t) * (size_t)m) == 0);
     }
 }
+
+/* Where Edit_AutoWrap breaks "text" with the caret at its end (or at
+ * caret if >= 0): the text with the run replaced by '|', or "-" for none. */
+static const wchar_t *Wrapped(const wchar_t *text, int caret, int width, int tab)
+{
+    static wchar_t out[128];
+    PwDoc d;
+    int s, e, i, n = 0, len;
+
+    DocFromString(&d, text);
+    len = Doc_Length(&d);
+    if (caret < 0) caret = len;
+    if (!Edit_AutoWrap(&d, caret, width, tab, &s, &e)) {
+        Doc_Free(&d);
+        return L"-";
+    }
+    CHECK(s < e);
+    for (i = 0; i < len; i++) {
+        if (i == s) out[n++] = L'|';
+        if (i >= s && i < e) continue;
+        out[n++] = PW_DOC_AT(&d, i);
+    }
+    out[n] = 0;
+    Doc_Free(&d);
+    return out;
+}
+
+void suite_editops_autowrap(void)
+{
+    PwDoc d;
+    int s = -7, e = -7;
+
+    /* Within width: none (10 columns exactly fit 10). */
+    CHECK_EQ_WSTR(Wrapped(L"aaaa bbbbb", -1, 10, 4), L"-");
+    /* Past it: the last run whose text fits. */
+    CHECK_EQ_WSTR(Wrapped(L"aaaa bbbb cc", -1, 10, 4), L"aaaa bbbb|cc");
+    CHECK_EQ_WSTR(Wrapped(L"aaaa bbbbbb c", -1, 10, 4), L"aaaa|bbbbbb c");
+    /* A run of blanks goes whole (no trailing spaces left). */
+    CHECK_EQ_WSTR(Wrapped(L"aaaa   bbbbbbb", -1, 10, 4), L"aaaa|bbbbbbb");
+    /* A blank typed: none (the next word breaks, as Vim). */
+    CHECK_EQ_WSTR(Wrapped(L"aaaa bbbbbbb ", -1, 10, 4), L"-");
+    /* No blank: none. */
+    CHECK_EQ_WSTR(Wrapped(L"aaaaaaaaaaaaaa", -1, 10, 4), L"-");
+    /* First word longer than width: break after it. */
+    CHECK_EQ_WSTR(Wrapped(L"aaaaaaaaaaaa bb", -1, 10, 4), L"aaaaaaaaaaaa|bb");
+    /* Indentation is never a break; the run after the word is. */
+    CHECK_EQ_WSTR(Wrapped(L"    aaaaaaaa bb", -1, 10, 4), L"    aaaaaaaa|bb");
+    CHECK_EQ_WSTR(Wrapped(L"      aaaaaaaa", -1, 10, 4), L"-");
+    /* Tabs count to their stops: "a<TAB>" is 4 columns. */
+    CHECK_EQ_WSTR(Wrapped(L"a\tbbbbbb c", -1, 10, 4), L"a\tbbbbbb|c");   /* 10 fit */
+    CHECK_EQ_WSTR(Wrapped(L"a\tbbbbbbb c", -1, 10, 4), L"a|bbbbbbb c");  /* 11 don't */
+    CHECK_EQ_WSTR(Wrapped(L"a\tbbbbb", -1, 10, 4), L"-");     /* 9 columns */
+    CHECK_EQ_WSTR(Wrapped(L"a\tbb", -1, 10, 8), L"-");        /* 10 columns */
+    CHECK_EQ_WSTR(Wrapped(L"a\tbbb", -1, 10, 8), L"a|bbb");   /* 11 */
+    /* Only the caret's line counts, and only up to the caret. */
+    CHECK_EQ_WSTR(Wrapped(L"x y z w v u t s r q p\naaaa bbbb cc", -1, 10, 4),
+                  L"x y z w v u t s r q p\naaaa bbbb|cc");
+    CHECK_EQ_WSTR(Wrapped(L"aaaa bbbb ccXX dd", 13, 10, 4), L"aaaa bbbb|ccXX dd");
+    CHECK_EQ_WSTR(Wrapped(L"aaaa bbbb cc dd", 4, 10, 4), L"-");
+
+    /* Refused. */
+    DocFromString(&d, L"aaaa bbbb cc");
+    CHECK_EQ_INT(Edit_AutoWrap(&d, 0, 10, 4, &s, &e), 0);
+    CHECK_EQ_INT(Edit_AutoWrap(&d, 12, 0, 4, &s, &e), 0);
+    CHECK_EQ_INT(Edit_AutoWrap(&d, 13, 10, 4, &s, &e), 0);
+    CHECK_EQ_INT(s, -7);   /* untouched */
+    Doc_Free(&d);
+    DocFromString(&d, L"aaaa bbbb c\n");
+    CHECK_EQ_INT(Edit_AutoWrap(&d, 12, 10, 4, &s, &e), 0);   /* a line break typed */
+    Doc_Free(&d);
+}

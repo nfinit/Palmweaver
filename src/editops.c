@@ -26,6 +26,58 @@ int Edit_TabSpaces(const PwDoc *d, int pos, int tabSize)
     return tabSize - col % tabSize;
 }
 
+static int IsBlankChar(wchar_t c)
+{
+    return c == L' ' || c == L'\t';
+}
+
+int Edit_AutoWrap(const PwDoc *d, int caret, int width, int tabSize, int *start, int *end)
+{
+    int p, ls, col = 0, seenText = 0, runStart = -1, runCol = 0;
+    int best = -1, bestEnd = -1, first = -1, firstEnd = -1;
+    wchar_t c;
+
+    if (width < 1 || caret < 1 || caret > Doc_Length(d)) return 0;
+    c = PW_DOC_AT(d, caret - 1);
+    if (IsBlankChar(c) || c == L'\n') return 0;
+    if (tabSize < 1) tabSize = 1;
+    if (tabSize > 8) tabSize = 8;
+
+    ls = Doc_LineStart(d, Doc_LineFromPos(d, caret));
+    for (p = ls; p < caret; p++) {
+        c = PW_DOC_AT(d, p);
+        if (IsBlankChar(c)) {
+            if (seenText && runStart < 0) {   /* a run starts (not indentation) */
+                runStart = p;
+                runCol = col;
+            }
+            col += (c == L'\t') ? tabSize - col % tabSize : 1;
+        } else {
+            if (runStart >= 0) {   /* the run [runStart, p) ends */
+                if (runCol <= width) {
+                    best = runStart;
+                    bestEnd = p;
+                } else if (first < 0) {
+                    first = runStart;
+                    firstEnd = p;
+                }
+                runStart = -1;
+            }
+            seenText = 1;
+            col++;
+        }
+    }
+    if (col <= width) return 0;
+    if (best < 0) {
+        best = first;
+        bestEnd = firstEnd;
+    }
+    if (best < 0) return 0;
+    *start = best;
+    *end = bestEnd;
+    return 1;
+}
+
 int Edit_IsBlank(const PwDoc *d)
 {
     int i, n = Doc_Length(d);

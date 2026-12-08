@@ -175,6 +175,7 @@ static void PaintGuide(void);
 static void RequestGuide(int from, int to);
 static int MayPaintRows(UINT msg, WPARAM wp);
 static void GuideAfterEdit(void);
+static void AutoWrap(WPARAM ch);
 static HBRUSH BackBrush(void);
 static void DropGuide(void);
 
@@ -1060,6 +1061,7 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (observe) {
             V.guideTyping = 1;   /* SyncSides inside: rows requested below */
             AfterObserved(msg);
+            if (msg == WM_CHAR) AutoWrap(wp);
             V.guideTyping = 0;
             if (V.timing) ReportTiming(t1 - t0, loadsBefore);
         } else if (V.scrolled) {
@@ -1456,6 +1458,38 @@ static void GuideAfterEdit(void)
     if (V.wrap || (int)Ctl(EM_GETLINECOUNT, 0, 0) != V.guideRows) hi = GUIDE_ROW_MAX;
     else hi++;
     RequestGuide(lo > 0 ? lo - 1 : 0, hi);
+}
+
+/*
+ * Auto-wrap, on while the column indicator is (owner, 2026-12-08: it
+ * comes from their Vim habit of a line at column 80 and textwidth): a
+ * non-blank typed past the indicator's column moves its word to a new
+ * line, breaking at the last blank before it (Edit_AutoWrap). 0.3 broke
+ * at the caret, mid-word. The break is its own undo step, so Undo right
+ * after it takes back only the break.
+ */
+static void AutoWrap(WPARAM ch)
+{
+    int s, e, ws, we, caret;
+
+    if (!V.guideCol || V.kind != HIST_TYPING || ch <= 32 || ch == 127) return;
+    /* Only after the character really went in at the caret. */
+    GetDocSel(&s, &e);
+    if (s != e || s < 1 || PW_DOC_AT(V.doc, s - 1) != (wchar_t)ch) return;
+    if (!Edit_AutoWrap(V.doc, s, V.guideCol, V.tabChars > 0 ? V.tabChars : 8, &ws, &we)) return;
+
+    Hist_Seal(V.hist);
+    Doc_ChangeReset(V.doc);
+    if (Hist_Edit(V.hist, V.doc, ws, we, L"\n", 1, HIST_OTHER, s, s) != PW_OK) {
+        Problem(VIEW_PROBLEM_NOMEM);
+        return;
+    }
+    caret = s - (we - ws) + 1;
+    SyncFromDoc(caret, caret);
+    Hist_Seal(V.hist);   /* the next letter starts a new typing step */
+    if (Hist_TakeDropped(V.hist)) Problem(VIEW_PROBLEM_HISTDROP);
+    NotifyText();
+    NotifyCaret();
 }
 
 /* Messages after which the control may have repainted rows. */

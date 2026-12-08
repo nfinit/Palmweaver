@@ -59,6 +59,7 @@ void suite_cmdline_limits(void);
 void suite_editops_basic(void);
 void suite_editops_reflow(void);
 void suite_editops_reflow_random(void);
+void suite_editops_autowrap(void);
 void suite_layout_wrap(void);
 void suite_layout_caret(void);
 void suite_layout_random(void);
@@ -108,6 +109,7 @@ int main(void)
     RUN_SUITE(suite_editops_basic);
     RUN_SUITE(suite_editops_reflow);
     RUN_SUITE(suite_editops_reflow_random);
+    RUN_SUITE(suite_editops_autowrap);
     RUN_SUITE(suite_layout_wrap);
     RUN_SUITE(suite_layout_caret);
     RUN_SUITE(suite_layout_random);

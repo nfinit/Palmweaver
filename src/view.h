@@ -112,7 +112,8 @@ void View_SetColors(COLORREF text, COLORREF back);
 /* Column indicator: a 2 px stripe in `color` after column `col` (the
  * font's average width; exact for fixed-width fonts), behind the text:
  * it shows where a row has no text. 0 = off. Follows sideways scrolling.
- * May be called before View_Create. */
+ * While on, typing auto-wraps there (a word typed past it moves to a new
+ * line; Edit_AutoWrap). May be called before View_Create. */
 void View_SetColumnGuide(int col, COLORREF color);
 
 /* The main window passes WM_CTLCOLOREDIT/STATIC here first; 1 (and

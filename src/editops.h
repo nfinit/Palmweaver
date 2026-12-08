@@ -21,6 +21,17 @@ void Edit_LineRange(const PwDoc *d, int pos, int *start, int *end);
  * next stop. tabSize 1-8 (clamped). */
 int  Edit_TabSpaces(const PwDoc *d, int pos, int tabSize);
 
+/*
+ * Auto-wrap (Vim's textwidth): a non-blank was just typed before caret.
+ * If the caret's column is now past width, the blank run to replace with
+ * a line break: [*start, *end), and 1. It is the last run on the line
+ * before the caret whose text before it fits in width; if none fits, the
+ * first (after a word longer than width). Leading indentation is never a
+ * break. Columns count tabs to tabSize stops (1-8). 0: no break (within
+ * width, a blank was typed, no run to break at, bad arguments).
+ */
+int  Edit_AutoWrap(const PwDoc *d, int caret, int width, int tabSize, int *start, int *end);
+
 /* 1 if the document holds nothing but spaces, tabs and line breaks (or
  * nothing): an untitled one like that isn't worth a save prompt. Stops
  * at the first other character. */
