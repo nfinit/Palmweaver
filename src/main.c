@@ -570,6 +570,9 @@ static int PromptSave(void)
     int r;
 
     if (!Hist_IsDirty(&A.hist)) return 1;
+    /* Untitled and nothing but blank space: nothing to keep (owner). A
+     * named file emptied still asks: that is a real change to it. */
+    if (!A.path[0] && Edit_IsBlank(&A.doc)) return 1;
     Pw_StrCopy(q, MAX_PATH + 48, L"Save changes to ");
     Pw_StrAppend(q, MAX_PATH + 48, FileName());
     Pw_StrAppend(q, MAX_PATH + 48, L"?");

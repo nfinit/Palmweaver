@@ -26,6 +26,18 @@ int Edit_TabSpaces(const PwDoc *d, int pos, int tabSize)
     return tabSize - col % tabSize;
 }
 
+int Edit_IsBlank(const PwDoc *d)
+{
+    int i, n = Doc_Length(d);
+    wchar_t c;
+
+    for (i = 0; i < n; i++) {
+        c = PW_DOC_AT(d, i);
+        if (c != L' ' && c != L'\t' && c != L'\n' && c != L'\r') return 0;
+    }
+    return 1;
+}
+
 int Edit_Rule(const PwDoc *d, int pos, int width, wchar_t *out, int cap)
 {
     int n = 0, i, atStart;

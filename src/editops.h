@@ -21,6 +21,11 @@ void Edit_LineRange(const PwDoc *d, int pos, int *start, int *end);
  * next stop. tabSize 1-8 (clamped). */
 int  Edit_TabSpaces(const PwDoc *d, int pos, int tabSize);
 
+/* 1 if the document holds nothing but spaces, tabs and line breaks (or
+ * nothing): an untitled one like that isn't worth a save prompt. Stops
+ * at the first other character. */
+int  Edit_IsBlank(const PwDoc *d);
+
 /* Insert Rule at pos: a line break first unless pos starts a line, then
  * `width` dashes, then a line break. Returns the length written to out
  * (cap chars, NUL included), or -1 if it doesn't fit or width < 1. */

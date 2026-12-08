@@ -33,6 +33,23 @@ void suite_editops_basic(void)
     CHECK_EQ_INT(e, 0);
     Doc_Free(&d);
 
+    /* Blank: empty, or only spaces, tabs and line breaks. */
+    Doc_Init(&d);
+    CHECK_EQ_INT(Edit_IsBlank(&d), 1);
+    Doc_Free(&d);
+    DocFromString(&d, L" \n\t\n\r\n  ");
+    CHECK_EQ_INT(Edit_IsBlank(&d), 1);
+    Doc_Free(&d);
+    DocFromString(&d, L"\n\n.\n");
+    CHECK_EQ_INT(Edit_IsBlank(&d), 0);
+    Doc_Free(&d);
+    DocFromString(&d, L"x");
+    CHECK_EQ_INT(Edit_IsBlank(&d), 0);
+    Doc_Free(&d);
+    DocFromString(&d, L"   \x00A0");   /* no-break space is text */
+    CHECK_EQ_INT(Edit_IsBlank(&d), 0);
+    Doc_Free(&d);
+
     /* Tab spaces: to the next stop; tabs in the line count to their stop. */
     DocFromString(&d, L"ab\tc\nxyz");
     CHECK_EQ_INT(Edit_TabSpaces(&d, 0, 4), 4);
