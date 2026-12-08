@@ -742,8 +742,13 @@ static void SyncSides(void)
 {
     SyncGutter();
     SyncThumb();
-    if (V.guideCol) {   /* the view's own changes (slices, undo) repaint rows too */
-        if (!V.wrap) SyncGuide(0);
+    /* The view's own changes (slices, undo, a new size) move or repaint
+     * it too. With word wrap on, SyncGuide only checks the width: at
+     * start the control is 1 px wide until View_Move, and the control's
+     * WM_SIZE didn't reach ViewProc to place it (620LX, 0.4.0.44: hidden
+     * until toggled). */
+    if (V.guideCol) {
+        SyncGuide(0);
         PaintGuide();
     }
 }
