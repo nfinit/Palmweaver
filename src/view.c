@@ -34,6 +34,8 @@
 #define EDIT_MARGIN        2   /* px: the control's left margin (EM_SETMARGINS) */
 #define GUIDE_W            2   /* px: the column indicator's width (owner: 2-3) */
 #define GUIDE_PAT_H        8   /* px: its pattern's height (8: the old minimum for brushes) */
+#define VIEW_GUIDE_MSG     (WM_USER + 0x50)   /* posted to the control: paint the indicator's rows */
+#define GUIDE_ROW_MAX      0x7FFFFFFF         /* "to the last row" */
 #ifndef CLR_INVALID   /* GetNearestColor's failure value (standard) */
 #define CLR_INVALID        0xFFFFFFFF
 #endif
@@ -128,6 +130,13 @@ static struct {
     HBRUSH guideBrush;   /* the background with the stripe in it, or NULL */
     HBITMAP guideBmp;    /* its pattern (kept while the brush lives) */
     HBRUSH guideSolid;   /* the stripe's colour, for the rows (PaintGuide) */
+    int guidePending; /* VIEW_GUIDE_MSG is posted: rows to paint gather below */
+    int guideAll;     /* ...all visible rows */
+    int guideFrom;    /* ...else these control rows, inclusive */
+    int guideTo;
+    int guideFirst;   /* first visible row when the first request came */
+    int guideTyping;  /* AfterObserved runs: ViewProc requests the rows itself */
+    int guideRows;    /* control rows before the observed message */
     int guideX;       /* the stripe's client x in guideBrush; -1 none shown */
 
     HWND sb;          /* the whole-document vertical scrollbar */
@@ -163,7 +172,9 @@ static void Place(void);
 static int Remake(int wrap, int sbOn);
 static void SyncGuide(int force);
 static void PaintGuide(void);
+static void RequestGuide(int from, int to);
 static int MayPaintRows(UINT msg, WPARAM wp);
+static void GuideAfterEdit(void);
 static HBRUSH BackBrush(void);
 static void DropGuide(void);
 
@@ -749,7 +760,7 @@ static void SyncSides(void)
      * until toggled). */
     if (V.guideCol) {
         SyncGuide(0);
-        PaintGuide();
+        if (!V.guideTyping) RequestGuide(-1, -1);
     }
 }
 
@@ -939,6 +950,12 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     int observe, s, e, loadsBefore = 0;
     DWORD t0 = 0, t1 = 0;
 
+    /* The indicator's rows, once per burst of messages (RequestGuide). */
+    if (msg == VIEW_GUIDE_MSG) {
+        if (hwnd == V.hwnd) PaintGuide();
+        return 0;
+    }
+
     /* A window being replaced (word wrap toggle) is no longer the view. */
     if (hwnd != V.hwnd) return CallWindowProcW(V.orig, hwnd, msg, wp, lp);
 
@@ -1017,6 +1034,7 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         V.synced = 0;
         loadsBefore = V.loads;
         ResetPhases();
+        if (V.guideCol) V.guideRows = (int)Ctl(EM_GETLINECOUNT, 0, 0);
         t0 = GetTickCount();
     }
     /*
@@ -1034,7 +1052,9 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     if (V.depth == 0 && V.hwnd) {
         if (msg == WM_LBUTTONDBLCLK) TrimWordSelection();
         if (observe) {
+            V.guideTyping = 1;   /* SyncSides inside: rows requested below */
             AfterObserved(msg);
+            V.guideTyping = 0;
             if (V.timing) ReportTiming(t1 - t0, loadsBefore);
         } else if (V.scrolled) {
             V.scrolled = 0;
@@ -1051,7 +1071,10 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (msg != WM_PAINT && msg != WM_ERASEBKGND && (!V.wrap || msg == WM_SIZE)) {
                 SyncGuide(0);
             }
-            if (MayPaintRows(msg, wp)) PaintGuide();
+            if (MayPaintRows(msg, wp)) {
+                if (observe && ChangesText(msg)) GuideAfterEdit();
+                else RequestGuide(-1, -1);
+            }
         }
     }
     return r;
@@ -1133,6 +1156,7 @@ static HWND MakeEdit(void)
     V.sbPos = V.sbLines = V.sbRows = -1;
     V.gCount = -1;
     if (V.gutter) InvalidateRect(V.gutter, NULL, FALSE);
+    V.guidePending = 0;   /* one posted to an old control died with it */
     if (V.guideCol) SyncGuide(1);   /* the font, and so the column's x, may differ */
     return h;
 }
@@ -1297,28 +1321,37 @@ static void DropGuide(void)
     V.guideBmp = NULL;
     V.guideSolid = NULL;
     V.guideX = -1;
+    V.guidePending = 0;   /* a posted paint may die with the old control */
 }
 
 /*
- * The stripe on each visible row whose text ends left of it (the brush
- * covers below the rows). Per row: its start, length and last char's x,
- * from the control. A row's end is its last char's x plus an average
- * width (exact for fixed-width fonts; a tab there may end further, over
- * blank space only).
+ * The stripe on the visible rows asked for (RequestGuide) whose text ends
+ * left of it; the brush covers below the rows. Per row: its start,
+ * length and last char's x, from the control. A row's end is its last
+ * char's x plus an average width (exact for fixed-width fonts; a tab
+ * there may end further, over blank space only).
  */
 static void PaintGuide(void)
 {
     RECT rc, r;
     HDC dc;
-    int first, count, last, row, idx, len, topY, endX;
+    int first, last, from, to, row, idx, len, topY, endX;
     LRESULT pos;
 
+    V.guidePending = 0;
     if (V.guideX < 0 || !V.guideSolid || !V.hwnd || V.lineHeight <= 0) return;
     GetClientRect(V.hwnd, &rc);
     first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
-    count = (int)Ctl(EM_GETLINECOUNT, 0, 0);
-    last = first + (rc.bottom + V.lineHeight - 1) / V.lineHeight;
-    if (last > count) last = count;
+    last = first + (rc.bottom + V.lineHeight - 1) / V.lineHeight - 1;
+    row = (int)Ctl(EM_GETLINECOUNT, 0, 0) - 1;
+    if (last > row) last = row;
+    from = first;
+    to = last;
+    if (!V.guideAll && first == V.guideFirst) {   /* scrolled since: all */
+        if (V.guideFrom > from) from = V.guideFrom;
+        if (V.guideTo < to) to = V.guideTo;
+    }
+    if (from > to) return;
     pos = Ctl(EM_POSFROMCHAR, (WPARAM)Ctl(EM_LINEINDEX, (WPARAM)first, 0), 0);
     topY = (pos != -1) ? (short)HIWORD(pos) : 0;   /* signed: 0.3 lesson */
     if (topY < 0 || topY >= V.lineHeight) topY = 0;
@@ -1328,7 +1361,7 @@ static void PaintGuide(void)
     HideCaret(V.hwnd);   /* the caret is XORed: draw under it, not across it */
     r.left = V.guideX < 0 ? 0 : V.guideX;
     r.right = V.guideX + GUIDE_W;
-    for (row = first; row < last; row++) {
+    for (row = from; row <= to; row++) {
         idx = (int)Ctl(EM_LINEINDEX, (WPARAM)row, 0);
         if (idx < 0) break;
         len = (int)Ctl(EM_LINELENGTH, (WPARAM)idx, 0);
@@ -1348,11 +1381,66 @@ static void PaintGuide(void)
     ReleaseDC(V.hwnd, dc);
 }
 
+/*
+ * Ask for the stripe on control rows from..to (inclusive; from < 0: all
+ * visible rows). Requests gather until the posted VIEW_GUIDE_MSG comes,
+ * after the keystroke's other messages (WM_CHAR is queued before it), so
+ * a key costs one pass, not one per message (620LX, 0.4.0.45: typing
+ * noticeably slower with the indicator on).
+ */
+static void RequestGuide(int from, int to)
+{
+    int first;
+
+    if (V.guideX < 0 || !V.guideSolid || !V.hwnd) return;
+    first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+    if (!V.guidePending) {
+        V.guideAll = 0;
+        V.guideFrom = GUIDE_ROW_MAX;
+        V.guideTo = -1;
+        V.guideFirst = first;
+    } else if (first != V.guideFirst) {
+        V.guideAll = 1;
+    }
+    if (from < 0) {
+        V.guideAll = 1;
+    } else {
+        if (from < V.guideFrom) V.guideFrom = from;
+        if (to > V.guideTo) V.guideTo = to;
+    }
+    if (V.guidePending) return;
+    if (PostMessageW(V.hwnd, VIEW_GUIDE_MSG, 0, 0)) V.guidePending = 1;
+    else PaintGuide();   /* queue full: now */
+}
+
+/*
+ * After an edit from the keyboard (typing, Delete, paste): the rows it
+ * can have repainted run from the selection's old and new rows, less one
+ * (word wrap can pull a word up), to one past them; to the bottom if the
+ * row count changed or word wrap may have reflowed what follows.
+ */
+static void GuideAfterEdit(void)
+{
+    int s, e, a, b, c, lo, hi;
+
+    GetCtlSel(&s, &e);
+    a = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)V.preCtlStart, 0);
+    b = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)V.preCtlEnd, 0);
+    c = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)e, 0);
+    lo = a < b ? a : b;
+    if (c < lo) lo = c;
+    hi = a > b ? a : b;
+    if (c > hi) hi = c;
+    if (V.wrap || (int)Ctl(EM_GETLINECOUNT, 0, 0) != V.guideRows) hi = GUIDE_ROW_MAX;
+    else hi++;
+    RequestGuide(lo > 0 ? lo - 1 : 0, hi);
+}
+
 /* Messages after which the control may have repainted rows. */
 static int MayPaintRows(UINT msg, WPARAM wp)
 {
     switch (msg) {
-    case WM_PAINT: case WM_CHAR: case WM_KEYDOWN: case WM_KEYUP:
+    case WM_PAINT: case WM_CHAR: case WM_KEYDOWN:   /* not KEYUP: it paints nothing */
     case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
     case WM_VSCROLL: case WM_HSCROLL: case WM_TIMER:
     case WM_SETFOCUS: case WM_KILLFOCUS:
