@@ -180,6 +180,8 @@ static void Place(void);
 static int Remake(int wrap, int sbOn);
 static void SyncGuide(int force);
 static void PaintGuide(void);
+static void StripeRows(int from, int to);
+static void StripeBand(int top, int bottom);
 static void RequestGuide(int from, int to);
 static void GuideDue(void);
 static void MeasureGuide(void);
@@ -969,7 +971,8 @@ static void AfterObserved(UINT msg)
 static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     LRESULT r;
-    int observe, s, e, loadsBefore = 0;
+    RECT band;
+    int observe, s, e, loadsBefore = 0, restripe = 0;
     DWORD t0 = 0, t1 = 0;
 
     /* The indicator's rows, once per burst of messages (RequestGuide). */
@@ -1083,11 +1086,19 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
      */
     if (msg == WM_VSCROLL && V.selfEdit == 0) V.scrolled = 1;
 
-    if (msg == WM_PAINT) t0 = GetTickCount();
+    if (msg == WM_PAINT) {
+        t0 = GetTickCount();
+        /* Rows painted across the stripe get it back right after (StripeBand). */
+        restripe = V.guideX >= 0 && V.guideSolid && GetUpdateRect(hwnd, &band, FALSE) &&
+                   band.left < V.guideX + GUIDE_W && band.right > V.guideX;
+    }
     V.depth++;
     r = CallWindowProcW(V.orig, hwnd, msg, wp, lp);
     V.depth--;
-    if (msg == WM_PAINT) V.tPaint = GetTickCount() - t0;
+    if (msg == WM_PAINT) {
+        if (restripe) StripeBand(band.top, band.bottom);
+        V.tPaint = GetTickCount() - t0;
+    }
     if (observe) t1 = GetTickCount();
     if (V.depth == 0 && V.hwnd) {
         if (msg == WM_LBUTTONDBLCLK) TrimWordSelection();
@@ -1373,40 +1384,39 @@ static void DropGuide(void)
  * char's x plus an average width (exact for fixed-width fonts; a tab
  * there may end further, over blank space only).
  */
-static void PaintGuide(void)
+/* The visible rows' first: its number, and *topY its client y. */
+static int FirstRow(int *topY)
+{
+    int first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+    LRESULT pos = Ctl(EM_POSFROMCHAR, (WPARAM)Ctl(EM_LINEINDEX, (WPARAM)first, 0), 0);
+
+    *topY = (pos != -1) ? (short)HIWORD(pos) : 0;   /* signed: 0.3 lesson */
+    if (*topY < 0 || *topY >= V.lineHeight) *topY = 0;
+    return first;
+}
+
+/*
+ * The stripe on control rows from..to (clipped to the visible ones) whose
+ * text ends left of it. Reaching the last row, below it too: rows deleted
+ * there are cleared with the text background colour, not the brush
+ * (620LX, 0.4.0.47: select all + Backspace left them white).
+ */
+static void StripeRows(int from, int to)
 {
     RECT rc, r;
     HDC dc;
-    int first, last, from, to, row, idx, len, topY, endX;
+    int first, last, row, idx, len, topY, endX;
     LRESULT pos;
-    DWORD t;
 
-    if (V.guideX < 0 || !V.guideSolid || !V.hwnd || V.lineHeight <= 0) {
-        V.guidePending = 0;
-        return;
-    }
-    /* A big edit (select all, Backspace) invalidates rather than draws:
-     * let that WM_PAINT happen first, or it wipes the stripe just drawn
-     * (brief gaps, owner 620LX 0.4.0.46). Still "pending" meanwhile, so
-     * its request only joins this pass (as all rows). */
-    UpdateWindow(V.hwnd);
-    V.guidePending = 0;
-    t = GetTickCount();
+    if (V.guideX < 0 || !V.guideSolid || !V.hwnd || V.lineHeight <= 0) return;
     GetClientRect(V.hwnd, &rc);
-    first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+    first = FirstRow(&topY);
     last = first + (rc.bottom + V.lineHeight - 1) / V.lineHeight - 1;
     row = (int)Ctl(EM_GETLINECOUNT, 0, 0) - 1;
     if (last > row) last = row;
-    from = first;
-    to = last;
-    if (!V.guideAll && first == V.guideFirst) {   /* scrolled since: all */
-        if (V.guideFrom > from) from = V.guideFrom;
-        if (V.guideTo < to) to = V.guideTo;
-    }
+    if (from < first) from = first;
+    if (to > last) to = last;
     if (from > to) return;
-    pos = Ctl(EM_POSFROMCHAR, (WPARAM)Ctl(EM_LINEINDEX, (WPARAM)first, 0), 0);
-    topY = (pos != -1) ? (short)HIWORD(pos) : 0;   /* signed: 0.3 lesson */
-    if (topY < 0 || topY >= V.lineHeight) topY = 0;
 
     dc = GetDC(V.hwnd);
     if (!dc) return;
@@ -1429,9 +1439,6 @@ static void PaintGuide(void)
         if (r.bottom > rc.bottom) r.bottom = rc.bottom;
         FillRect(dc, &r, V.guideSolid);
     }
-    /* Below the last row too, when the pass reaches it: rows deleted
-     * there are cleared with the text background colour, not the brush
-     * (620LX, 0.4.0.47: select all + Backspace left them white). */
     if (to == last) {
         r.top = topY + (last - first + 1) * V.lineHeight;
         r.bottom = rc.bottom;
@@ -1439,6 +1446,50 @@ static void PaintGuide(void)
     }
     ShowCaret(V.hwnd);
     ReleaseDC(V.hwnd, dc);
+}
+
+/*
+ * The EDIT painted (WM_PAINT) the band top..bottom (client y): put the
+ * stripe back on those rows at once, in the same message. A posted pass
+ * left it wiped meanwhile: a flicker on the typed row, or gone while a
+ * key was held (owner, 620LX, 0.4.0.54).
+ */
+static void StripeBand(int top, int bottom)
+{
+    int topY, first;
+
+    if (V.lineHeight <= 0 || bottom <= top) return;
+    first = FirstRow(&topY);
+    if (top < topY) top = topY;
+    StripeRows(first + (top - topY) / V.lineHeight,
+               first + (bottom - 1 - topY) / V.lineHeight);
+}
+
+/* The posted pass (RequestGuide): the rows asked for since. */
+static void PaintGuide(void)
+{
+    int first, topY, from, to;
+    DWORD t;
+
+    if (V.guideX < 0 || !V.guideSolid || !V.hwnd || V.lineHeight <= 0) {
+        V.guidePending = 0;
+        return;
+    }
+    /* A big edit (select all, Backspace) invalidates rather than draws:
+     * let that WM_PAINT happen first, or it wipes the stripe just drawn
+     * (brief gaps, owner 620LX 0.4.0.46). Still "pending" meanwhile, so
+     * its request only joins this pass (as all rows). */
+    UpdateWindow(V.hwnd);
+    V.guidePending = 0;
+    t = GetTickCount();
+    first = FirstRow(&topY);
+    from = first;
+    to = GUIDE_ROW_MAX;
+    if (!V.guideAll && first == V.guideFirst) {   /* scrolled since: all */
+        if (V.guideFrom > from) from = V.guideFrom;
+        to = V.guideTo;
+    }
+    StripeRows(from, to);
     V.tGuide = GetTickCount() - t;
 }
 
@@ -1505,7 +1556,7 @@ static void RequestGuide(int from, int to)
  */
 static void GuideAfterEdit(void)
 {
-    int s, e, a, b, c, lo, hi;
+    int s, e, a, b, c, lo, top;
 
     GetCtlSel(&s, &e);
     a = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)V.preCtlStart, 0);
@@ -1513,11 +1564,16 @@ static void GuideAfterEdit(void)
     c = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)e, 0);
     lo = a < b ? a : b;
     if (c < lo) lo = c;
-    hi = a > b ? a : b;
-    if (c > hi) hi = c;
-    if (V.wrap || (int)Ctl(EM_GETLINECOUNT, 0, 0) != V.guideRows) hi = GUIDE_ROW_MAX;
-    else hi++;
-    RequestGuide(lo > 0 ? lo - 1 : 0, hi);
+    top = a > b ? a : b;
+    if (c > top) top = c;
+    /* The edited rows now, not just later: the EDIT drew them over the
+     * stripe, and the posted pass waits while keys are queued
+     * (GuideDue): a flicker per key, gone while one was held (owner,
+     * 620LX, 0.4.0.54). */
+    StripeRows(lo, top);
+    if (V.wrap || (int)Ctl(EM_GETLINECOUNT, 0, 0) != V.guideRows) top = GUIDE_ROW_MAX;
+    else top++;
+    RequestGuide(lo > 0 ? lo - 1 : 0, top);
 }
 
 /*
