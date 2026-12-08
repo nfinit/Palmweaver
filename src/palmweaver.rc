@@ -66,7 +66,7 @@ BEGIN
     AUTORADIOBUTTON "Spaces", IDC_OPT_SPACES, 98, 5, 40, 10
     LTEXT           "Tab width:", -1, 4, 22, 56, 8
     EDITTEXT        IDC_OPT_TABSIZE, 62, 20, 20, 12, ES_NUMBER | ES_AUTOHSCROLL | WS_GROUP
-    LTEXT           "spaces (1-8)", -1, 86, 22, 56, 8
+    LTEXT           "columns (1-8)", -1, 86, 22, 56, 8
     LTEXT           "Reflow width:", -1, 4, 38, 56, 8
     EDITTEXT        IDC_OPT_COLUMNS, 62, 36, 20, 12, ES_NUMBER | ES_AUTOHSCROLL
     LTEXT           "columns (20-200)", -1, 86, 38, 60, 8

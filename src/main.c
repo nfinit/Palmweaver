@@ -1042,6 +1042,7 @@ static void ResetSettings(void)
     }
     View_SetLineNumbers(A.lineNums);
     View_SetTabSpaces(A.useTabs ? 0 : A.tabSize);
+    View_SetTabWidth(A.tabSize);   /* nothing if unchanged */
     ApplyColors();
     FilePickerSetLastDir(L"");
     SetMsg(cleared ? L"Settings reset to their defaults"
@@ -1077,6 +1078,7 @@ static void DoOptions(void)
     if (o.tabSize != A.tabSize) {
         A.tabSize = o.tabSize;
         SaveSetting(&A.tabSize);
+        if (!View_SetTabWidth(A.tabSize)) SetMsg(L"Not enough memory to change the tab width");
     }
     if (o.colLimit != A.colLimit) {
         A.colLimit = o.colLimit;
@@ -1905,6 +1907,7 @@ static int OnCreate(HWND hwnd)
     if (Pw_IndexInList(g_fontSizes, FONT_SIZES, A.fontSize) < 0) A.fontSize = FONT_DEFAULT_SIZE;
     font = ApplyFont();   /* A.font; NULL (the system font) if it fails */
 
+    View_SetTabWidth(A.tabSize);   /* before the control is made */
     hooks.shortcut = AppShortcut;
     hooks.textChanged = OnTextChanged;
     hooks.caretMoved = OnCaretMoved;

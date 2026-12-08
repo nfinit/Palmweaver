@@ -27,6 +27,10 @@
 #include "view.h"
 #include "editops.h"
 
+#ifndef EM_SETTABSTOPS   /* standard value, in case the CE 2.0 headers lack it */
+#define EM_SETTABSTOPS     0x00CB
+#endif
+#define DLU_PER_CHAR       4   /* EM_SETTABSTOPS counts quarters of the font's average char width */
 #ifndef CLR_INVALID   /* GetNearestColor's failure value (standard) */
 #define CLR_INVALID        0xFFFFFFFF
 #endif
@@ -114,6 +118,7 @@ static struct {
     int gBusy;        /* re-entry guard: resizing the control re-syncs */
 
     int tabSpaces;    /* Tab inserts spaces to the next stop this wide; 0 = a tab */
+    int tabChars;     /* a tab character shows this many columns wide; 0 = the control's default */
 
     HWND sb;          /* the whole-document vertical scrollbar */
     int sbOn;         /* scrollbars shown (View_SetScrollbars): this one, and
@@ -145,6 +150,7 @@ static struct {
 static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 static void SyncSides(void);
 static void Place(void);
+static int Remake(int wrap, int sbOn);
 
 /* ---- small helpers -------------------------------------------------- */
 
@@ -1071,6 +1077,10 @@ static HWND MakeEdit(void)
     SendMessageW(h, EM_LIMITTEXT, (WPARAM)EDIT_TEXT_LIMIT, 0);
     SendMessageW(h, EM_SETMARGINS, EC_LEFTMARGIN, MAKELONG(2, 0));
     if (V.font) SendMessageW(h, WM_SETFONT, (WPARAM)V.font, TRUE);
+    if (V.tabChars > 0) {   /* after the font: the units are its average width */
+        int stop = V.tabChars * DLU_PER_CHAR;
+        SendMessageW(h, EM_SETTABSTOPS, 1, (LPARAM)&stop);
+    }
 
     V.lineHeight = 0;
     dc = GetDC(h);
@@ -1257,6 +1267,17 @@ int View_OnCtlColor(UINT msg, WPARAM wp, LPARAM lp, LRESULT *result)
 void View_SetTabSpaces(int width)
 {
     V.tabSpaces = (width < 0) ? 0 : (width > 8 ? 8 : width);
+}
+
+/* A new control (Remake), as for the font: a live EM_SETTABSTOPS neither
+ * repaints nor rewraps for certain. */
+int View_SetTabWidth(int chars)
+{
+    chars = chars < 1 ? 1 : (chars > 8 ? 8 : chars);
+    if (chars == V.tabChars) return 1;
+    V.tabChars = chars;
+    if (!V.hwnd) return 1;   /* before View_Create: MakeEdit uses it */
+    return Remake(V.wrap, V.sbOn);
 }
 
 void View_SetLineNumbers(int on)

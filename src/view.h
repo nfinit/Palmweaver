@@ -117,6 +117,13 @@ int  View_OnCtlColor(UINT msg, WPARAM wp, LPARAM lp, LRESULT *result);
  * that width (one undo step like typing). */
 void View_SetTabSpaces(int width);
 
+/* How wide a tab character shows: 1-8 columns of the font's average
+ * width (exact for fixed-width fonts). Call before View_Create too, so
+ * the first control has it; later calls make a new control (keeping the
+ * selection and top line). 1 on success. Until set, the control's own
+ * default (8). */
+int  View_SetTabWidth(int chars);
+
 /* Show or hide the line-number gutter (on by default). */
 void View_SetLineNumbers(int on);
 

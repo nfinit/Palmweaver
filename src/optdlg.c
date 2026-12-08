@@ -142,12 +142,6 @@ static void SetNumber(HWND dlg, int id, int value)
     SetWindowTextW(box, t);
 }
 
-/* The width only matters for spaces: greyed while Tab types a tab. */
-static void SyncTabWidth(HWND dlg)
-{
-    EnableWindow(GetDlgItem(dlg, IDC_OPT_TABSIZE), Checked(dlg, IDC_OPT_SPACES));
-}
-
 /*
  * Read box `id` as a number in [lo, hi]. ES_NUMBER doesn't reliably filter
  * on CE, so parse strictly; on failure say so and focus the box.
@@ -170,9 +164,9 @@ static int ReadNumber(HWND dlg, int id, int lo, int hi, const wchar_t *what, int
 static int Accept(HWND dlg)
 {
     int useTabs = !Checked(dlg, IDC_OPT_SPACES);
-    int tabSize = O.o->tabSize, colLimit, i;
+    int tabSize, colLimit, i;
 
-    if (!useTabs && !ReadNumber(dlg, IDC_OPT_TABSIZE, 1, 8, L"Tab width", &tabSize)) return 0;
+    if (!ReadNumber(dlg, IDC_OPT_TABSIZE, 1, 8, L"Tab width", &tabSize)) return 0;
     if (!ReadNumber(dlg, IDC_OPT_COLUMNS, 20, 200, L"Reflow width", &colLimit)) return 0;
     O.o->useTabs = useTabs;
     O.o->tabSize = tabSize;
@@ -212,16 +206,11 @@ static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         SendMessageW(GetDlgItem(dlg, O.o->newlineMode == OPT_NL_CRLF ? IDC_OPT_NLCRLF :
                                      O.o->newlineMode == OPT_NL_LF ? IDC_OPT_NLLF : IDC_OPT_NLAUTO),
                      BM_SETCHECK, BST_CHECKED, 0);
-        SyncTabWidth(dlg);
         FillFonts(dlg);
         SetFocus(GetDlgItem(dlg, O.o->useTabs ? IDC_OPT_TABS : IDC_OPT_SPACES));
         return FALSE;   /* focus set above */
     case WM_COMMAND:
         switch (LOWORD(wp)) {
-        case IDC_OPT_TABS:
-        case IDC_OPT_SPACES:
-            SyncTabWidth(dlg);
-            return TRUE;
         case IDC_OPT_FIXEDONLY: {
             wchar_t keep[LF_FACESIZE];
 

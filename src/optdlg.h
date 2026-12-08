@@ -21,7 +21,7 @@
 
 typedef struct PwOptions {
     int useTabs;    /* 1 = Tab types a tab, 0 = spaces */
-    int tabSize;    /* 1-8: spaces to the next stop this wide */
+    int tabSize;    /* 1-8: tab stops this many columns apart (shown, and typed as spaces) */
     int colLimit;   /* 20-200: Reflow wraps here */
     int hideTaskbar; /* 1 = full screen hides the taskbar too */
     wchar_t fontFace[LF_FACESIZE];   /* the editor font's family */
