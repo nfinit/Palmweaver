@@ -83,4 +83,13 @@ int Pw_FormatMs(int ms, wchar_t *dst, int dstChars);
 int Pw_FitPath(const wchar_t *path, int (*fits)(void *ctx, const wchar_t *s), void *ctx,
                wchar_t *out, int cap);
 
+/*
+ * The first of texts[0..n) that fits(ctx, s) accepts, else the last (the
+ * fallback: usually the shortest). Its index; -1 if n < 1 or texts is
+ * NULL. NULL entries are taken as "". For a line that drops its least
+ * needed parts as it narrows (the full-screen status line).
+ */
+int Pw_FirstFit(const wchar_t *const *texts, int n,
+                int (*fits)(void *ctx, const wchar_t *s), void *ctx);
+
 #endif /* PWUTIL_H */

@@ -186,3 +186,47 @@ void suite_util_fitpath(void)
     CHECK_EQ_INT(Pw_FitPath(NULL, FitsChars, &max, out, 40), -1);
     CHECK_EQ_INT(Pw_FitPath(p, FitsChars, &max, NULL, 40), -1);
 }
+
+void suite_util_firstfit(void)
+{
+    const wchar_t *parts[4];
+    int max;
+
+    parts[0] = L"340 lines, 9001 chars   UTF-8 CRLF";   /* 34 */
+    parts[1] = L"340 lines   UTF-8 CRLF";               /* 22 */
+    parts[2] = L"UTF-8 CRLF";                           /* 10 */
+    parts[3] = L"";
+
+    max = 80;
+    CHECK_EQ_INT(Pw_FirstFit(parts, 4, FitsChars, &max), 0);
+    max = 34;
+    CHECK_EQ_INT(Pw_FirstFit(parts, 4, FitsChars, &max), 0);
+    max = 33;
+    CHECK_EQ_INT(Pw_FirstFit(parts, 4, FitsChars, &max), 1);
+    max = 10;
+    CHECK_EQ_INT(Pw_FirstFit(parts, 4, FitsChars, &max), 2);
+    max = 9;
+    CHECK_EQ_INT(Pw_FirstFit(parts, 4, FitsChars, &max), 3);
+    max = -1;   /* nothing fits: the last, never asked about */
+    g_fitCalls = 0;
+    CHECK_EQ_INT(Pw_FirstFit(parts, 4, FitsChars, &max), 3);
+    CHECK_EQ_INT(g_fitCalls, 3);
+
+    /* Stops at the first that fits. */
+    max = 80;
+    g_fitCalls = 0;
+    CHECK_EQ_INT(Pw_FirstFit(parts, 4, FitsChars, &max), 0);
+    CHECK_EQ_INT(g_fitCalls, 1);
+
+    /* One candidate: it, unasked. NULL entries are "". */
+    max = 0;
+    g_fitCalls = 0;
+    CHECK_EQ_INT(Pw_FirstFit(parts, 1, FitsChars, &max), 0);
+    CHECK_EQ_INT(g_fitCalls, 0);
+    parts[0] = NULL;
+    CHECK_EQ_INT(Pw_FirstFit(parts, 2, FitsChars, &max), 0);
+    CHECK_EQ_INT(Pw_FirstFit(parts, 4, NULL, NULL), 0);   /* no test: the first */
+
+    CHECK_EQ_INT(Pw_FirstFit(parts, 0, FitsChars, &max), -1);
+    CHECK_EQ_INT(Pw_FirstFit(NULL, 3, FitsChars, &max), -1);
+}

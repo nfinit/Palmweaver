@@ -1744,6 +1744,11 @@ void View_SetColumnGuide(int col, COLORREF color)
     SyncGuide(1);
 }
 
+COLORREF View_RuleColor(void)
+{
+    return V.colNum;
+}
+
 void View_SetColors(COLORREF text, COLORREF back)
 {
     COLORREF num = Blend(text, back);

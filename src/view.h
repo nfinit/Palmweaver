@@ -109,6 +109,10 @@ void View_SetFreeze(int on);
  * has, so 8-bit screens don't dither it). Until called, system colours. */
 void View_SetColors(COLORREF text, COLORREF back);
 
+/* The gutter separator's colour (halfway between text and background,
+ * a solid one on 8-bit screens): for rules drawn next to the view. */
+COLORREF View_RuleColor(void);
+
 /* Column indicator: a 2 px stripe in `color` after column `col` (the
  * font's average width; exact for fixed-width fonts), behind the text:
  * it shows where a row has no text. 0 = off. Follows sideways scrolling.

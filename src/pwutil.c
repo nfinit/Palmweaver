@@ -283,3 +283,15 @@ int Pw_FitPath(const wchar_t *path, int (*fits)(void *ctx, const wchar_t *s), vo
     }
     return Elided(path, 0, last, out);   /* "...\name.txt": the last resort */
 }
+
+int Pw_FirstFit(const wchar_t *const *texts, int n,
+                int (*fits)(void *ctx, const wchar_t *s), void *ctx)
+{
+    int i;
+
+    if (!texts || n < 1) return -1;
+    for (i = 0; i < n - 1; i++) {
+        if (!fits || fits(ctx, texts[i] ? texts[i] : L"")) return i;
+    }
+    return n - 1;
+}

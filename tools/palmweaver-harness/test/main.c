@@ -26,6 +26,7 @@ void suite_memfile(void);
 /* Core */
 void suite_util(void);
 void suite_util_fitpath(void);
+void suite_util_firstfit(void);
 void suite_doc_basic(void);
 void suite_doc_adopt(void);
 void suite_doc_oom(void);
@@ -81,6 +82,7 @@ int main(void)
 
     RUN_SUITE(suite_util);
     RUN_SUITE(suite_util_fitpath);
+    RUN_SUITE(suite_util_firstfit);
     RUN_SUITE(suite_doc_basic);
     RUN_SUITE(suite_doc_adopt);
     RUN_SUITE(suite_doc_oom);

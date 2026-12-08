@@ -53,6 +53,8 @@
 #define MSG_TIMEOUT_MS 3000            /* temporary messages clear after this */
 #define MSG_TIMING_MS  15000           /* ...or this, while Show Timing is on */
 #define MSG_PAD        10              /* px of the message part that text can't use (borders, margins) */
+#define LINE_PAD       4               /* status line: px before and after its text */
+#define LINE_GAP       16              /* status line: px at least between its halves */
 #define FIT_CHARS      (MAX_PATH + 4)  /* a path shortened by Pw_FitPath */
 #define PWM_CHECKFRONT (WM_USER + 1)   /* full screen: who is in front now? */
 #define PWM_RELAYOUT   (WM_USER + 2)   /* Layout() once the current message is done */
@@ -119,8 +121,13 @@ static struct {
     unsigned long recentHash; /* the list the popup shows (RecentHash) */
     int recentShown;          /* 0 until the popup has been filled */
     int fullscreen;           /* View > Full Screen: never saved (owner) */
-    int fsStatus;             /* Alt+B in full screen: status bar for now */
-    int fsHint;               /* status bar up just for the entry hint */
+    int fsStatus;             /* full screen: the status line (or bar) is up (Alt+B) */
+    int fsHint;               /* status bar up just for the entry hint (no line) */
+    int textStatus;           /* Options: full screen shows a status line in the
+                               * editor's font, not the status bar (FullScreenStatus) */
+    RECT lineRect;            /* the status line's strip; empty when not shown */
+    wchar_t lineParts[3][MSG_CHARS];   /* the status bar's three texts, for the line */
+    wchar_t lineShort[64];    /* part 1 without the char count (narrow screens) */
     int taskbarHidden;        /* we have the taskbar hidden right now */
     int fsSized;              /* full screen resized the window (taskbar mode) */
     RECT normalRect;          /* the window before full screen took it */
@@ -160,6 +167,7 @@ static const PwSetting g_settings[] = {
     { L"SelHighlight",  PW_SET_INT,  0, 0, COLOR_MAX, &A.selOrig[0], NULL, 0, NULL },
     { L"SelHighlightText", PW_SET_INT, 0, 0, COLOR_MAX, &A.selOrig[1], NULL, 0, NULL },
     { L"HideTaskbar",   PW_SET_BOOL, 1, 0, 1, &A.hideTaskbar, NULL, 0, NULL },
+    { L"FullScreenStatus", PW_SET_BOOL, 1, 0, 1, &A.textStatus, NULL, 0, NULL },
     /* Not a preference: set while the taskbar is hidden, so a start after
      * a crash can bring it back (see FixTaskbar). */
     { L"TaskbarHidden", PW_SET_BOOL, 0, 0, 1, &A.taskbarFlag, NULL, 0, NULL },
@@ -203,6 +211,11 @@ static const wchar_t g_filter[] =
 static void UpdateTitle(void);
 static void UpdateStatus(void);
 static void SetMsg(const wchar_t *text);
+static int  LineShown(void);
+static void InvalidateLine(void);
+static int  LineHeight(void);
+static int  LineTextWidth(const wchar_t *text);
+static void PaintLine(HDC dc);
 static void ClearMsg(void);
 static int  DoSave(void);
 static void Layout(void);
@@ -434,8 +447,138 @@ static void TitleChanged(void)
     UpdateTitle();
 }
 
+/* ---- the full-screen status line ------------------------------------ */
+
+/*
+ * In full screen, with Options' "Text status line" on (FullScreenStatus),
+ * the status bar's three texts show as one row in the editor's font and
+ * colours at the bottom of the window, under a rule in the gutter
+ * separator's colour: message or Ln/Col on the left, counts and encoding
+ * on the right. Alt+B hides and shows it, as the bar. The main window
+ * paints it (WM_PAINT); the view stops above it (Layout).
+ */
+static int LineShown(void)
+{
+    return A.fullscreen && A.textStatus && (A.fsStatus || A.fsHint);
+}
+
+static void InvalidateLine(void)
+{
+    if (A.main && !IsRectEmpty(&A.lineRect)) InvalidateRect(A.main, &A.lineRect, FALSE);
+}
+
+/* The line's height: the rule, a pixel above and below the text, and a
+ * row of the editor's font. */
+static int LineHeight(void)
+{
+    TEXTMETRICW tm;
+    HDC dc = GetDC(A.main);
+    HFONT old = NULL;
+    int h = 16;
+
+    if (!dc) return h + 3;
+    if (A.font) old = (HFONT)SelectObject(dc, A.font);
+    if (GetTextMetricsW(dc, &tm)) h = tm.tmHeight;
+    if (old) SelectObject(dc, old);
+    ReleaseDC(A.main, dc);
+    return h + 3;
+}
+
+/* text's width in px in the editor's font (0 if it can't be measured). */
+static int LineTextWidth(const wchar_t *text)
+{
+    SIZE sz;
+    HDC dc = GetDC(A.main);
+    HFONT old = NULL;
+    int w = 0;
+
+    if (!dc) return 0;
+    if (A.font) old = (HFONT)SelectObject(dc, A.font);
+    if (GetTextExtentPoint32W(dc, text, lstrlenW(text), &sz)) w = sz.cx;
+    if (old) SelectObject(dc, old);
+    ReleaseDC(A.main, dc);
+    return w;
+}
+
+/* Pw_FirstFit's question for the right half: does it fit in room px? */
+typedef struct LineFit {
+    HDC dc;
+    int room;
+} LineFit;
+
+static int LineFits(void *ctx, const wchar_t *s)
+{
+    LineFit *f = (LineFit *)ctx;
+    SIZE sz;
+
+    if (!GetTextExtentPoint32W(f->dc, s, lstrlenW(s), &sz)) return 1;   /* can't tell */
+    return sz.cx <= f->room;
+}
+
+/*
+ * Draw the line into dc (the main window's). The right half drops what
+ * the room can't take: first the char count, then the line count, then
+ * the encoding; the left half is cut at the right half's start.
+ */
+static void PaintLine(HDC dc)
+{
+    static wchar_t full[MSG_CHARS + 8], mid[80];   /* one paint at a time */
+    const wchar_t *left = A.lineParts[0];
+    const wchar_t *right[4];
+    RECT r = A.lineRect, band, clip;
+    LineFit f;
+    HFONT old = NULL;
+    SIZE sz;
+    int i, x, y;
+
+    if (IsRectEmpty(&r)) return;
+    if (A.font) old = (HFONT)SelectObject(dc, A.font);
+
+    band = r;   /* the rule, then the background: solid fills */
+    band.bottom = band.top + 1;
+    SetBkColor(dc, View_RuleColor());
+    ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &band, L"", 0, NULL);
+    band.top = band.bottom;
+    band.bottom = r.bottom;
+    SetBkColor(dc, A.colBack);
+    ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &band, L"", 0, NULL);
+
+    Pw_StrCopy(full, MSG_CHARS + 8, A.lineParts[1]);
+    Pw_StrAppend(full, MSG_CHARS + 8, L"   ");
+    Pw_StrAppend(full, MSG_CHARS + 8, A.lineParts[2]);
+    Pw_StrCopy(mid, 80, A.lineShort);
+    Pw_StrAppend(mid, 80, L"   ");
+    Pw_StrAppend(mid, 80, A.lineParts[2]);
+    right[0] = full;
+    right[1] = mid;
+    right[2] = A.lineParts[2];
+    right[3] = L"";
+    f.dc = dc;
+    f.room = r.right - 2 * LINE_PAD - LINE_GAP;
+    if (GetTextExtentPoint32W(dc, left, lstrlenW(left), &sz)) f.room -= sz.cx;
+    i = Pw_FirstFit(right, 4, LineFits, &f);
+
+    SetTextColor(dc, A.colText);
+    SetBkMode(dc, TRANSPARENT);
+    y = band.top + 1;
+    x = r.right - LINE_PAD;
+    if (i >= 0 && right[i][0] &&
+        GetTextExtentPoint32W(dc, right[i], lstrlenW(right[i]), &sz)) {
+        x -= sz.cx;
+        ExtTextOutW(dc, x, y, 0, NULL, right[i], lstrlenW(right[i]), NULL);
+        x -= LINE_GAP;
+    }
+    SetRect(&clip, LINE_PAD, band.top, x > LINE_PAD ? x : LINE_PAD, band.bottom);
+    ExtTextOutW(dc, LINE_PAD, y, ETO_CLIPPED, &clip, left, lstrlenW(left), NULL);
+    if (old) SelectObject(dc, old);
+}
+
 static void SetPart(int part, const wchar_t *text)
 {
+    if (lstrcmpW(A.lineParts[part], text) != 0) {   /* the line shows them too */
+        Pw_StrCopy(A.lineParts[part], MSG_CHARS, text);
+        InvalidateLine();
+    }
     if (!A.status) return;
     if (lstrcmpW(A.statusCache[part], text) == 0) return;
     Pw_StrCopy(A.statusCache[part], 64, text);
@@ -478,6 +621,8 @@ static void UpdateStatus(void)
         wsprintfW(buf, L"Ln %d, Col %d", line + 1, col + 1);
         SetPart(0, buf);
     }
+    wsprintfW(A.lineShort, L"%d line%s",
+              Doc_LineCount(&A.doc), Doc_LineCount(&A.doc) == 1 ? L"" : L"s");
     wsprintfW(buf, L"%d line%s, %d char%s",
               Doc_LineCount(&A.doc), Doc_LineCount(&A.doc) == 1 ? L"" : L"s",
               Doc_Length(&A.doc), Doc_Length(&A.doc) == 1 ? L"" : L"s");
@@ -503,6 +648,7 @@ static void SetMsg(const wchar_t *text)
     }
     UpdateStatus();
     if (A.status) UpdateWindow(A.status);
+    if (LineShown()) UpdateWindow(A.main);   /* shown before a long job starts */
 }
 
 static void ClearMsg(void)
@@ -549,13 +695,15 @@ static void SetPathMsg(const wchar_t *before, const wchar_t *path, const wchar_t
     MsgFit f;
     wchar_t p[FIT_CHARS], m[MSG_CHARS];
     HFONT font, old = NULL;
+    HWND w;
 
     f.before = before;
     f.after = after;
     f.width = A.msgPartW - MSG_PAD;
-    f.dc = (A.status && f.width > 0) ? GetDC(A.status) : NULL;
+    w = LineShown() ? A.main : A.status;   /* measured where it will show */
+    f.dc = (w && f.width > 0) ? GetDC(w) : NULL;
     if (f.dc) {
-        font = (HFONT)SendMessageW(A.status, WM_GETFONT, 0, 0);
+        font = (w == A.main) ? A.font : (HFONT)SendMessageW(A.status, WM_GETFONT, 0, 0);
         if (font) old = (HFONT)SelectObject(f.dc, font);
     }
     if (Pw_FitPath(path, f.dc ? MsgFits : NULL, &f, p, FIT_CHARS) < 0) {
@@ -563,7 +711,7 @@ static void SetPathMsg(const wchar_t *before, const wchar_t *path, const wchar_t
     }
     if (f.dc) {
         if (old) SelectObject(f.dc, old);
-        ReleaseDC(A.status, f.dc);
+        ReleaseDC(w, f.dc);
     }
     Pw_StrCopy(m, MSG_CHARS, before);
     Pw_StrAppend(m, MSG_CHARS, p);
@@ -1214,6 +1362,7 @@ static void ApplyColors(void)
     View_SetColors(A.colText, A.colBack);
     ApplyGuide();
     SelUpdate(GetFocus());
+    InvalidateLine();
 }
 
 /*
@@ -1243,7 +1392,7 @@ static void ResetSettings(void)
         Pw_StrCopy(A.fontFace, LF_FACESIZE, oldFace);
         A.fontSize = oldSize;
     }
-    if (A.showStatus != oldStatus) Layout();
+    if (A.showStatus != oldStatus || A.fullscreen) Layout();   /* FullScreenStatus too */
     if (A.taskbarHidden) {   /* still true: keep the crash marker */
         A.taskbarFlag = 1;
         SaveSetting(&A.taskbarFlag);
@@ -1300,6 +1449,7 @@ static void DoOptions(void)
     o.tabSize = A.tabSize;
     o.colLimit = A.colLimit;
     o.hideTaskbar = A.hideTaskbar;
+    o.textStatus = A.textStatus;
     Pw_StrCopy(o.fontFace, LF_FACESIZE, A.fontFace);
     o.fontSize = A.fontSize;
     o.sizes = g_fontSizes;
@@ -1343,6 +1493,11 @@ static void DoOptions(void)
     if (o.fixedOnly != A.fixedOnly) {
         A.fixedOnly = o.fixedOnly;
         SaveSetting(&A.fixedOnly);
+    }
+    if (o.textStatus != A.textStatus) {
+        A.textStatus = o.textStatus;
+        SaveSetting(&A.textStatus);
+        if (A.fullscreen) Layout();   /* the line and the bar trade places */
     }
     if (o.hideTaskbar != A.hideTaskbar) {
         A.hideTaskbar = o.hideTaskbar;
@@ -1612,7 +1767,9 @@ static void Layout(void)
     RECT rc, sr;
     int top = 0, sbh = 0, parts[3], i;
     int bar = !A.fullscreen || A.fsMenu;
-    int status = A.fullscreen ? (A.fsStatus || A.fsHint) : A.showStatus;
+    int line = LineShown();
+    int status = A.fullscreen ? (!line && (A.fsStatus || A.fsHint)) : A.showStatus;
+    int lineH = 0;
 
     if (!A.main) return;
     GetClientRect(A.main, &rc);
@@ -1639,7 +1796,16 @@ static void Layout(void)
             A.statusCache[i][1] = 0;
         }
     }
-    View_Move(0, top, rc.right, rc.bottom - top - sbh);
+    /* The status line: the last row, in the editor's font, under a rule.
+     * Messages get what the right half's widest end leaves. */
+    SetRectEmpty(&A.lineRect);
+    if (line) {
+        lineH = LineHeight();
+        SetRect(&A.lineRect, 0, rc.bottom - lineH, rc.right, rc.bottom);
+        A.msgPartW = rc.right - 2 * LINE_PAD - LINE_GAP - LineTextWidth(L"UTF-16 LE CRLF") + MSG_PAD;
+        InvalidateLine();
+    }
+    View_Move(0, top, rc.right, rc.bottom - top - sbh - lineH);
     UpdateStatus();
 }
 
@@ -1699,6 +1865,7 @@ static int ApplyFont(void)
     A.font = f;
     if (View_Hwnd()) View_SetFont(f);   /* none yet at startup: View_Create takes it */
     if (old) DeleteObject(old);
+    if (LineShown()) Layout();   /* the line is a row of this font */
     return r;
 }
 
@@ -1742,8 +1909,10 @@ static void DoFontSize(int dir)
 /* ---- full screen ------------------------------------------------------ */
 
 /*
- * Full screen hides the command bar and the status bar (Alt+B shows the
- * status bar for now). With HideTaskbar (on by default) the taskbar goes
+ * Full screen hides the command bar and the status bar. In its place, the
+ * status line (FullScreenStatus, on by default: a row of the editor's
+ * font, PaintLine), or with that off nothing; Alt+B shows or hides
+ * whichever it is. With HideTaskbar (on by default) the taskbar goes
  * too, and the window takes the whole screen: there is no other way to
  * cover it (HWND_TOPMOST isn't enough, V03_LESSONS; 0.3 also made the
  * window topmost, which kept it above other apps; 0.4 doesn't).
@@ -1961,7 +2130,7 @@ static void SetFullScreen(int on)
     on = on ? 1 : 0;
     if (on == A.fullscreen || !A.main) return;
     A.fullscreen = on;
-    A.fsStatus = 0;
+    A.fsStatus = on && A.textStatus;   /* the line is up by default; the bar isn't */
     A.fsMenu = 0;
     if (on) {
         GetWindowRect(A.main, &A.normalRect);
@@ -1971,9 +2140,9 @@ static void SetFullScreen(int on)
             SetWindowPos(A.main, NULL, 0, 0, GetSystemMetrics(SM_CXSCREEN),
                          GetSystemMetrics(SM_CYSCREEN), SWP_NOZORDER);
         }
-        /* The menu is gone: say how to come back, in a status bar that
-         * goes again with the message (ClearMsg). */
-        A.fsHint = 1;
+        /* The menu is gone: say how to come back, on the status line, or
+         * in a status bar that goes again with the message (ClearMsg). */
+        A.fsHint = !A.textStatus;
         Layout();
         SetMsg(L"Full screen: Esc or Alt+Enter to leave");
     } else {
@@ -2211,7 +2380,7 @@ static void Command(int id)
         SaveSetting(&A.themedSel);
         break;
     case IDM_VIEW_STATUSBAR:
-        if (A.fullscreen) {   /* for now only: the saved choice is kept */
+        if (A.fullscreen) {   /* the line (or bar) for now; the saved choice is kept */
             A.fsStatus = !(A.fsStatus || A.fsHint);
             A.fsHint = 0;
             Layout();
@@ -2354,6 +2523,17 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case PWM_RELAYOUT:
         Layout();
         return 0;
+
+    case WM_PAINT: {   /* only the status line is ours to draw */
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+
+        if (dc) {
+            PaintLine(dc);
+            EndPaint(hwnd, &ps);
+        }
+        return 0;
+    }
 
     case PWM_QN_QUERY:
         return A.quickNote ? QN_ANSWER : 0;
