@@ -133,6 +133,7 @@ static struct {
     int textStatus;           /* Options: full screen shows a status line in the
                                * editor's font, not the status bar (FullScreenStatus) */
     int lineReverse;          /* Options: that line in reverse video (FullScreenStatusReverse) */
+    int fullPaths;            /* Options: Recent Files and the save prompt show full paths */
     RECT lineRect;            /* the status line's strip; empty when not shown */
     DWORD linePainted;        /* GetTickCount of its last paint */
     wchar_t lineParts[3][MSG_CHARS];   /* the status bar's three texts, for the line */
@@ -178,6 +179,7 @@ static const PwSetting g_settings[] = {
     { L"HideTaskbar",   PW_SET_BOOL, 1, 0, 1, &A.hideTaskbar, NULL, 0, NULL },
     { L"FullScreenStatus", PW_SET_BOOL, 1, 0, 1, &A.textStatus, NULL, 0, NULL },
     { L"FullScreenStatusReverse", PW_SET_BOOL, 0, 0, 1, &A.lineReverse, NULL, 0, NULL },
+    { L"FullPaths", PW_SET_BOOL, 0, 0, 1, &A.fullPaths, NULL, 0, NULL },
     /* Not a preference: set while the taskbar is hidden, so a start after
      * a crash can bring it back (see FixTaskbar). */
     { L"TaskbarHidden", PW_SET_BOOL, 0, 0, 1, &A.taskbarFlag, NULL, 0, NULL },
@@ -798,7 +800,7 @@ static int PromptSave(void)
      * named file emptied still asks: that is a real change to it. */
     if (!A.path[0] && Edit_IsBlank(&A.doc)) return 1;
     Pw_StrCopy(q, MAX_PATH + 48, L"Save changes to ");
-    Pw_StrAppend(q, MAX_PATH + 48, FileName());
+    Pw_StrAppend(q, MAX_PATH + 48, A.fullPaths && A.path[0] ? A.path : FileName());
     Pw_StrAppend(q, MAX_PATH + 48, L"?");
     r = MessageBoxW(A.main, q, APP_NAME, MB_YESNOCANCEL | MB_ICONQUESTION);
     if (r == IDCANCEL) return 0;
@@ -1043,7 +1045,7 @@ static void UpdateRecentMenu(void)
     count = Recent_Count(g_recent, PW_RECENT_MAX);
     if (count == 0) AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"(none)");
     for (i = 0; i < count; i++) {
-        if (Recent_Label(A.recent[i], i + 1, label, PW_RECENT_LABEL_CAP) > 0) {
+        if (Recent_Label(A.recent[i], i + 1, A.fullPaths, label, PW_RECENT_LABEL_CAP) > 0) {
             AppendMenuW(m, MF_STRING, IDM_FILE_RECENT + i, label);
         }
     }
@@ -1439,6 +1441,7 @@ static void ResetSettings(void)
 
     Settings_Reset(g_settings, SETTINGS_COUNT);
     Settings_Reset(g_recentSettings, PW_RECENT_MAX);   /* the menu follows as it opens */
+    A.recentShown = 0;   /* and FullPaths may have changed its labels */
     if (A.wrap != oldWrap && !View_SetWrap(A.wrap)) A.wrap = oldWrap;   /* no memory: as shown */
     if (A.scrollbars != oldBars && !View_SetScrollbars(A.scrollbars)) A.scrollbars = oldBars;
     fontChanged = (A.fontSize != oldSize || lstrcmpW(A.fontFace, oldFace) != 0);
@@ -1505,6 +1508,7 @@ static void DoOptions(void)
     o.hideTaskbar = A.hideTaskbar;
     o.textStatus = A.textStatus;
     o.lineReverse = A.lineReverse;
+    o.fullPaths = A.fullPaths;
     Pw_StrCopy(o.fontFace, LF_FACESIZE, A.fontFace);
     o.fontSize = A.fontSize;
     o.sizes = g_fontSizes;
@@ -1558,6 +1562,11 @@ static void DoOptions(void)
         A.lineReverse = o.lineReverse;
         SaveSetting(&A.lineReverse);
         InvalidateLine();
+    }
+    if (o.fullPaths != A.fullPaths) {
+        A.fullPaths = o.fullPaths;
+        SaveSetting(&A.fullPaths);
+        A.recentShown = 0;   /* relabel as the menu next opens */
     }
     if (o.hideTaskbar != A.hideTaskbar) {
         A.hideTaskbar = o.hideTaskbar;

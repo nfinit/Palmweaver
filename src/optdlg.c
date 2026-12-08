@@ -49,14 +49,17 @@ static void ShowPage(HWND dlg, int page);
 static void CenterOnOwner(HWND dlg)
 {
     RECT o, d;
-    int w, h;
+    int w, h, x, y;
 
     GetWindowRect(O.owner, &o);
     GetWindowRect(dlg, &d);
     w = d.right - d.left;
     h = d.bottom - d.top;
-    MoveWindow(dlg, o.left + (o.right - o.left - w) / 2,
-               o.top + (o.bottom - o.top - h) / 2, w, h, FALSE);
+    x = o.left + (o.right - o.left - w) / 2;
+    y = o.top + (o.bottom - o.top - h) / 2;
+    if (x < 0) x = 0;   /* taller or wider than its owner: keep the top */
+    if (y < 0) y = 0;   /* left corner (caption, tabs) on the screen */
+    MoveWindow(dlg, x, y, w, h, FALSE);
 }
 
 typedef struct FaceList {
@@ -317,6 +320,7 @@ static int Accept(HWND dlg)
     O.o->hideTaskbar = Checked(dlg, IDC_OPT_HIDETASKBAR);
     O.o->textStatus = Checked(dlg, IDC_OPT_TEXTSTATUS);
     O.o->lineReverse = Checked(dlg, IDC_OPT_LINEREVERSE);
+    O.o->fullPaths = Checked(dlg, IDC_OPT_FULLPATHS);
     O.o->fixedOnly = Checked(dlg, IDC_OPT_FIXEDONLY);
     O.o->newlineMode = Checked(dlg, IDC_OPT_NLCRLF) ? OPT_NL_CRLF :
                        Checked(dlg, IDC_OPT_NLLF) ? OPT_NL_LF : OPT_NL_AUTO;
@@ -353,6 +357,8 @@ static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         SendMessageW(GetDlgItem(dlg, IDC_OPT_LINEREVERSE), BM_SETCHECK,
                      O.o->lineReverse ? BST_CHECKED : BST_UNCHECKED, 0);
         EnableWindow(GetDlgItem(dlg, IDC_OPT_LINEREVERSE), O.o->textStatus);
+        SendMessageW(GetDlgItem(dlg, IDC_OPT_FULLPATHS), BM_SETCHECK,
+                     O.o->fullPaths ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(GetDlgItem(dlg, O.o->newlineMode == OPT_NL_CRLF ? IDC_OPT_NLCRLF :
                                      O.o->newlineMode == OPT_NL_LF ? IDC_OPT_NLLF : IDC_OPT_NLAUTO),
                      BM_SETCHECK, BST_CHECKED, 0);

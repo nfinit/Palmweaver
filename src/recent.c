@@ -107,23 +107,38 @@ int Recent_Compact(wchar_t **items, int n, int cap)
     return changed;
 }
 
-int Recent_Label(const wchar_t *path, int number, wchar_t *out, int cap)
+/* Recent_Label's fit test for Pw_FitPath: short enough to show whole. */
+static int PathFits(void *ctx, const wchar_t *s)
 {
+    (void)ctx;
+    return lstrlenW(s) <= PW_RECENT_PATH_MAX;
+}
+
+#define FIT_BUF 264   /* MAX_PATH + 4: Pw_FitPath's need for any stored path */
+
+int Recent_Label(const wchar_t *path, int number, int full, wchar_t *out, int cap)
+{
+    static wchar_t fit[FIT_BUF];   /* one label at a time (menus, one thread) */
     const wchar_t *name = path, *p;
-    int len = 0, taken = 0;
+    int len = 0, taken = 0, max = full ? PW_RECENT_PATH_MAX : PW_RECENT_NAME_MAX;
 
     if (!path || number < 1 || number > 9) return -1;
-    for (p = path; *p; p++) {
-        if (*p == L'\\') name = p + 1;
+    if (full) {
+        /* Longer than FIT_BUF allows (no real path is): cut as it is. */
+        if (Pw_FitPath(path, PathFits, NULL, fit, FIT_BUF) >= 0) name = fit;
+    } else {
+        for (p = path; *p; p++) {
+            if (*p == L'\\') name = p + 1;
+        }
+        if (!name[0]) name = path;
     }
-    if (!name[0]) name = path;
 
-    /* "&N " + up to NAME_MAX chars (each '&' twice) + "..." + NUL */
-    if (cap < 3 + 2 * PW_RECENT_NAME_MAX + 3 + 1) return -1;
+    /* "&N " + up to max chars (each '&' twice) + "..." + NUL */
+    if (cap < 3 + 2 * max + 3 + 1) return -1;
     out[len++] = L'&';
     out[len++] = (wchar_t)(L'0' + number);
     out[len++] = L' ';
-    for (p = name; *p && taken < PW_RECENT_NAME_MAX; p++, taken++) {
+    for (p = name; *p && taken < max; p++, taken++) {
         if (*p == L'&') out[len++] = L'&';
         out[len++] = *p;
     }

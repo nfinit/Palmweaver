@@ -155,31 +155,71 @@ void suite_recent_label(void)
 {
     wchar_t t[PW_RECENT_LABEL_CAP];
 
-    CHECK_EQ_INT(Recent_Label(L"\\My Documents\\notes.txt", 1, t, PW_RECENT_LABEL_CAP), 12);
+    CHECK_EQ_INT(Recent_Label(L"\\My Documents\\notes.txt", 1, 0, t, PW_RECENT_LABEL_CAP), 12);
     CHECK_EQ_WSTR(t, L"&1 notes.txt");
-    CHECK_EQ_INT(Recent_Label(L"notes.txt", 5, t, PW_RECENT_LABEL_CAP), 12);
+    CHECK_EQ_INT(Recent_Label(L"notes.txt", 5, 0, t, PW_RECENT_LABEL_CAP), 12);
     CHECK_EQ_WSTR(t, L"&5 notes.txt");
-    CHECK_EQ_INT(Recent_Label(L"\\a\\", 9, t, PW_RECENT_LABEL_CAP), 6);
+    CHECK_EQ_INT(Recent_Label(L"\\a\\", 9, 0, t, PW_RECENT_LABEL_CAP), 6);
     CHECK_EQ_WSTR(t, L"&9 \\a\\");   /* no name: the whole path */
 
     /* & shows as &: doubled. */
-    Recent_Label(L"\\R&D\\Q&A.txt", 2, t, PW_RECENT_LABEL_CAP);
+    Recent_Label(L"\\R&D\\Q&A.txt", 2, 0, t, PW_RECENT_LABEL_CAP);
     CHECK_EQ_WSTR(t, L"&2 Q&&A.txt");
 
     /* 32 chars fit; 33 are cut to 32 + "..." */
-    Recent_Label(L"\\0123456789abcdef0123456789ABCDEF", 3, t, PW_RECENT_LABEL_CAP);
+    Recent_Label(L"\\0123456789abcdef0123456789ABCDEF", 3, 0, t, PW_RECENT_LABEL_CAP);
     CHECK_EQ_WSTR(t, L"&3 0123456789abcdef0123456789ABCDEF");
-    Recent_Label(L"\\0123456789abcdef0123456789ABCDEFg", 3, t, PW_RECENT_LABEL_CAP);
+    Recent_Label(L"\\0123456789abcdef0123456789ABCDEFg", 3, 0, t, PW_RECENT_LABEL_CAP);
     CHECK_EQ_WSTR(t, L"&3 0123456789abcdef0123456789ABCDEF...");
 
     /* Worst case: 32 ampersands and a cut, in exactly the documented cap. */
-    CHECK_EQ_INT(Recent_Label(L"&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&", 4, t, 3 + 64 + 3 + 1), 70);
+    CHECK_EQ_INT(Recent_Label(L"&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&", 4, 0, t, 3 + 64 + 3 + 1), 70);
     CHECK_EQ_INT(t[69], L'.');
     CHECK_EQ_INT(t[70], 0);
 
     /* Refused. */
-    CHECK_EQ_INT(Recent_Label(L"a", 0, t, PW_RECENT_LABEL_CAP), -1);
-    CHECK_EQ_INT(Recent_Label(L"a", 10, t, PW_RECENT_LABEL_CAP), -1);
-    CHECK_EQ_INT(Recent_Label(NULL, 1, t, PW_RECENT_LABEL_CAP), -1);
-    CHECK_EQ_INT(Recent_Label(L"a", 1, t, 3 + 64 + 3), -1);
+    CHECK_EQ_INT(Recent_Label(L"a", 0, 0, t, PW_RECENT_LABEL_CAP), -1);
+    CHECK_EQ_INT(Recent_Label(L"a", 10, 0, t, PW_RECENT_LABEL_CAP), -1);
+    CHECK_EQ_INT(Recent_Label(NULL, 1, 0, t, PW_RECENT_LABEL_CAP), -1);
+    CHECK_EQ_INT(Recent_Label(L"a", 1, 0, t, 3 + 64 + 3), -1);
+}
+
+/* Full paths (Options > Display > Show full file paths). */
+void suite_recent_label_full(void)
+{
+    wchar_t t[PW_RECENT_LABEL_CAP], longp[320];
+    int i;
+
+    CHECK_EQ_INT(Recent_Label(L"\\My Documents\\notes.txt", 1, 1, t, PW_RECENT_LABEL_CAP), 26);
+    CHECK_EQ_WSTR(t, L"&1 \\My Documents\\notes.txt");
+    CHECK_EQ_INT(Recent_Label(L"notes.txt", 2, 1, t, PW_RECENT_LABEL_CAP), 12);
+    CHECK_EQ_WSTR(t, L"&2 notes.txt");
+
+    /* & shows as &, in the folders too. */
+    Recent_Label(L"\\R&D\\Q&A.txt", 3, 1, t, PW_RECENT_LABEL_CAP);
+    CHECK_EQ_WSTR(t, L"&3 \\R&&D\\Q&&A.txt");
+
+    /* Over 60 chars: folders after the first give way (Pw_FitPath). */
+    Recent_Label(L"\\Storage Card\\My Documents\\Projects\\Palmweaver\\Drafts\\chapter-one.txt",
+                 4, 1, t, PW_RECENT_LABEL_CAP);
+    CHECK_EQ_WSTR(t, L"&4 \\Storage Card\\...\\Projects\\Palmweaver\\Drafts\\chapter-one.txt");
+    Recent_Label(L"\\Storage Card\\My Documents\\Projects\\Palmweaver\\Drafts\\chapter-one-a.txt",
+                 4, 1, t, PW_RECENT_LABEL_CAP);
+    CHECK_EQ_WSTR(t, L"&4 \\Storage Card\\...\\Palmweaver\\Drafts\\chapter-one-a.txt");
+
+    /* A name too long even alone: "...\" + name, cut at 60 + "...". */
+    Recent_Label(L"\\docs\\0123456789012345678901234567890123456789012345678901234567890123.txt",
+                 5, 1, t, PW_RECENT_LABEL_CAP);
+    CHECK_EQ_WSTR(t, L"&5 ...\\01234567890123456789012345678901234567890123456789012345...");
+    CHECK_EQ_INT(lstrlenW(t), 3 + 60 + 3);
+
+    /* Longer than any real path: cut like a name, not refused. */
+    for (i = 0; i < 300; i++) longp[i] = (wchar_t)(i % 10 == 0 ? L'\\' : L'x');
+    longp[300] = 0;
+    CHECK_EQ_INT(Recent_Label(longp, 6, 1, t, PW_RECENT_LABEL_CAP), 3 + 60 + 3);
+
+    /* The documented cap: 3 + 2 * 60 + 3 + 1; one less is refused. */
+    CHECK_EQ_INT(Recent_Label(L"\\a.txt", 7, 1, t, 3 + 120 + 3 + 1), 9);
+    CHECK_EQ_INT(Recent_Label(L"\\a.txt", 7, 1, t, 3 + 120 + 3), -1);
+    CHECK_EQ_INT(PW_RECENT_LABEL_CAP >= 3 + 120 + 3 + 1, 1);
 }

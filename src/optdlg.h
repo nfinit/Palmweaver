@@ -29,6 +29,7 @@ typedef struct PwOptions {
     int hideTaskbar; /* 1 = full screen hides the taskbar too */
     int textStatus; /* 1 = full screen shows a text status line, not the bar */
     int lineReverse; /* 1 = that line in reverse video */
+    int fullPaths;  /* 1 = Recent Files and the save prompt show full paths */
     wchar_t fontFace[LF_FACESIZE];   /* the editor font's family */
     int fontSize;   /* its size: one of sizes[] */
     const int *sizes;   /* in: the sizes to offer, ascending */
