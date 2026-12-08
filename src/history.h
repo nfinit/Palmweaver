@@ -68,6 +68,7 @@ typedef struct PwHistory {
     int nextGroupId;
     int groupPoisoned; /* current group lost its history: stop recording */
     int savedAt;      /* undoCount at last save; -1 if no longer reachable */
+    int cleanAt;      /* undoCount also counted unchanged (Hist_MarkClean); -1 none */
     int dropped;      /* sticky until Hist_TakeDropped */
 } PwHistory;
 
@@ -114,7 +115,12 @@ void Hist_MarkSaved(PwHistory *h);
  * same (its line endings changed): dirty until the next save, whatever
  * is undone or redone. */
 void Hist_MarkUnsaved(PwHistory *h);
-/* Document differs from the last saved state. */
+/* The state now counts as unchanged too, besides the saved one, until
+ * the next save or Clear (or until undo/redo can't reach it). For an
+ * edit that is no change of the user's: Quick Note's separator line,
+ * undoable, but closing an untouched note doesn't ask to save. */
+void Hist_MarkClean(PwHistory *h);
+/* Document differs from the last saved state (and the clean one). */
 int  Hist_IsDirty(const PwHistory *h);
 
 /* Returns 1 once after history was dropped (edit too large / no memory). */
