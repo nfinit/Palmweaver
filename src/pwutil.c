@@ -181,3 +181,31 @@ int Pw_FormatInt(int value, wchar_t *dst, int dstChars)
     dst[pos] = 0;
     return pos;
 }
+
+int Pw_StepInList(const int *list, int n, int value, int dir)
+{
+    int i;
+
+    if (!list || n < 1) return value;
+    if (dir > 0) {
+        for (i = 0; i < n; i++) {
+            if (list[i] > value) return list[i];
+        }
+    } else if (dir < 0) {
+        for (i = n - 1; i >= 0; i--) {
+            if (list[i] < value) return list[i];
+        }
+    }
+    return value;
+}
+
+int Pw_IndexInList(const int *list, int n, int value)
+{
+    int i;
+
+    if (!list) return -1;
+    for (i = 0; i < n; i++) {
+        if (list[i] == value) return i;
+    }
+    return -1;
+}

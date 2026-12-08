@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.35"
+#define PALMWEAVER_VERSION      L"0.4.0.36"
 
 /*
  * Debug menu (timing readout, slice sizes, redraw freeze): development
@@ -76,6 +76,9 @@
 #define IDM_VIEW_INVERSE        354
 #define IDM_VIEW_FULLSCREEN     355
 #define IDM_VIEW_SCROLLBARS     356
+#define IDM_VIEW_FONTLARGER     357
+#define IDM_VIEW_FONTSMALLER    358
+#define IDM_VIEW_FONTDEFAULT    359
 #define IDM_HELP_ABOUT          401
 
 /* Dialogs (palmweaver.rc) and their controls. */
@@ -97,6 +100,8 @@
 #define IDC_OPT_COLUMNS         1113
 #define IDC_OPT_RESET           1114
 #define IDC_OPT_HIDETASKBAR     1115
+#define IDC_OPT_FONTFACE        1116
+#define IDC_OPT_FONTSIZE        1117
 
 /* Debug menu (PW_DEBUG_TOOLS builds only). */
 #define IDM_DEBUG_TIMING        501

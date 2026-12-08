@@ -36,6 +36,11 @@
 #define SWP_FRAMECHANGED 0x0020
 #endif
 
+#define FONT_DEFAULT_FACE L"Courier New"
+#define FONT_DEFAULT_SIZE 14           /* px cell height, as 0.3 */
+#define FONT_FAILED   0                /* ApplyFont results */
+#define FONT_OK       1
+#define FONT_FALLBACK 2                /* the face wasn't installed: Courier New */
 #define APP_CLASS      L"PalmweaverMain"
 #define APP_NAME       L"Palmweaver"
 #define HIST_MAX_STEPS 200
@@ -64,6 +69,8 @@ static struct {
     int showStatus;
     int lineNums;
     int scrollbars;           /* View > Scrollbars */
+    wchar_t fontFace[LF_FACESIZE];   /* the editor font (Options) */
+    int fontSize;             /* its cell height in px: one of g_fontSizes */
     int inverse;              /* View > Inverse Colors */
     int hideTaskbar;          /* full screen hides the taskbar (Options) */
     int taskbarFlag;          /* saved as TaskbarHidden while we hide it */
@@ -102,6 +109,8 @@ static const PwSetting g_settings[] = {
     { L"ShowStatusBar", PW_SET_BOOL, 1, 0, 1, &A.showStatus, NULL, 0, NULL },
     { L"ShowLineNums",  PW_SET_BOOL, 1, 0, 1, &A.lineNums,   NULL, 0, NULL },
     { L"ShowScrollbars", PW_SET_BOOL, 1, 0, 1, &A.scrollbars, NULL, 0, NULL },
+    { L"FontFace",      PW_SET_STR,  0, 0, 0, NULL, A.fontFace, LF_FACESIZE, FONT_DEFAULT_FACE },
+    { L"FontSize",      PW_SET_INT, FONT_DEFAULT_SIZE, 8, 24, &A.fontSize, NULL, 0, NULL },
     { L"InverseColors", PW_SET_BOOL, 0, 0, 1, &A.inverse,    NULL, 0, NULL },
     { L"HideTaskbar",   PW_SET_BOOL, 1, 0, 1, &A.hideTaskbar, NULL, 0, NULL },
     /* Not a preference: set while the taskbar is hidden, so a start after
@@ -113,6 +122,11 @@ static const PwSetting g_settings[] = {
     { L"LastDir",       PW_SET_STR,  0, 0, 0, NULL, A.lastDir, MAX_PATH, NULL },
 };
 #define SETTINGS_COUNT ((int)(sizeof(g_settings) / sizeof(g_settings[0])))
+
+/* Font sizes (px cell height, LOGFONT lfHeight > 0): Options lists them,
+ * Ctrl+= / Ctrl+- step through them. 0.3 had 10/12/14/16. */
+static const int g_fontSizes[] = { 8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24 };
+#define FONT_SIZES ((int)(sizeof(g_fontSizes) / sizeof(g_fontSizes[0])))
 
 /*
  * Recent Files: a table of its own, because it is read back from the
@@ -143,6 +157,8 @@ static void ClearMsg(void);
 static int  DoSave(void);
 static void Layout(void);
 static void MenuBarDone(void);
+static int  ApplyFont(void);
+static void SayFont(int r);
 
 /* ---- shortcuts: one table for keys, menus and beep suppression ------ */
 
@@ -152,6 +168,12 @@ static void MenuBarDone(void);
 #endif
 #ifndef VK_QUOTE
 #define VK_QUOTE     0xDE
+#endif
+#ifndef VK_OEM_PLUS
+#define VK_OEM_PLUS  0xBB   /* the =/+ key (US layout; 0.3 used this code) */
+#endif
+#ifndef VK_OEM_MINUS
+#define VK_OEM_MINUS 0xBD   /* the -/_ key (US layout; 0.3 used this code) */
 #endif
 
 #define MOD_C 1   /* Ctrl */
@@ -187,6 +209,12 @@ static const KeyBind g_keys[] = {
     { VK_QUOTE, MOD_C, IDM_EDIT_INSTIME },
     { 'R', MOD_C, IDM_EDIT_INSRULE },
     { 'J', MOD_C, IDM_EDIT_REFLOW },
+    { VK_OEM_PLUS, MOD_C, IDM_VIEW_FONTLARGER },
+    { VK_OEM_PLUS, MOD_C | MOD_S, IDM_VIEW_FONTLARGER },   /* Ctrl++ */
+    { VK_ADD, MOD_C, IDM_VIEW_FONTLARGER },                /* numpad + */
+    { VK_OEM_MINUS, MOD_C, IDM_VIEW_FONTSMALLER },
+    { VK_SUBTRACT, MOD_C, IDM_VIEW_FONTSMALLER },          /* numpad - */
+    { '0', MOD_C, IDM_VIEW_FONTDEFAULT },
     { 'W', MOD_A, IDM_VIEW_WORDWRAP },
     { 'L', MOD_A, IDM_VIEW_LINENUMS },
     { 'I', MOD_A, IDM_VIEW_INVERSE },
@@ -253,6 +281,9 @@ static int AppShortcut(UINT msg, WPARAM wp)
     }
     /* The WM_CHAR/WM_SYSCHAR of a handled combination: swallow it, or the
      * EDIT control beeps (or inserts a control character). */
+    if (msg == WM_CHAR && (mods & MOD_C) && wp == 0x1F) {
+        return 1;   /* Ctrl+- (Ctrl+_ makes U+001F): Smaller font, no beep */
+    }
     if (msg == WM_CHAR && (mods & MOD_C) && wp >= 1 && wp <= 26) {
         letter = (UINT)(L'A' + wp - 1);
     } else if (msg == WM_SYSCHAR) {
@@ -791,12 +822,21 @@ static void ApplyColors(void)
 static void ResetSettings(void)
 {
     int oldWrap = A.wrap, oldStatus = A.showStatus, oldBars = A.scrollbars;
+    int oldSize = A.fontSize, fontChanged;
+    wchar_t oldFace[LF_FACESIZE];
     int cleared = Reg_Clear();
+
+    Pw_StrCopy(oldFace, LF_FACESIZE, A.fontFace);
 
     Settings_Reset(g_settings, SETTINGS_COUNT);
     Settings_Reset(g_recentSettings, PW_RECENT_MAX);   /* the menu follows as it opens */
     if (A.wrap != oldWrap && !View_SetWrap(A.wrap)) A.wrap = oldWrap;   /* no memory: as shown */
     if (A.scrollbars != oldBars && !View_SetScrollbars(A.scrollbars)) A.scrollbars = oldBars;
+    fontChanged = (A.fontSize != oldSize || lstrcmpW(A.fontFace, oldFace) != 0);
+    if (fontChanged && ApplyFont() == FONT_FAILED) {   /* keep what is shown */
+        Pw_StrCopy(A.fontFace, LF_FACESIZE, oldFace);
+        A.fontSize = oldSize;
+    }
     if (A.showStatus != oldStatus) Layout();
     if (A.taskbarHidden) {   /* still true: keep the crash marker */
         A.taskbarFlag = 1;
@@ -820,6 +860,10 @@ static void DoOptions(void)
     o.tabSize = A.tabSize;
     o.colLimit = A.colLimit;
     o.hideTaskbar = A.hideTaskbar;
+    Pw_StrCopy(o.fontFace, LF_FACESIZE, A.fontFace);
+    o.fontSize = A.fontSize;
+    o.sizes = g_fontSizes;
+    o.nSizes = FONT_SIZES;
     r = Opt_Show(A.main, g_hInst, &o);
     if (r == OPT_RESET) {
         ResetSettings();
@@ -841,6 +885,23 @@ static void DoOptions(void)
     if (o.hideTaskbar != A.hideTaskbar) {
         A.hideTaskbar = o.hideTaskbar;
         SaveSetting(&A.hideTaskbar);
+    }
+    if (lstrcmpW(o.fontFace, A.fontFace) != 0 || o.fontSize != A.fontSize) {
+        wchar_t oldFace[LF_FACESIZE];
+        int oldSize = A.fontSize, r;
+
+        Pw_StrCopy(oldFace, LF_FACESIZE, A.fontFace);
+        Pw_StrCopy(A.fontFace, LF_FACESIZE, o.fontFace);
+        A.fontSize = o.fontSize;
+        r = ApplyFont();
+        if (r == FONT_FAILED) {
+            Pw_StrCopy(A.fontFace, LF_FACESIZE, oldFace);
+            A.fontSize = oldSize;
+        } else {
+            if (lstrcmpW(oldFace, A.fontFace) != 0) SaveSetting(A.fontFace);
+            if (oldSize != A.fontSize) SaveSetting(&A.fontSize);
+        }
+        SayFont(r);
     }
     View_SetTabSpaces(A.useTabs ? 0 : A.tabSize);
 }
@@ -928,6 +989,7 @@ static HMENU BuildMenu(void)
     HMENU edit = CreatePopupMenu();
     HMENU insert = CreatePopupMenu();
     HMENU view = CreatePopupMenu();
+    HMENU fontSize = CreatePopupMenu();
     HMENU help = CreatePopupMenu();
 #if PW_DEBUG_TOOLS
     HMENU debug = CreatePopupMenu();
@@ -972,6 +1034,10 @@ static HMENU BuildMenu(void)
     AppendMenuW(view, MF_STRING, IDM_VIEW_INVERSE, L"&Inverse Colors\tAlt+I");
     AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"&Status Bar\tAlt+B");
     AppendMenuW(view, MF_STRING, IDM_VIEW_SCROLLBARS, L"Scroll&bars\tAlt+S");
+    AppendMenuW(fontSize, MF_STRING, IDM_VIEW_FONTLARGER, L"&Larger\tCtrl+=");
+    AppendMenuW(fontSize, MF_STRING, IDM_VIEW_FONTSMALLER, L"&Smaller\tCtrl+-");
+    AppendMenuW(fontSize, MF_STRING, IDM_VIEW_FONTDEFAULT, L"&Default\tCtrl+0");
+    AppendMenuW(view, MF_POPUP, (UINT)fontSize, L"Font Si&ze");
     AppendMenuW(view, MF_SEPARATOR, 0, NULL);
     AppendMenuW(view, MF_STRING, IDM_VIEW_FULLSCREEN, L"&Full Screen\tAlt+Enter");
 
@@ -1068,6 +1134,102 @@ static void Layout(void)
     }
     View_Move(0, top, rc.right, rc.bottom - top - sbh);
     UpdateStatus();
+}
+
+/* ---- the editor font -------------------------------------------------- */
+
+static int CALLBACK FaceFound(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM lp)
+{
+    (void)lf;
+    (void)tm;
+    (void)type;
+    *(int *)lp = 1;
+    return 0;   /* one is enough */
+}
+
+/* Is a font family of this name installed? (A missing one would be
+ * swapped for something else by the font mapper, silently.) */
+static int FaceInstalled(const wchar_t *face)
+{
+    HDC dc = GetDC(NULL);
+    int found = 0;
+
+    if (!dc) return 1;   /* can't tell: let the mapper decide */
+    EnumFontFamiliesW(dc, face, (FONTENUMPROC)FaceFound, (LPARAM)&found);
+    ReleaseDC(NULL, dc);
+    return found;
+}
+
+static HFONT MakeFont(const wchar_t *face, int size)
+{
+    LOGFONTW lf;
+    static const LOGFONTW zero;
+
+    lf = zero;
+    lf.lfHeight = size;   /* > 0: cell height in px, as 0.3 */
+    if (lstrcmpiW(face, FONT_DEFAULT_FACE) == 0) lf.lfPitchAndFamily = FIXED_PITCH | FF_MODERN;
+    Pw_StrCopy(lf.lfFaceName, LF_FACESIZE, face);
+    return CreateFontIndirectW(&lf);
+}
+
+/*
+ * Make A.fontFace at A.fontSize the editor's font (the view remakes its
+ * control with it). A face that isn't installed becomes Courier New for
+ * this session; the saved choice is left alone, in case it comes back.
+ * On failure the old font stays.
+ */
+static int ApplyFont(void)
+{
+    HFONT f, old = A.font;
+    int r = FONT_OK;
+
+    if (!FaceInstalled(A.fontFace)) {
+        Pw_StrCopy(A.fontFace, LF_FACESIZE, FONT_DEFAULT_FACE);
+        r = FONT_FALLBACK;
+    }
+    f = MakeFont(A.fontFace, A.fontSize);
+    if (!f) return FONT_FAILED;
+    A.font = f;
+    if (View_Hwnd()) View_SetFont(f);   /* none yet at startup: View_Create takes it */
+    if (old) DeleteObject(old);
+    return r;
+}
+
+/* "Font: Courier New, 14" (built by hand: the face comes from the system). */
+static void SayFont(int r)
+{
+    wchar_t m[MSG_CHARS], n[12];
+
+    if (r == FONT_FAILED) {
+        SetMsg(L"Could not make that font; the old one stays");
+        return;
+    }
+    Pw_StrCopy(m, MSG_CHARS, r == FONT_FALLBACK ? L"Saved font not installed; using " : L"Font: ");
+    Pw_StrAppend(m, MSG_CHARS, A.fontFace);
+    Pw_StrAppend(m, MSG_CHARS, L", ");
+    Pw_FormatInt(A.fontSize, n, 12);
+    Pw_StrAppend(m, MSG_CHARS, n);
+    SetMsg(m);
+}
+
+/* Ctrl+= / Ctrl+- (dir +1 / -1) step through g_fontSizes; Ctrl+0 (dir 0)
+ * goes back to the default size. Saved as it changes. */
+static void DoFontSize(int dir)
+{
+    int old = A.fontSize, r;
+    int size = dir ? Pw_StepInList(g_fontSizes, FONT_SIZES, A.fontSize, dir) : FONT_DEFAULT_SIZE;
+
+    if (size == A.fontSize) {
+        SetMsg(dir > 0 ? L"Already the largest font size"
+             : dir < 0 ? L"Already the smallest font size"
+                       : L"Already the default font size");
+        return;
+    }
+    A.fontSize = size;
+    r = ApplyFont();
+    if (r == FONT_FAILED) A.fontSize = old;
+    else SaveSetting(&A.fontSize);
+    SayFont(r);
 }
 
 /* ---- full screen ------------------------------------------------------ */
@@ -1284,6 +1446,9 @@ static void Command(int id)
     case IDM_VIEW_FULLSCREEN:
         SetFullScreen(!A.fullscreen);
         break;
+    case IDM_VIEW_FONTLARGER:  DoFontSize(1); break;
+    case IDM_VIEW_FONTSMALLER: DoFontSize(-1); break;
+    case IDM_VIEW_FONTDEFAULT: DoFontSize(0); break;
 
 #if PW_DEBUG_TOOLS
     case IDM_DEBUG_TIMING:
@@ -1322,9 +1487,8 @@ static void Command(int id)
 
 static int OnCreate(HWND hwnd)
 {
-    LOGFONTW lf;
     PwViewHooks hooks;
-    static const LOGFONTW zero;
+    int font;
 
     A.main = hwnd;
 
@@ -1338,11 +1502,9 @@ static int OnCreate(HWND hwnd)
                              WS_CHILD | (A.showStatus ? WS_VISIBLE : 0),
                              0, 0, 0, 0, hwnd, (HMENU)ID_STATUSBAR, g_hInst, NULL);
 
-    lf = zero;
-    lf.lfHeight = 14;   /* as 0.3 */
-    lf.lfPitchAndFamily = FIXED_PITCH | FF_MODERN;
-    Pw_StrCopy(lf.lfFaceName, LF_FACESIZE, L"Courier New");
-    A.font = CreateFontIndirectW(&lf);
+    /* A size not in the list (registry edited by hand) is the default. */
+    if (Pw_IndexInList(g_fontSizes, FONT_SIZES, A.fontSize) < 0) A.fontSize = FONT_DEFAULT_SIZE;
+    font = ApplyFont();   /* A.font; NULL (the system font) if it fails */
 
     hooks.shortcut = AppShortcut;
     hooks.textChanged = OnTextChanged;
@@ -1359,7 +1521,8 @@ static int OnCreate(HWND hwnd)
     Layout();
     View_Focus();
     TitleChanged();
-    SetMsg(L"Palmweaver " PALMWEAVER_VERSION);
+    if (font == FONT_FALLBACK) SayFont(font);
+    else SetMsg(L"Palmweaver " PALMWEAVER_VERSION);
     return 1;
 }
 

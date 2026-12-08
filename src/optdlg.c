@@ -16,6 +16,15 @@
 #define BST_CHECKED   1
 #endif
 
+/* Unverified in CE 2.0's headers (no other CE project here uses them);
+ * the standard values, so a missing definition can't stop the build. */
+#ifndef SYMBOL_CHARSET
+#define SYMBOL_CHARSET     2        /* LOGFONT lfCharSet of symbol fonts */
+#endif
+#ifndef CB_FINDSTRINGEXACT
+#define CB_FINDSTRINGEXACT 0x0158   /* combo box: find an item by its text */
+#endif
+
 #define NUM_CHARS 16   /* number boxes: 3 digits fit; room for junk to refuse */
 
 static struct {
@@ -34,6 +43,45 @@ static void CenterOnOwner(HWND dlg)
     h = d.bottom - d.top;
     MoveWindow(dlg, o.left + (o.right - o.left - w) / 2,
                o.top + (o.bottom - o.top - h) / 2, w, h, FALSE);
+}
+
+/* EnumFontFamiliesW: each family once, symbol fonts (Wingdings...) left
+ * out: they can't show text. */
+static int CALLBACK AddFace(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM lp)
+{
+    HWND box = (HWND)lp;
+
+    (void)tm;
+    (void)type;
+    if (lf->lfCharSet == SYMBOL_CHARSET || lf->lfFaceName[0] == L'@') return 1;
+    if (SendMessageW(box, CB_FINDSTRINGEXACT, (WPARAM)-1, (LPARAM)lf->lfFaceName) == CB_ERR) {
+        SendMessageW(box, CB_ADDSTRING, 0, (LPARAM)lf->lfFaceName);
+    }
+    return 1;
+}
+
+static void FillFonts(HWND dlg)
+{
+    HWND face = GetDlgItem(dlg, IDC_OPT_FONTFACE), size = GetDlgItem(dlg, IDC_OPT_FONTSIZE);
+    HDC dc = GetDC(dlg);
+    wchar_t t[12];
+    int i, sel;
+
+    if (dc) {
+        EnumFontFamiliesW(dc, NULL, (FONTENUMPROC)AddFace, (LPARAM)face);
+        ReleaseDC(dlg, dc);
+    }
+    /* The current face is always there to keep, even if the list failed. */
+    sel = (int)SendMessageW(face, CB_FINDSTRINGEXACT, (WPARAM)-1, (LPARAM)O.o->fontFace);
+    if (sel == CB_ERR) sel = (int)SendMessageW(face, CB_ADDSTRING, 0, (LPARAM)O.o->fontFace);
+    SendMessageW(face, CB_SETCURSEL, (WPARAM)sel, 0);
+
+    for (i = 0; i < O.o->nSizes; i++) {
+        Pw_FormatInt(O.o->sizes[i], t, 12);
+        SendMessageW(size, CB_ADDSTRING, 0, (LPARAM)t);
+    }
+    sel = Pw_IndexInList(O.o->sizes, O.o->nSizes, O.o->fontSize);
+    if (sel >= 0) SendMessageW(size, CB_SETCURSEL, (WPARAM)sel, 0);
 }
 
 static int Checked(HWND dlg, int id)
@@ -79,7 +127,7 @@ static int ReadNumber(HWND dlg, int id, int lo, int hi, const wchar_t *what, int
 static int Accept(HWND dlg)
 {
     int useTabs = !Checked(dlg, IDC_OPT_SPACES);
-    int tabSize = O.o->tabSize, colLimit;
+    int tabSize = O.o->tabSize, colLimit, i;
 
     if (!useTabs && !ReadNumber(dlg, IDC_OPT_TABSIZE, 1, 8, L"Tab width", &tabSize)) return 0;
     if (!ReadNumber(dlg, IDC_OPT_COLUMNS, 20, 200, L"Reflow width", &colLimit)) return 0;
@@ -87,6 +135,13 @@ static int Accept(HWND dlg)
     O.o->tabSize = tabSize;
     O.o->colLimit = colLimit;
     O.o->hideTaskbar = Checked(dlg, IDC_OPT_HIDETASKBAR);
+    i = (int)SendMessageW(GetDlgItem(dlg, IDC_OPT_FONTFACE), CB_GETCURSEL, 0, 0);
+    if (i != CB_ERR &&
+        SendMessageW(GetDlgItem(dlg, IDC_OPT_FONTFACE), CB_GETLBTEXTLEN, (WPARAM)i, 0) < LF_FACESIZE) {
+        SendMessageW(GetDlgItem(dlg, IDC_OPT_FONTFACE), CB_GETLBTEXT, (WPARAM)i, (LPARAM)O.o->fontFace);
+    }
+    i = (int)SendMessageW(GetDlgItem(dlg, IDC_OPT_FONTSIZE), CB_GETCURSEL, 0, 0);
+    if (i >= 0 && i < O.o->nSizes) O.o->fontSize = O.o->sizes[i];
     return 1;
 }
 
@@ -113,6 +168,7 @@ static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         SendMessageW(GetDlgItem(dlg, IDC_OPT_HIDETASKBAR), BM_SETCHECK,
                      O.o->hideTaskbar ? BST_CHECKED : BST_UNCHECKED, 0);
         SyncTabWidth(dlg);
+        FillFonts(dlg);
         SetFocus(GetDlgItem(dlg, O.o->useTabs ? IDC_OPT_TABS : IDC_OPT_SPACES));
         return FALSE;   /* focus set above */
     case WM_COMMAND:

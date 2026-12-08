@@ -3,12 +3,14 @@
  *
  * A modal dialog (IDD_OPTIONS in palmweaver.rc) over the settings that
  * have no menu item: what the Tab key types, its width, the reflow
- * column, and whether full screen hides the taskbar. The caller copies
- * its values in and saves what changed; the dialog only edits the struct. View toggles stay on the View menu.
+ * column, the editor font, and whether full screen hides the taskbar.
+ * The font list is every installed family except symbol fonts. The
+ * caller copies its values in and saves what changed; the dialog only
+ * edits the struct. View toggles stay on the View menu.
  *
  * 0.3's Options had tabs (Editor / Display / Storage) for settings 0.4
- * hasn't brought back yet; font, theme and Quick Note storage join this
- * window with their features. 0.3 also ignored invalid numbers silently;
+ * hasn't brought back yet; theme and Quick Note storage join this window
+ * with their features. 0.3 also ignored invalid numbers silently;
  * here they are refused with a message and the box is focused.
  */
 #ifndef OPTDLG_H
@@ -21,6 +23,10 @@ typedef struct PwOptions {
     int tabSize;    /* 1-8: spaces to the next stop this wide */
     int colLimit;   /* 20-200: Reflow wraps here */
     int hideTaskbar; /* 1 = full screen hides the taskbar too */
+    wchar_t fontFace[LF_FACESIZE];   /* the editor font's family */
+    int fontSize;   /* its size: one of sizes[] */
+    const int *sizes;   /* in: the sizes to offer, ascending */
+    int nSizes;
 } PwOptions;
 
 #define OPT_CANCEL 0   /* nothing changed */

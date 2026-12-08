@@ -65,6 +65,11 @@ int  View_SetWrap(int wrap);
  * (nothing changed). */
 int  View_SetScrollbars(int on);
 
+/* The editor font (the gutter uses it too): makes a new control with it,
+ * keeping the selection and top line. The caller owns the font and may
+ * delete the previous one once this returns. 1 on success. */
+int  View_SetFont(HFONT font);
+
 void View_GetSel(int *start, int *end);
 void View_SetSel(int start, int end);
 

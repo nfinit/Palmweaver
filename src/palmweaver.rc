@@ -55,7 +55,7 @@ END
 
 /* Options: settings without a menu item. Labels follow 0.3 ("Indent:
  * Tabs / Spaces"). The width box is greyed while Tabs is chosen (optdlg.c). Reset All asks first, then closes. */
-IDD_OPTIONS DIALOG 0, 0, 198, 82
+IDD_OPTIONS DIALOG 0, 0, 198, 98
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Options"
 FONT 8, "Tahoma"
@@ -69,8 +69,11 @@ BEGIN
     LTEXT           "Reflow width:", -1, 4, 38, 56, 8
     EDITTEXT        IDC_OPT_COLUMNS, 62, 36, 20, 12, ES_NUMBER | ES_AUTOHSCROLL
     LTEXT           "columns (20-200)", -1, 86, 38, 60, 8
-    AUTOCHECKBOX    "Full screen hides the taskbar", IDC_OPT_HIDETASKBAR, 4, 52, 140, 10, WS_GROUP | WS_TABSTOP
-    PUSHBUTTON      "Reset All...", IDC_OPT_RESET, 4, 66, 56, 13
+    LTEXT           "Font:", -1, 4, 54, 56, 8
+    COMBOBOX        IDC_OPT_FONTFACE, 62, 52, 92, 80, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP | WS_GROUP
+    COMBOBOX        IDC_OPT_FONTSIZE, 158, 52, 36, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX    "Full screen hides the taskbar", IDC_OPT_HIDETASKBAR, 4, 68, 140, 10, WS_GROUP | WS_TABSTOP
+    PUSHBUTTON      "Reset All...", IDC_OPT_RESET, 4, 82, 56, 13
     DEFPUSHBUTTON   "OK", IDOK, 148, 4, 46, 13
     PUSHBUTTON      "Cancel", IDCANCEL, 148, 19, 46, 13
 END

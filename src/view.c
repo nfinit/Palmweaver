@@ -1398,6 +1398,29 @@ int View_SetWrap(int wrap)
     return Remake(wrap, V.sbOn);
 }
 
+/*
+ * A new font: a new control, made with it (Remake), so the text wraps,
+ * the line height and the gutter's digit width all come from the font in
+ * one go (0.3 sent WM_SETFONT and caught the gutter up on a timer). The
+ * caller owns the font and may delete the old one after this returns.
+ */
+int View_SetFont(HFONT font)
+{
+    int ok;
+
+    if (!font) return 0;
+    V.font = font;
+    if (!V.hwnd) return 1;
+    ok = Remake(V.wrap, V.sbOn);
+    if (V.gutterOn) V.gutterW = GutterWidthFor(Doc_LineCount(V.doc));
+    Place();
+    V.gCount = -1;
+    V.sbPos = -1;
+    if (V.gutter) InvalidateRect(V.gutter, NULL, TRUE);
+    SyncSides();
+    return ok;
+}
+
 int View_SetScrollbars(int on)
 {
     int ok = 1;

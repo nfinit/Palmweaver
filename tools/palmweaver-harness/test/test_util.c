@@ -69,6 +69,34 @@ void suite_util(void)
     CHECK_EQ_INT(Pw_CountChar(L"abc", 3, L'\n'), 0);
     CHECK_EQ_INT(Pw_CountChar(L"\n", 0, L'\n'), 0);
 
+    /* Pw_StepInList / Pw_IndexInList: font sizes. */
+    {
+        static const int sizes[] = { 8, 9, 10, 12, 14, 16, 24 };
+        int n = 7;
+        CHECK_EQ_INT(Pw_StepInList(sizes, n, 14, 1), 16);
+        CHECK_EQ_INT(Pw_StepInList(sizes, n, 14, -1), 12);
+        CHECK_EQ_INT(Pw_StepInList(sizes, n, 8, 1), 9);
+        CHECK_EQ_INT(Pw_StepInList(sizes, n, 8, -1), 8);     /* smallest */
+        CHECK_EQ_INT(Pw_StepInList(sizes, n, 24, 1), 24);    /* largest */
+        CHECK_EQ_INT(Pw_StepInList(sizes, n, 24, -1), 16);
+        CHECK_EQ_INT(Pw_StepInList(sizes, n, 11, 1), 12);    /* not in the list */
+        CHECK_EQ_INT(Pw_StepInList(sizes, n, 11, -1), 10);
+        CHECK_EQ_INT(Pw_StepInList(sizes, n, 3, -1), 3);     /* below it all */
+        CHECK_EQ_INT(Pw_StepInList(sizes, n, 3, 1), 8);
+        CHECK_EQ_INT(Pw_StepInList(sizes, n, 99, 1), 99);    /* above it all */
+        CHECK_EQ_INT(Pw_StepInList(sizes, n, 99, -1), 24);
+        CHECK_EQ_INT(Pw_StepInList(sizes, n, 14, 0), 14);
+        CHECK_EQ_INT(Pw_StepInList(sizes, 0, 14, 1), 14);
+        CHECK_EQ_INT(Pw_StepInList(NULL, n, 14, 1), 14);
+        CHECK_EQ_INT(Pw_StepInList(sizes, 1, 14, -1), 8);
+        CHECK_EQ_INT(Pw_IndexInList(sizes, n, 8), 0);
+        CHECK_EQ_INT(Pw_IndexInList(sizes, n, 24), 6);
+        CHECK_EQ_INT(Pw_IndexInList(sizes, n, 14), 4);
+        CHECK_EQ_INT(Pw_IndexInList(sizes, n, 11), -1);
+        CHECK_EQ_INT(Pw_IndexInList(sizes, 6, 24), -1);
+        CHECK_EQ_INT(Pw_IndexInList(NULL, n, 8), -1);
+    }
+
     /* Allocation guards */
     CHECK(Pw_AllocChars(0) == NULL);
     CHECK(Pw_AllocChars(-1) == NULL);

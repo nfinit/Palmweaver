@@ -56,4 +56,13 @@ int Pw_ParseInt(const wchar_t *s, int minVal, int maxVal, int *out);
  * or 0 if dstChars is too small (dst is then set to ""). */
 int Pw_FormatInt(int value, wchar_t *dst, int dstChars);
 
+/* Steps through a list of n values sorted ascending (font sizes): the
+ * first value greater than `value` (dir > 0) or the last one smaller
+ * (dir < 0). `value` need not be in the list. Returns `value` itself when
+ * there is nothing further that way (or n < 1, or dir == 0). */
+int Pw_StepInList(const int *list, int n, int value, int dir);
+
+/* Index of value in list[0..n), or -1. */
+int Pw_IndexInList(const int *list, int n, int value);
+
 #endif /* PWUTIL_H */
