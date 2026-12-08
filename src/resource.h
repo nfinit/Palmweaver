@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.63"
+#define PALMWEAVER_VERSION      L"0.4.0.64"
 
 /*
  * Debug menu (timing readout, slice sizes, redraw freeze): development
@@ -92,6 +92,7 @@
 #define IDD_REPLACE             111
 #define IDD_GOTO                112
 #define IDD_OPTIONS             113
+#define IDD_ABOUT               114
 
 #define IDC_FIND_TEXT           1101
 #define IDC_REPLACE_TEXT        1102
@@ -134,6 +135,11 @@
 #define IDC_OPT_QNPATH          1172   /* Note path: */
 #define IDC_OPT_QNLABEL1        1180
 #define IDC_OPT_QNLABEL2        1181
+
+/* About Palmweaver (filled in by main.c). */
+#define IDC_ABOUT_TITLE         1190   /* the name, set in bold */
+#define IDC_ABOUT_VERSION       1191
+#define IDC_ABOUT_BUILD         1192   /* the processor, and "debug tools" */
 
 /* Debug menu (PW_DEBUG_TOOLS builds only). */
 #define IDM_DEBUG_TIMING        501

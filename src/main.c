@@ -2046,14 +2046,90 @@ static void ListVolumes(void)
 }
 #endif
 
+/* The processor the program was built for, for About's Build line
+ * (2089's test; x86em defines _WIN32_WCE_EMULATION). */
+#if defined(_WIN32_WCE_EMULATION)
+#define ABOUT_CPU L"x86 emulator"
+#elif defined(SH3) || defined(_SH3_)
+#define ABOUT_CPU L"SH3"
+#elif defined(SH4) || defined(_SH4_)
+#define ABOUT_CPU L"SH4"
+#elif defined(MIPS) || defined(_MIPS_)
+#define ABOUT_CPU L"MIPS"
+#elif defined(ARM) || defined(_ARM_)
+#define ABOUT_CPU L"ARM"
+#elif defined(x86) || defined(_X86_)
+#define ABOUT_CPU L"x86"
+#else
+#define ABOUT_CPU L"Windows CE"
+#endif
+
+static HFONT g_aboutFont;   /* About's name: 12-point bold Tahoma */
+
+/*
+ * About Palmweaver (IDD_ABOUT): the layout is the resource's; the
+ * version and build lines and the name's font are set here. The font is
+ * made outright: 2089 found one copied from the dialog's font didn't
+ * take on CE.
+ */
+static BOOL CALLBACK AboutProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
+    static const LOGFONTW zero;
+    LOGFONTW lf;
+    RECT o, d;
+    HDC dc;
+
+    (void)lp;
+    switch (msg) {
+    case WM_INITDIALOG:
+        GetWindowRect(A.main, &o);
+        GetWindowRect(dlg, &d);
+        MoveWindow(dlg, o.left + ((o.right - o.left) - (d.right - d.left)) / 2,
+                   o.top + ((o.bottom - o.top) - (d.bottom - d.top)) / 2,
+                   d.right - d.left, d.bottom - d.top, FALSE);
+        SetDlgItemTextW(dlg, IDC_ABOUT_VERSION, PALMWEAVER_VERSION);
+        SetDlgItemTextW(dlg, IDC_ABOUT_BUILD, ABOUT_CPU ABOUT_DEBUG);
+        lf = zero;
+        dc = GetDC(dlg);
+        lf.lfHeight = dc ? -(12 * GetDeviceCaps(dc, LOGPIXELSY) / 72) : -16;
+        if (dc) ReleaseDC(dlg, dc);
+        lf.lfWeight = FW_BOLD;
+        lf.lfCharSet = DEFAULT_CHARSET;
+        Pw_StrCopy(lf.lfFaceName, LF_FACESIZE, L"Tahoma");
+        g_aboutFont = CreateFontIndirectW(&lf);
+        if (g_aboutFont) {
+            SendMessageW(GetDlgItem(dlg, IDC_ABOUT_TITLE), WM_SETFONT, (WPARAM)g_aboutFont, TRUE);
+        }
+        return TRUE;
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL) {
+            EndDialog(dlg, 0);
+            return TRUE;
+        }
+        break;
+    case WM_CLOSE:
+        EndDialog(dlg, 0);
+        return TRUE;
+    case WM_DESTROY:
+        if (g_aboutFont) {
+            DeleteObject(g_aboutFont);
+            g_aboutFont = NULL;
+        }
+        break;
+    }
+    return FALSE;
+}
+
+/* Help > About Palmweaver. Without the dialog (out of memory), the old
+ * message box says the same in brief. */
 static void ShowAbout(void)
 {
-    MessageBoxW(A.main,
-        L"Palmweaver " PALMWEAVER_VERSION ABOUT_DEBUG L"\n\n"
-        L"A text editor for Windows CE.\n\n"
-        L"0.4 preview: a rewrite in progress. Open, edit, undo and save "
-        L"are new; most 0.3 features return in later builds.",
-        L"About Palmweaver", MB_OK | MB_ICONINFORMATION);
+    if (DialogBoxParamW(g_hInst, MAKEINTRESOURCEW(IDD_ABOUT), A.main,
+                        (DLGPROC)AboutProc, 0) == -1) {
+        MessageBoxW(A.main, L"Palmweaver " PALMWEAVER_VERSION L"\n" ABOUT_CPU ABOUT_DEBUG,
+                    L"About Palmweaver", MB_OK | MB_ICONINFORMATION);
+    }
+    View_Focus();
 }
 
 static void Command(int id)

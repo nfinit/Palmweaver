@@ -118,3 +118,7 @@ workable, but still slower than it should be and also may have some unexpected
 behaviors, especially in undo/redo flows. It's expected that large file mode
 will see a considerably larger amount of refactoring, optimization and further
 testing over future releases. 
+
+## License
+
+MIT; see [LICENSE](LICENSE).
