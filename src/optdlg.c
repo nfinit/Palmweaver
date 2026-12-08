@@ -179,6 +179,8 @@ static int Accept(HWND dlg)
     O.o->colLimit = colLimit;
     O.o->hideTaskbar = Checked(dlg, IDC_OPT_HIDETASKBAR);
     O.o->fixedOnly = Checked(dlg, IDC_OPT_FIXEDONLY);
+    O.o->newlineMode = Checked(dlg, IDC_OPT_NLCRLF) ? OPT_NL_CRLF :
+                       Checked(dlg, IDC_OPT_NLLF) ? OPT_NL_LF : OPT_NL_AUTO;
     ChosenFace(dlg, O.o->fontFace);
     i = (int)SendMessageW(GetDlgItem(dlg, IDC_OPT_FONTSIZE), CB_GETCURSEL, 0, 0);
     if (i >= 0 && i < O.o->nSizes) O.o->fontSize = O.o->sizes[i];
@@ -207,6 +209,9 @@ static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         SetNumber(dlg, IDC_OPT_COLUMNS, O.o->colLimit);
         SendMessageW(GetDlgItem(dlg, IDC_OPT_HIDETASKBAR), BM_SETCHECK,
                      O.o->hideTaskbar ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(GetDlgItem(dlg, O.o->newlineMode == OPT_NL_CRLF ? IDC_OPT_NLCRLF :
+                                     O.o->newlineMode == OPT_NL_LF ? IDC_OPT_NLLF : IDC_OPT_NLAUTO),
+                     BM_SETCHECK, BST_CHECKED, 0);
         SyncTabWidth(dlg);
         FillFonts(dlg);
         SetFocus(GetDlgItem(dlg, O.o->useTabs ? IDC_OPT_TABS : IDC_OPT_SPACES));

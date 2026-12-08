@@ -607,6 +607,11 @@ void Hist_MarkSaved(PwHistory *h)
     h->savedAt = h->undoCount;
 }
 
+void Hist_MarkUnsaved(PwHistory *h)
+{
+    h->savedAt = -1;   /* no undo position matches the file */
+}
+
 int Hist_IsDirty(const PwHistory *h)
 {
     return h->savedAt != h->undoCount;

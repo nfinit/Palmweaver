@@ -73,6 +73,7 @@ static struct {
     wchar_t path[MAX_PATH];   /* "" = untitled */
     int encoding;             /* PW_ENC_* to save with */
     int newline;              /* PW_NL_* to save with */
+    int newlineMode;          /* Options > Line endings: OPT_NL_* */
     int wrap;                 /* saved settings: see g_settings */
     int showStatus;
     int lineNums;
@@ -149,6 +150,7 @@ static const PwSetting g_settings[] = {
     { L"UseTabs",       PW_SET_BOOL, 1, 0, 1, &A.useTabs,    NULL, 0, NULL },
     { L"TabSize",       PW_SET_INT,  4, 1, 8, &A.tabSize,    NULL, 0, NULL },
     { L"ColumnLimit",   PW_SET_INT, 80, 20, 200, &A.colLimit, NULL, 0, NULL },
+    { L"NewlineMode",   PW_SET_INT,  OPT_NL_AUTO, OPT_NL_AUTO, OPT_NL_LF, &A.newlineMode, NULL, 0, NULL },
     { L"LastDir",       PW_SET_STR,  0, 0, 0, NULL, A.lastDir, MAX_PATH, NULL },
 };
 #define SETTINGS_COUNT ((int)(sizeof(g_settings) / sizeof(g_settings[0])))
@@ -573,6 +575,45 @@ static int PromptSave(void)
     return 1;
 }
 
+/* Line endings (optdlg.h): what Options forces (PW_NL_*), 0 for Auto... */
+static int ForcedNewline(void)
+{
+    if (A.newlineMode == OPT_NL_CRLF) return PW_NL_CRLF;
+    if (A.newlineMode == OPT_NL_LF) return PW_NL_LF;
+    return 0;
+}
+
+/* ...and what a new document gets: CRLF unless LF is forced. */
+static int NewFileNewline(void)
+{
+    return A.newlineMode == OPT_NL_LF ? PW_NL_LF : PW_NL_CRLF;
+}
+
+/*
+ * File > Line Endings, or Options forcing a style while a file is open.
+ * The text doesn't change (the document holds bare LFs), but what Save
+ * writes does, so a document with a file is now changed (Hist_MarkUnsaved).
+ * Not an undo step.
+ */
+static void SetNewline(int nl)
+{
+    wchar_t m[64];
+
+    if (nl == A.newline) {
+        Pw_StrCopy(m, 64, L"Already ");
+        Pw_StrAppend(m, 64, NewlineName(nl));
+        SetMsg(m);
+        return;
+    }
+    A.newline = nl;
+    if (A.path[0]) Hist_MarkUnsaved(&A.hist);   /* untitled: nothing to differ from */
+    UpdateTitle();
+    Pw_StrCopy(m, 64, L"Will save with ");
+    Pw_StrAppend(m, 64, NewlineName(nl));
+    Pw_StrAppend(m, 64, L" line endings");
+    SetMsg(m);   /* updates the status bar's style too */
+}
+
 static void DoNew(void)
 {
     if (!PromptSave()) return;
@@ -580,7 +621,7 @@ static void DoNew(void)
     Hist_Clear(&A.hist, 1);
     A.path[0] = 0;
     A.encoding = PW_ENC_UTF16LE;   /* decision 2026-11-27 */
-    A.newline = PW_NL_CRLF;
+    A.newline = NewFileNewline();
     ClearMsg();
     View_Reload(0);
     TitleChanged();
@@ -593,7 +634,7 @@ static int OpenPath(const wchar_t *path)
 {
     PwTextInfo info;
     wchar_t m[MSG_CHARS], t[80], took[TOOK_CHARS];
-    int st;
+    int st, converted;
     DWORD t0, tLoad, tView;
 
     SetMsg(L"Opening...");
@@ -607,7 +648,9 @@ static int OpenPath(const wchar_t *path)
     }
     Pw_StrCopy(A.path, MAX_PATH, path);
     A.encoding = info.encoding;
-    A.newline = info.newline;
+    A.newline = ForcedNewline() ? ForcedNewline() : info.newline;
+    /* Converting to a forced style: say so, the file differs from now. */
+    converted = !info.noNewlines && !info.mixed && A.newline != info.newline;
     Hist_Clear(&A.hist, 1);
     tView = GetTickCount();
     View_Reload(0);
@@ -617,7 +660,7 @@ static int OpenPath(const wchar_t *path)
     /* "Opened: \path (1.4 s)"; with something to warn about, the warning
      * takes the path's place: "Opened (1.4 s); mixed line endings..." */
     Took(GetTickCount() - t0, took);
-    if (!info.mixed && !info.badBytes && !A.timing) {
+    if (!info.mixed && !converted && !info.badBytes && !A.timing) {
         SetPathMsg(L"Opened: ", path, took);
         return 1;
     }
@@ -625,7 +668,12 @@ static int OpenPath(const wchar_t *path)
     Pw_StrAppend(m, MSG_CHARS, took);
     if (info.mixed) {
         Pw_StrAppend(m, MSG_CHARS, L"; mixed line endings, will save as ");
+        Pw_StrAppend(m, MSG_CHARS, NewlineName(A.newline));
+    } else if (converted) {   /* "; LF file, will save as CRLF" */
+        Pw_StrAppend(m, MSG_CHARS, L"; ");
         Pw_StrAppend(m, MSG_CHARS, NewlineName(info.newline));
+        Pw_StrAppend(m, MSG_CHARS, L" file, will save as ");
+        Pw_StrAppend(m, MSG_CHARS, NewlineName(A.newline));
     }
     if (info.badBytes) Pw_StrAppend(m, MSG_CHARS, L"; some bytes were not valid text");
     if (A.timing) {
@@ -1015,6 +1063,7 @@ static void DoOptions(void)
     o.sizes = g_fontSizes;
     o.nSizes = FONT_SIZES;
     o.fixedOnly = A.fixedOnly;
+    o.newlineMode = A.newlineMode;
     r = Opt_Show(A.main, g_hInst, &o);
     if (r == OPT_RESET) {
         ResetSettings();
@@ -1057,6 +1106,13 @@ static void DoOptions(void)
             if (oldSize != A.fontSize) SaveSetting(&A.fontSize);
         }
         SayFont(r);
+    }
+    if (o.newlineMode != A.newlineMode) {
+        A.newlineMode = o.newlineMode;
+        SaveSetting(&A.newlineMode);
+        if (ForcedNewline() && ForcedNewline() != A.newline) SetNewline(ForcedNewline());
+        else if (!A.path[0] && !Hist_IsDirty(&A.hist)) A.newline = NewFileNewline();   /* a fresh New */
+        UpdateStatus();
     }
     View_SetTabSpaces(A.useTabs ? 0 : A.tabSize);
 }
@@ -1153,6 +1209,7 @@ static HMENU BuildMenu(void)
     HMENU fontSize = CreatePopupMenu();
     HMENU help = CreatePopupMenu();
     HMENU theme = CreatePopupMenu();
+    HMENU endings = CreatePopupMenu();
 #if PW_DEBUG_TOOLS
     HMENU debug = CreatePopupMenu();
 #endif
@@ -1165,6 +1222,9 @@ static HMENU BuildMenu(void)
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     AppendMenuW(file, MF_STRING, IDM_FILE_SAVE, L"&Save\tCtrl+S");
     AppendMenuW(file, MF_STRING, IDM_FILE_SAVEAS, L"Save &As...");
+    AppendMenuW(endings, MF_STRING, IDM_FILE_NL_CRLF, L"&CRLF (Windows)");
+    AppendMenuW(endings, MF_STRING, IDM_FILE_NL_LF, L"&LF (Unix)");
+    AppendMenuW(file, MF_POPUP, (UINT)endings, L"Line &Endings");
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     AppendMenuW(file, MF_STRING, IDM_FILE_OPTIONS, L"O&ptions...");
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
@@ -1251,6 +1311,8 @@ static void MenuState(void)
     if (!m) return;
     EnableMenuItem(m, IDM_EDIT_UNDO, MF_BYCOMMAND | (Hist_CanUndo(&A.hist) ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(m, IDM_EDIT_REDO, MF_BYCOMMAND | (Hist_CanRedo(&A.hist) ? MF_ENABLED : MF_GRAYED));
+    CheckMenuItem(m, IDM_FILE_NL_CRLF, MF_BYCOMMAND | (A.newline == PW_NL_CRLF ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_FILE_NL_LF, MF_BYCOMMAND | (A.newline == PW_NL_LF ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_WORDWRAP, MF_BYCOMMAND | (A.wrap ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_LINENUMS, MF_BYCOMMAND | (A.lineNums ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_INVERSE, MF_BYCOMMAND | (A.inverse ? MF_CHECKED : MF_UNCHECKED));
@@ -1693,6 +1755,8 @@ static void Command(int id)
     case IDM_FILE_SAVE:   DoSave(); break;
     case IDM_FILE_SAVEAS: DoSaveAs(); break;
     case IDM_FILE_OPTIONS: DoOptions(); break;
+    case IDM_FILE_NL_CRLF: SetNewline(PW_NL_CRLF); break;
+    case IDM_FILE_NL_LF:   SetNewline(PW_NL_LF); break;
     case IDM_FILE_EXIT:   SendMessageW(A.main, WM_CLOSE, 0, 0); return;
 
     case IDM_EDIT_UNDO:
@@ -2000,7 +2064,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     A.sliceCmd = IDM_DEBUG_SLICE_S;  /* = VIEW_TARGET_WRAP */
     A.freeze = 1;                    /* = the view's default */
     A.encoding = PW_ENC_UTF16LE;
-    A.newline = PW_NL_CRLF;
+    A.newline = NewFileNewline();
     A.lastDirty = -1;
     if (Doc_Init(&A.doc) != PW_OK) return 1;
     Hist_Init(&A.hist, HIST_MAX_STEPS, HIST_MAX_BYTES);

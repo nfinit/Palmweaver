@@ -191,6 +191,21 @@ void suite_hist_saved(void)
     Hist_Undo(&h, &d, &s, &e);
     CHECK(Hist_IsDirty(&h));
 
+    /* MarkUnsaved (line endings changed): dirty at every undo position
+     * until the next save. */
+    Hist_Clear(&h, 1);
+    TypeChars(&h, &d, 0, L"q");
+    Hist_MarkSaved(&h);
+    CHECK(!Hist_IsDirty(&h));
+    Hist_MarkUnsaved(&h);
+    CHECK(Hist_IsDirty(&h));
+    Hist_Undo(&h, &d, &s, &e);
+    CHECK(Hist_IsDirty(&h));
+    Hist_Redo(&h, &d, &s, &e);
+    CHECK(Hist_IsDirty(&h));
+    Hist_MarkSaved(&h);
+    CHECK(!Hist_IsDirty(&h));
+
     /* Clear(…, 1) after a load: clean. Clear(…, 0): dirty. */
     Hist_Clear(&h, 1);
     CHECK(!Hist_IsDirty(&h));

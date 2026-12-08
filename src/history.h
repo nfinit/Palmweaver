@@ -110,6 +110,10 @@ void Hist_Seal(PwHistory *h);
 
 /* The document was just saved. */
 void Hist_MarkSaved(PwHistory *h);
+/* The file would now be written differently although the text is the
+ * same (its line endings changed): dirty until the next save, whatever
+ * is undone or redone. */
+void Hist_MarkUnsaved(PwHistory *h);
 /* Document differs from the last saved state. */
 int  Hist_IsDirty(const PwHistory *h);
 
