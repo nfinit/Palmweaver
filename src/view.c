@@ -63,6 +63,9 @@
 #define VIEW_TRACK_SETTLE_MS 300   /* dragging the thumb past the slice: load
                                       once the stylus rests this long */
 #define VIEW_TRACK_TIMER   0x5057  /* timer ID on the EDIT control ('PW') */
+#define VIEW_GUIDE_TIMER   0x5058  /* the indicator's pass, waiting out held keys */
+#define GUIDE_WAIT_MS      50      /* how often a waiting pass looks again */
+#define GUIDE_WAIT_MAX     20      /* looks before it paints anyway (~1 s) */
 #define VIEW_TIMING_MIN_MS 30      /* timing readout: report slower than this */
 
 #define VIEW_GUTTER_ID     1011    /* the gutter's control ID */
@@ -131,6 +134,7 @@ static struct {
     HBITMAP guideBmp;    /* its pattern (kept while the brush lives) */
     HBRUSH guideSolid;   /* the stripe's colour, for the rows (PaintGuide) */
     int guidePending; /* VIEW_GUIDE_MSG is posted: rows to paint gather below */
+    int guideWaits;   /* passes put off for queued keys (GuideDue) */
     int guideAll;     /* ...all visible rows */
     int guideFrom;    /* ...else these control rows, inclusive */
     int guideTo;
@@ -173,6 +177,7 @@ static int Remake(int wrap, int sbOn);
 static void SyncGuide(int force);
 static void PaintGuide(void);
 static void RequestGuide(int from, int to);
+static void GuideDue(void);
 static int MayPaintRows(UINT msg, WPARAM wp);
 static void GuideAfterEdit(void);
 static void AutoWrap(WPARAM ch);
@@ -959,7 +964,12 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     /* The indicator's rows, once per burst of messages (RequestGuide). */
     if (msg == VIEW_GUIDE_MSG) {
-        if (hwnd == V.hwnd) PaintGuide();
+        if (hwnd == V.hwnd) GuideDue();
+        return 0;
+    }
+    if (msg == WM_TIMER && wp == VIEW_GUIDE_TIMER) {
+        KillTimer(hwnd, VIEW_GUIDE_TIMER);
+        if (hwnd == V.hwnd) GuideDue();
         return 0;
     }
 
@@ -1164,7 +1174,7 @@ static HWND MakeEdit(void)
     V.sbPos = V.sbLines = V.sbRows = -1;
     V.gCount = -1;
     if (V.gutter) InvalidateRect(V.gutter, NULL, FALSE);
-    V.guidePending = 0;   /* one posted to an old control died with it */
+    V.guidePending = V.guideWaits = 0;   /* one posted to an old control died with it */
     if (V.guideCol) SyncGuide(1);   /* the font, and so the column's x, may differ */
     return h;
 }
@@ -1329,7 +1339,7 @@ static void DropGuide(void)
     V.guideBmp = NULL;
     V.guideSolid = NULL;
     V.guideX = -1;
-    V.guidePending = 0;   /* a posted paint may die with the old control */
+    V.guidePending = V.guideWaits = 0;   /* a posted paint may die with the old control */
 }
 
 /*
@@ -1403,6 +1413,29 @@ static void PaintGuide(void)
     }
     ShowCaret(V.hwnd);
     ReleaseDC(V.hwnd, dc);
+}
+
+/*
+ * The pass is due: paint, unless key messages are still queued (a held
+ * Backspace or letter repeats faster than the 620LX handles keys). Then
+ * look again on a timer, which comes after input: painting per key
+ * forced a repaint per key (UpdateWindow), where the EDIT alone paints
+ * once the keys run out (owner, 0.4.0.51: Backspace slow with the
+ * indicator on). Still pending meanwhile, so later requests join it.
+ * GUIDE_WAIT_MAX bounds the wait in case the filter misreports.
+ */
+static void GuideDue(void)
+{
+    MSG m;
+
+    if (V.guideWaits < GUIDE_WAIT_MAX &&
+        PeekMessageW(&m, NULL, WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE) &&
+        SetTimer(V.hwnd, VIEW_GUIDE_TIMER, GUIDE_WAIT_MS, NULL)) {
+        V.guideWaits++;
+        return;
+    }
+    V.guideWaits = 0;
+    PaintGuide();
 }
 
 /*
