@@ -1385,6 +1385,14 @@ static void PaintGuide(void)
         if (r.bottom > rc.bottom) r.bottom = rc.bottom;
         FillRect(dc, &r, V.guideSolid);
     }
+    /* Below the last row too, when the pass reaches it: rows deleted
+     * there are cleared with the text background colour, not the brush
+     * (620LX, 0.4.0.47: select all + Backspace left them white). */
+    if (to == last) {
+        r.top = topY + (last - first + 1) * V.lineHeight;
+        r.bottom = rc.bottom;
+        if (r.top < rc.bottom) FillRect(dc, &r, V.guideSolid);
+    }
     ShowCaret(V.hwnd);
     ReleaseDC(V.hwnd, dc);
 }
