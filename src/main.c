@@ -71,6 +71,7 @@ static struct {
     int scrollbars;           /* View > Scrollbars */
     wchar_t fontFace[LF_FACESIZE];   /* the editor font (Options) */
     int fontSize;             /* its cell height in px: one of g_fontSizes */
+    int fixedOnly;            /* Options lists fixed-width fonts only */
     int inverse;              /* View > Inverse Colors */
     int hideTaskbar;          /* full screen hides the taskbar (Options) */
     int taskbarFlag;          /* saved as TaskbarHidden while we hide it */
@@ -111,6 +112,7 @@ static const PwSetting g_settings[] = {
     { L"ShowScrollbars", PW_SET_BOOL, 1, 0, 1, &A.scrollbars, NULL, 0, NULL },
     { L"FontFace",      PW_SET_STR,  0, 0, 0, NULL, A.fontFace, LF_FACESIZE, FONT_DEFAULT_FACE },
     { L"FontSize",      PW_SET_INT, FONT_DEFAULT_SIZE, 8, 24, &A.fontSize, NULL, 0, NULL },
+    { L"FixedFontsOnly", PW_SET_BOOL, 0, 0, 1, &A.fixedOnly, NULL, 0, NULL },
     { L"InverseColors", PW_SET_BOOL, 0, 0, 1, &A.inverse,    NULL, 0, NULL },
     { L"HideTaskbar",   PW_SET_BOOL, 1, 0, 1, &A.hideTaskbar, NULL, 0, NULL },
     /* Not a preference: set while the taskbar is hidden, so a start after
@@ -864,6 +866,7 @@ static void DoOptions(void)
     o.fontSize = A.fontSize;
     o.sizes = g_fontSizes;
     o.nSizes = FONT_SIZES;
+    o.fixedOnly = A.fixedOnly;
     r = Opt_Show(A.main, g_hInst, &o);
     if (r == OPT_RESET) {
         ResetSettings();
@@ -881,6 +884,10 @@ static void DoOptions(void)
     if (o.colLimit != A.colLimit) {
         A.colLimit = o.colLimit;
         SaveSetting(&A.colLimit);
+    }
+    if (o.fixedOnly != A.fixedOnly) {
+        A.fixedOnly = o.fixedOnly;
+        SaveSetting(&A.fixedOnly);
     }
     if (o.hideTaskbar != A.hideTaskbar) {
         A.hideTaskbar = o.hideTaskbar;

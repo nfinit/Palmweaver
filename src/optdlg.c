@@ -21,6 +21,9 @@
 #ifndef SYMBOL_CHARSET
 #define SYMBOL_CHARSET     2        /* LOGFONT lfCharSet of symbol fonts */
 #endif
+#ifndef TMPF_FIXED_PITCH
+#define TMPF_FIXED_PITCH   0x01     /* tmPitchAndFamily: SET means VARIABLE pitch */
+#endif
 #ifndef CB_FINDSTRINGEXACT
 #define CB_FINDSTRINGEXACT 0x0158   /* combo box: find an item by its text */
 #endif
@@ -31,6 +34,8 @@ static struct {
     HWND owner;
     PwOptions *o;
 } O;
+
+static int Checked(HWND dlg, int id);
 
 static void CenterOnOwner(HWND dlg)
 {
@@ -45,36 +50,74 @@ static void CenterOnOwner(HWND dlg)
                o.top + (o.bottom - o.top - h) / 2, w, h, FALSE);
 }
 
+typedef struct FaceList {
+    HWND box;
+    int fixedOnly;
+} FaceList;
+
 /* EnumFontFamiliesW: each family once, symbol fonts (Wingdings...) left
- * out: they can't show text. */
+ * out: they can't show text. With "fixed-width only", proportional ones
+ * are left out too: TMPF_FIXED_PITCH set means variable pitch (its name
+ * says the opposite; it is the documented test). */
 static int CALLBACK AddFace(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM lp)
 {
-    HWND box = (HWND)lp;
+    FaceList *fl = (FaceList *)lp;
+    HWND box = fl->box;
 
-    (void)tm;
     (void)type;
     if (lf->lfCharSet == SYMBOL_CHARSET || lf->lfFaceName[0] == L'@') return 1;
+    if (fl->fixedOnly && (tm->tmPitchAndFamily & TMPF_FIXED_PITCH)) return 1;
     if (SendMessageW(box, CB_FINDSTRINGEXACT, (WPARAM)-1, (LPARAM)lf->lfFaceName) == CB_ERR) {
         SendMessageW(box, CB_ADDSTRING, 0, (LPARAM)lf->lfFaceName);
     }
     return 1;
 }
 
+/*
+ * (Re)fill the font list, keeping `keep` selected. It stays in the list
+ * even when the filter would leave it out (or listing failed), so
+ * ticking "fixed-width only" never changes the font by itself.
+ */
+static void FillFaces(HWND dlg, const wchar_t *keep)
+{
+    HWND face = GetDlgItem(dlg, IDC_OPT_FONTFACE);
+    HDC dc = GetDC(dlg);
+    FaceList fl;
+    int sel;
+
+    SendMessageW(face, CB_RESETCONTENT, 0, 0);
+    fl.box = face;
+    fl.fixedOnly = Checked(dlg, IDC_OPT_FIXEDONLY);
+    if (dc) {
+        EnumFontFamiliesW(dc, NULL, (FONTENUMPROC)AddFace, (LPARAM)&fl);
+        ReleaseDC(dlg, dc);
+    }
+    sel = (int)SendMessageW(face, CB_FINDSTRINGEXACT, (WPARAM)-1, (LPARAM)keep);
+    if (sel == CB_ERR) sel = (int)SendMessageW(face, CB_ADDSTRING, 0, (LPARAM)keep);
+    SendMessageW(face, CB_SETCURSEL, (WPARAM)sel, 0);
+}
+
+/* The face chosen in the list now, into out (LF_FACESIZE chars); out is
+ * left alone if nothing is chosen. */
+static void ChosenFace(HWND dlg, wchar_t *out)
+{
+    HWND face = GetDlgItem(dlg, IDC_OPT_FONTFACE);
+    int i = (int)SendMessageW(face, CB_GETCURSEL, 0, 0);
+
+    if (i != CB_ERR && SendMessageW(face, CB_GETLBTEXTLEN, (WPARAM)i, 0) < LF_FACESIZE) {
+        SendMessageW(face, CB_GETLBTEXT, (WPARAM)i, (LPARAM)out);
+    }
+}
+
 static void FillFonts(HWND dlg)
 {
-    HWND face = GetDlgItem(dlg, IDC_OPT_FONTFACE), size = GetDlgItem(dlg, IDC_OPT_FONTSIZE);
-    HDC dc = GetDC(dlg);
+    HWND size = GetDlgItem(dlg, IDC_OPT_FONTSIZE);
     wchar_t t[12];
     int i, sel;
 
-    if (dc) {
-        EnumFontFamiliesW(dc, NULL, (FONTENUMPROC)AddFace, (LPARAM)face);
-        ReleaseDC(dlg, dc);
-    }
-    /* The current face is always there to keep, even if the list failed. */
-    sel = (int)SendMessageW(face, CB_FINDSTRINGEXACT, (WPARAM)-1, (LPARAM)O.o->fontFace);
-    if (sel == CB_ERR) sel = (int)SendMessageW(face, CB_ADDSTRING, 0, (LPARAM)O.o->fontFace);
-    SendMessageW(face, CB_SETCURSEL, (WPARAM)sel, 0);
+    SendMessageW(GetDlgItem(dlg, IDC_OPT_FIXEDONLY), BM_SETCHECK,
+                 O.o->fixedOnly ? BST_CHECKED : BST_UNCHECKED, 0);
+    FillFaces(dlg, O.o->fontFace);
 
     for (i = 0; i < O.o->nSizes; i++) {
         Pw_FormatInt(O.o->sizes[i], t, 12);
@@ -135,11 +178,8 @@ static int Accept(HWND dlg)
     O.o->tabSize = tabSize;
     O.o->colLimit = colLimit;
     O.o->hideTaskbar = Checked(dlg, IDC_OPT_HIDETASKBAR);
-    i = (int)SendMessageW(GetDlgItem(dlg, IDC_OPT_FONTFACE), CB_GETCURSEL, 0, 0);
-    if (i != CB_ERR &&
-        SendMessageW(GetDlgItem(dlg, IDC_OPT_FONTFACE), CB_GETLBTEXTLEN, (WPARAM)i, 0) < LF_FACESIZE) {
-        SendMessageW(GetDlgItem(dlg, IDC_OPT_FONTFACE), CB_GETLBTEXT, (WPARAM)i, (LPARAM)O.o->fontFace);
-    }
+    O.o->fixedOnly = Checked(dlg, IDC_OPT_FIXEDONLY);
+    ChosenFace(dlg, O.o->fontFace);
     i = (int)SendMessageW(GetDlgItem(dlg, IDC_OPT_FONTSIZE), CB_GETCURSEL, 0, 0);
     if (i >= 0 && i < O.o->nSizes) O.o->fontSize = O.o->sizes[i];
     return 1;
@@ -177,6 +217,14 @@ static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         case IDC_OPT_SPACES:
             SyncTabWidth(dlg);
             return TRUE;
+        case IDC_OPT_FIXEDONLY: {
+            wchar_t keep[LF_FACESIZE];
+
+            keep[0] = 0;
+            ChosenFace(dlg, keep);
+            FillFaces(dlg, keep[0] ? keep : O.o->fontFace);
+            return TRUE;
+        }
         case IDC_OPT_RESET:
             if (ConfirmReset(dlg)) EndDialog(dlg, OPT_RESET);
             return TRUE;

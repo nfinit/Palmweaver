@@ -27,6 +27,7 @@ typedef struct PwOptions {
     int fontSize;   /* its size: one of sizes[] */
     const int *sizes;   /* in: the sizes to offer, ascending */
     int nSizes;
+    int fixedOnly;  /* the font list shows fixed-width families only */
 } PwOptions;
 
 #define OPT_CANCEL 0   /* nothing changed */

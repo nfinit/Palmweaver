@@ -53,9 +53,10 @@ BEGIN
     PUSHBUTTON      "Cancel", IDCANCEL, 98, 19, 48, 13
 END
 
-/* Options: settings without a menu item. Labels follow 0.3 ("Indent:
+/* Options: settings without a menu item. Reset All sits under Cancel to
+ * keep the window short on a 240-line screen. Labels follow 0.3 ("Indent:
  * Tabs / Spaces"). The width box is greyed while Tabs is chosen (optdlg.c). Reset All asks first, then closes. */
-IDD_OPTIONS DIALOG 0, 0, 198, 98
+IDD_OPTIONS DIALOG 0, 0, 198, 95
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Options"
 FONT 8, "Tahoma"
@@ -72,8 +73,9 @@ BEGIN
     LTEXT           "Font:", -1, 4, 54, 56, 8
     COMBOBOX        IDC_OPT_FONTFACE, 62, 52, 92, 80, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP | WS_GROUP
     COMBOBOX        IDC_OPT_FONTSIZE, 158, 52, 36, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    AUTOCHECKBOX    "Full screen hides the taskbar", IDC_OPT_HIDETASKBAR, 4, 68, 140, 10, WS_GROUP | WS_TABSTOP
-    PUSHBUTTON      "Reset All...", IDC_OPT_RESET, 4, 82, 56, 13
+    AUTOCHECKBOX    "Fixed-width fonts only", IDC_OPT_FIXEDONLY, 62, 67, 110, 10, WS_GROUP | WS_TABSTOP
+    AUTOCHECKBOX    "Hide taskbar in full screen", IDC_OPT_HIDETASKBAR, 4, 81, 140, 10, WS_GROUP | WS_TABSTOP
     DEFPUSHBUTTON   "OK", IDOK, 148, 4, 46, 13
     PUSHBUTTON      "Cancel", IDCANCEL, 148, 19, 46, 13
+    PUSHBUTTON      "Reset All...", IDC_OPT_RESET, 148, 34, 46, 13
 END
