@@ -1338,8 +1338,16 @@ static void PaintGuide(void)
     int first, last, from, to, row, idx, len, topY, endX;
     LRESULT pos;
 
+    if (V.guideX < 0 || !V.guideSolid || !V.hwnd || V.lineHeight <= 0) {
+        V.guidePending = 0;
+        return;
+    }
+    /* A big edit (select all, Backspace) invalidates rather than draws:
+     * let that WM_PAINT happen first, or it wipes the stripe just drawn
+     * (brief gaps, owner 620LX 0.4.0.46). Still "pending" meanwhile, so
+     * its request only joins this pass (as all rows). */
+    UpdateWindow(V.hwnd);
     V.guidePending = 0;
-    if (V.guideX < 0 || !V.guideSolid || !V.hwnd || V.lineHeight <= 0) return;
     GetClientRect(V.hwnd, &rc);
     first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
     last = first + (rc.bottom + V.lineHeight - 1) / V.lineHeight - 1;
