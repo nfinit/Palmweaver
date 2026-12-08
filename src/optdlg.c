@@ -1,12 +1,16 @@
 /*
  * optdlg.c - The Options window. See optdlg.h.
  *
- * Controls are driven with GetDlgItem + plain messages (BM_*, EM_*,
- * Get/SetWindowTextW, EnableWindow), as finddlg.c does.
+ * Controls are driven with GetDlgItem + plain messages (BM_*, EM_*, CB_*,
+ * TCM_*, Get/SetWindowTextW), as finddlg.c does. The pages are one
+ * dialog: the tab strip shows one page's controls and hides the others'
+ * (ShowPage, by the ID blocks in resource.h).
  */
 #include <windows.h>
+#include <commctrl.h>
 #include "optdlg.h"
 #include "pwutil.h"
+#include "quicknote.h"
 #include "resource.h"
 
 #ifndef BST_UNCHECKED
@@ -29,6 +33,10 @@
 #endif
 
 #define NUM_CHARS 16   /* number boxes: 3 digits fit; room for junk to refuse */
+#define OPT_PAGES 3    /* Editor, Display, Quick Note (IDC_OPT_PAGE0 blocks) */
+#define QN_TEXT_CHARS (MAX_PATH + 40)   /* "Folder: " + a folder path */
+
+static const wchar_t *const g_pageNames[OPT_PAGES] = { L"Editor", L"Display", L"Quick Note" };
 
 static struct {
     HWND owner;
@@ -36,6 +44,7 @@ static struct {
 } O;
 
 static int Checked(HWND dlg, int id);
+static void ShowPage(HWND dlg, int page);
 
 static void CenterOnOwner(HWND dlg)
 {
@@ -127,6 +136,112 @@ static void FillFonts(HWND dlg)
     if (sel >= 0) SendMessageW(size, CB_SETCURSEL, (WPARAM)sel, 0);
 }
 
+/* The page a control is on (by its ID), or -1 for one on every page. */
+static int PageOf(int id)
+{
+    if (id < IDC_OPT_PAGE0 || id >= IDC_OPT_PAGE0 + OPT_PAGES * OPT_PAGE_IDS) return -1;
+    return (id - IDC_OPT_PAGE0) / OPT_PAGE_IDS;
+}
+
+/* Show page `page`'s controls, hide the others', and select its tab. */
+static void ShowPage(HWND dlg, int page)
+{
+    HWND c;
+    int p;
+
+    for (c = GetWindow(dlg, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+        p = PageOf(GetDlgCtrlID(c));
+        if (p >= 0) ShowWindow(c, p == page ? SW_SHOW : SW_HIDE);
+    }
+    SendMessageW(GetDlgItem(dlg, IDC_OPT_PAGES), TCM_SETCURSEL, (WPARAM)page, 0);
+}
+
+static void AddPages(HWND dlg)
+{
+    HWND tabs = GetDlgItem(dlg, IDC_OPT_PAGES);
+    TCITEMW t;
+    int i;
+
+    for (i = 0; i < OPT_PAGES; i++) {
+        t.mask = TCIF_TEXT;   /* only pszText is read */
+        t.pszText = (wchar_t *)g_pageNames[i];
+        SendMessageW(tabs, TCM_INSERTITEMW, (WPARAM)i, (LPARAM)&t);
+    }
+}
+
+/* ---- Quick Note page -------------------------------------------------- */
+
+/* The choice shown in the list: a card index, OPT_QN_DEVICE or _MISSING. */
+static int ShownPlace(HWND dlg)
+{
+    HWND box = GetDlgItem(dlg, IDC_OPT_QNPLACE);
+    int i = (int)SendMessageW(box, CB_GETCURSEL, 0, 0);
+
+    if (i == CB_ERR) return OPT_QN_DEVICE;
+    return (int)SendMessageW(box, CB_GETITEMDATA, (WPARAM)i, 0);
+}
+
+/* Under the list: the folder the choice shown means. */
+static void ShowQnFolder(HWND dlg)
+{
+    HWND box = GetDlgItem(dlg, IDC_OPT_QNPLACE);
+    wchar_t t[QN_TEXT_CHARS], name[MAX_PATH], folder[MAX_PATH];
+    int i = (int)SendMessageW(box, CB_GETCURSEL, 0, 0);
+    int place = ShownPlace(dlg);
+
+    folder[0] = 0;
+    if (place >= 0 && i != CB_ERR &&
+        SendMessageW(box, CB_GETLBTEXTLEN, (WPARAM)i, 0) < MAX_PATH) {
+        SendMessageW(box, CB_GETLBTEXT, (WPARAM)i, (LPARAM)name);
+        QNote_Folder(name, folder, MAX_PATH);   /* "" if it doesn't fit */
+    }
+    if (!folder[0]) Pw_StrCopy(folder, MAX_PATH, QNOTE_DEVICE_FOLDER);
+    Pw_StrCopy(t, QN_TEXT_CHARS, place == OPT_QN_MISSING ? L"Until it is back: " : L"Folder: ");
+    Pw_StrAppend(t, QN_TEXT_CHARS, folder);
+    SetWindowTextW(GetDlgItem(dlg, IDC_OPT_QNFOLDER), t);
+}
+
+static void AddPlace(HWND box, const wchar_t *text, int place)
+{
+    int i = (int)SendMessageW(box, CB_ADDSTRING, 0, (LPARAM)text);
+
+    if (i == CB_ERR || i == CB_ERRSPACE) return;
+    SendMessageW(box, CB_SETITEMDATA, (WPARAM)i, (LPARAM)place);
+    if (place == O.o->qnPlace) SendMessageW(box, CB_SETCURSEL, (WPARAM)i, 0);
+}
+
+/* Device memory, the cards that are in, and the chosen card if it isn't. */
+static void FillPlaces(HWND dlg)
+{
+    HWND box = GetDlgItem(dlg, IDC_OPT_QNPLACE);
+    int i;
+
+    AddPlace(box, L"Device memory", OPT_QN_DEVICE);
+    for (i = 0; i < O.o->nCards && i < OPT_MAX_CARDS; i++) {
+        if (O.o->cards[i] && O.o->cards[i][0]) AddPlace(box, O.o->cards[i], i);
+    }
+    if (O.o->qnPlace == OPT_QN_MISSING) AddPlace(box, L"Chosen card (not in)", OPT_QN_MISSING);
+    if (SendMessageW(box, CB_GETCURSEL, 0, 0) == CB_ERR) SendMessageW(box, CB_SETCURSEL, 0, 0);
+    ShowQnFolder(dlg);
+}
+
+/* The choice into O.o: qnPlace, and qnCard for a card (from the list's
+ * own copy of its name). 0 if a card's name is too long (can't be). */
+static int TakePlace(HWND dlg)
+{
+    HWND box = GetDlgItem(dlg, IDC_OPT_QNPLACE);
+    int i = (int)SendMessageW(box, CB_GETCURSEL, 0, 0);
+    int place = ShownPlace(dlg);
+
+    O.o->qnCard[0] = 0;
+    if (place >= 0) {
+        if (i == CB_ERR || SendMessageW(box, CB_GETLBTEXTLEN, (WPARAM)i, 0) >= MAX_PATH) return 0;
+        SendMessageW(box, CB_GETLBTEXT, (WPARAM)i, (LPARAM)O.o->qnCard);
+    }
+    O.o->qnPlace = place;
+    return 1;
+}
+
 static int Checked(HWND dlg, int id)
 {
     return SendMessageW(GetDlgItem(dlg, id), BM_GETCHECK, 0, 0) == BST_CHECKED;
@@ -154,6 +269,7 @@ static int ReadNumber(HWND dlg, int id, int lo, int hi, const wchar_t *what, int
     GetWindowTextW(box, t, NUM_CHARS);
     if (Pw_ParseInt(t, lo, hi, out) == PW_OK) return 1;
     wsprintfW(m, L"%s must be a number from %d to %d.", what, lo, hi);
+    ShowPage(dlg, PageOf(id));   /* the box may be on another page */
     MessageBoxW(dlg, m, L"Options", MB_OK | MB_ICONEXCLAMATION);
     SetFocus(box);
     SendMessageW(box, EM_SETSEL, 0, -1);
@@ -168,6 +284,7 @@ static int Accept(HWND dlg)
 
     if (!ReadNumber(dlg, IDC_OPT_TABSIZE, 1, 8, L"Tab width", &tabSize)) return 0;
     if (!ReadNumber(dlg, IDC_OPT_COLUMNS, 20, 200, L"Reflow width", &colLimit)) return 0;
+    if (!TakePlace(dlg)) return 0;
     O.o->useTabs = useTabs;
     O.o->tabSize = tabSize;
     O.o->colLimit = colLimit;
@@ -193,10 +310,10 @@ static int ConfirmReset(HWND dlg)
 
 static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
-    (void)lp;
     switch (msg) {
     case WM_INITDIALOG:
         CenterOnOwner(dlg);
+        AddPages(dlg);
         SendMessageW(GetDlgItem(dlg, O.o->useTabs ? IDC_OPT_TABS : IDC_OPT_SPACES),
                      BM_SETCHECK, BST_CHECKED, 0);
         SetNumber(dlg, IDC_OPT_TABSIZE, O.o->tabSize);
@@ -207,10 +324,21 @@ static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                                      O.o->newlineMode == OPT_NL_LF ? IDC_OPT_NLLF : IDC_OPT_NLAUTO),
                      BM_SETCHECK, BST_CHECKED, 0);
         FillFonts(dlg);
+        FillPlaces(dlg);
+        ShowPage(dlg, 0);
         SetFocus(GetDlgItem(dlg, O.o->useTabs ? IDC_OPT_TABS : IDC_OPT_SPACES));
         return FALSE;   /* focus set above */
+    case WM_NOTIFY:
+        if (((NMHDR *)lp)->idFrom == IDC_OPT_PAGES && ((NMHDR *)lp)->code == TCN_SELCHANGE) {
+            ShowPage(dlg, (int)SendMessageW(GetDlgItem(dlg, IDC_OPT_PAGES), TCM_GETCURSEL, 0, 0));
+            return TRUE;
+        }
+        break;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
+        case IDC_OPT_QNPLACE:
+            if (HIWORD(wp) == CBN_SELCHANGE) ShowQnFolder(dlg);
+            return TRUE;
         case IDC_OPT_FIXEDONLY: {
             wchar_t keep[LF_FACESIZE];
 

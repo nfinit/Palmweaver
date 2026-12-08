@@ -26,6 +26,21 @@ typedef struct {
 } QnPlace;
 
 /*
+ * The root's cards now, into vols (QN_MAX_CARDS of them). Names and IDs
+ * point into static storage: good until the next Qn_ call. A card's id
+ * is "" without a Notes folder or a valid marker. Returns the count.
+ */
+int Qn_ListCards(QNoteVolume *vols);
+
+/*
+ * Make card `name` (a root folder) the place for notes: its Notes folder
+ * is made if missing, and given a marker if it has none (an existing
+ * marker's ID is kept). The ID into id (QNOTE_ID_CAP chars), to store as
+ * QuickNoteCard. 1 on success; 0 if the card is gone or can't be written.
+ */
+int Qn_MarkCard(const wchar_t *name, wchar_t *id);
+
+/*
  * Find where today's note goes, given the stored choice (QuickNoteCard:
  * "" none yet, QNOTE_MEMORY, or a card's ID). On QNOTE_ADOPT a card
  * without a marker gets one. The device's folder is made if missing,

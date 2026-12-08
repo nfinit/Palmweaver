@@ -12,7 +12,7 @@
 #define FILE_ATTRIBUTE_TEMPORARY 0x00000100   /* winnt.h; CE marks mounted cards with it */
 #endif
 
-/* The cards found (names and marker IDs), for one Qn_Locate. Static:
+/* The cards found (names and marker IDs), for one listing. Static:
  * 8 x MAX_PATH chars is too much for a CE stack frame. */
 static wchar_t g_names[QN_MAX_CARDS][MAX_PATH];
 static wchar_t g_ids[QN_MAX_CARDS][QNOTE_ID_CAP];
@@ -86,8 +86,7 @@ static int WriteMarker(const wchar_t *folder, wchar_t *id)
     return ok;
 }
 
-/* The root's cards into vols (names and IDs in g_names, g_ids). */
-static int ListCards(QNoteVolume *vols)
+int Qn_ListCards(QNoteVolume *vols)
 {
     WIN32_FIND_DATAW fd;
     wchar_t notes[MAX_PATH];
@@ -117,6 +116,18 @@ static int ListCards(QNoteVolume *vols)
     return n;
 }
 
+int Qn_MarkCard(const wchar_t *name, wchar_t *id)
+{
+    wchar_t folder[MAX_PATH];
+
+    id[0] = 0;
+    if (!name || QNote_Folder(name, folder, MAX_PATH) != PW_OK) return 0;
+    if (!MakeDir(folder)) return 0;   /* also when the card was taken out */
+    ReadMarker(folder, id);
+    if (id[0]) return 1;   /* keep the ID it has (0.4 marked it before) */
+    return WriteMarker(folder, id);
+}
+
 int Qn_Locate(const wchar_t *chosen, QnPlace *place)
 {
     QNoteVolume vols[QN_MAX_CARDS];
@@ -124,7 +135,7 @@ int Qn_Locate(const wchar_t *chosen, QnPlace *place)
     int n, which = -1;
 
     place->folder[0] = place->path[0] = place->card[0] = place->adoptId[0] = 0;
-    n = ListCards(vols);
+    n = Qn_ListCards(vols);
     place->result = QNote_Choose(vols, n, chosen, &which);
 
     if (which >= 0) {

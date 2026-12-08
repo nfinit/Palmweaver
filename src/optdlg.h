@@ -2,22 +2,24 @@
  * optdlg.h - The Options window (File > Options).
  *
  * A modal dialog (IDD_OPTIONS in palmweaver.rc) over the settings that
- * have no menu item: what the Tab key types, its width, the reflow
- * column, line endings, the editor font, and whether full screen hides
- * the taskbar.
+ * have no menu item, on three pages: Editor (what the Tab key types, its
+ * width, the reflow column, line endings), Display (the editor font,
+ * whether full screen hides the taskbar) and Quick Note (where notes go:
+ * device memory or one of the cards that are in).
  * The font list is every installed family except symbol fonts. The
  * caller copies its values in and saves what changed; the dialog only
  * edits the struct. View toggles stay on the View menu.
  *
- * 0.3's Options had tabs (Editor / Display / Storage) for settings 0.4
- * hasn't brought back yet; Quick Note storage joins this window with
- * its feature (themes went to View > Theme). 0.3 also ignored invalid numbers silently;
- * here they are refused with a message and the box is focused.
+ * 0.3's Options had the same tabs (its third was Storage: "prefer a
+ * card"; themes went to View > Theme). 0.3 also ignored invalid numbers
+ * silently; here they are refused with a message, on the box's page.
  */
 #ifndef OPTDLG_H
 #define OPTDLG_H
 
 #include <windows.h>
+
+#define OPT_MAX_CARDS 8   /* = QN_MAX_CARDS (qnstore.h) */
 
 typedef struct PwOptions {
     int useTabs;    /* 1 = Tab types a tab, 0 = spaces */
@@ -30,7 +32,17 @@ typedef struct PwOptions {
     int nSizes;
     int fixedOnly;  /* the font list shows fixed-width families only */
     int newlineMode; /* OPT_NL_*: line endings for opened and new files */
+    /* Quick Note: where notes go. */
+    int nCards;     /* in: cards to offer (up to OPT_MAX_CARDS) */
+    const wchar_t *cards[OPT_MAX_CARDS];   /* in: their names (root folders) */
+    int qnPlace;    /* in/out: a card (index into cards), OPT_QN_DEVICE, or
+                     * OPT_QN_MISSING (the chosen card isn't in; offered
+                     * only when it is the choice coming in) */
+    wchar_t qnCard[MAX_PATH];   /* out: the chosen card's name, when qnPlace >= 0 */
 } PwOptions;
+
+#define OPT_QN_DEVICE  (-1)   /* device memory */
+#define OPT_QN_MISSING (-2)   /* keep the chosen card, though it isn't in */
 
 /* Line endings (0.3's NewlineMode values). Auto: each file keeps its own,
  * new files get CRLF. CRLF or LF: files are converted to it as they open

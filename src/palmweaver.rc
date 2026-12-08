@@ -53,33 +53,46 @@ BEGIN
     PUSHBUTTON      "Cancel", IDCANCEL, 98, 19, 48, 13
 END
 
-/* Options: settings without a menu item. Reset All sits under Cancel to
- * keep the window short on a 240-line screen. Labels follow 0.3 ("Indent:
- * Tabs / Spaces"). The width box is greyed while Tabs is chosen (optdlg.c). Reset All asks first, then closes. */
-IDD_OPTIONS DIALOG 0, 0, 198, 110
+/* Options: settings without a menu item, on three pages (0.3 had tabs
+ * too). The tab strip comes LAST: dialog controls stack in template
+ * order, so the pages' controls sit above it, and WS_CLIPSIBLINGS keeps
+ * it from painting over them. Every page control, labels too, has an ID
+ * in its page's block (resource.h); optdlg.c shows and hides by those.
+ * Reset All sits under Cancel and asks first, then closes. */
+IDD_OPTIONS DIALOG 0, 0, 244, 96
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Options"
 FONT 8, "Tahoma"
 BEGIN
-    LTEXT           "Indent:", -1, 4, 6, 56, 8
-    AUTORADIOBUTTON "Tabs", IDC_OPT_TABS, 62, 5, 34, 10, WS_GROUP | WS_TABSTOP
-    AUTORADIOBUTTON "Spaces", IDC_OPT_SPACES, 98, 5, 40, 10
-    LTEXT           "Tab width:", -1, 4, 22, 56, 8
-    EDITTEXT        IDC_OPT_TABSIZE, 62, 20, 20, 12, ES_NUMBER | ES_AUTOHSCROLL | WS_GROUP
-    LTEXT           "columns (1-8)", -1, 86, 22, 56, 8
-    LTEXT           "Reflow width:", -1, 4, 38, 56, 8
-    EDITTEXT        IDC_OPT_COLUMNS, 62, 36, 20, 12, ES_NUMBER | ES_AUTOHSCROLL
-    LTEXT           "columns (20-200)", -1, 86, 38, 60, 8
-    LTEXT           "Line endings:", -1, 4, 54, 56, 8
-    AUTORADIOBUTTON "Auto", IDC_OPT_NLAUTO, 62, 53, 30, 10, WS_GROUP | WS_TABSTOP
-    AUTORADIOBUTTON "CRLF", IDC_OPT_NLCRLF, 94, 53, 30, 10
-    AUTORADIOBUTTON "LF", IDC_OPT_NLLF, 126, 53, 22, 10
-    LTEXT           "Font:", -1, 4, 69, 56, 8
-    COMBOBOX        IDC_OPT_FONTFACE, 62, 67, 92, 80, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP | WS_GROUP
-    COMBOBOX        IDC_OPT_FONTSIZE, 158, 67, 36, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    AUTOCHECKBOX    "Fixed-width fonts only", IDC_OPT_FIXEDONLY, 62, 82, 110, 10, WS_GROUP | WS_TABSTOP
-    AUTOCHECKBOX    "Hide taskbar in full screen", IDC_OPT_HIDETASKBAR, 4, 96, 140, 10, WS_GROUP | WS_TABSTOP
-    DEFPUSHBUTTON   "OK", IDOK, 148, 4, 46, 13
-    PUSHBUTTON      "Cancel", IDCANCEL, 148, 19, 46, 13
-    PUSHBUTTON      "Reset All...", IDC_OPT_RESET, 148, 34, 46, 13
+    /* Editor */
+    LTEXT           "Indent:", IDC_OPT_EDLABEL1, 10, 23, 52, 8
+    AUTORADIOBUTTON "Tabs", IDC_OPT_TABS, 64, 22, 34, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Spaces", IDC_OPT_SPACES, 100, 22, 40, 10
+    LTEXT           "Tab width:", IDC_OPT_EDLABEL2, 10, 39, 52, 8
+    EDITTEXT        IDC_OPT_TABSIZE, 64, 37, 20, 12, ES_NUMBER | ES_AUTOHSCROLL | WS_GROUP
+    LTEXT           "columns (1-8)", IDC_OPT_EDLABEL3, 88, 39, 60, 8
+    LTEXT           "Reflow width:", IDC_OPT_EDLABEL4, 10, 55, 52, 8
+    EDITTEXT        IDC_OPT_COLUMNS, 64, 53, 20, 12, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT           "columns (20-200)", IDC_OPT_EDLABEL5, 88, 55, 64, 8
+    LTEXT           "Line endings:", IDC_OPT_EDLABEL6, 10, 71, 52, 8
+    AUTORADIOBUTTON "Auto", IDC_OPT_NLAUTO, 64, 70, 30, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "CRLF", IDC_OPT_NLCRLF, 96, 70, 30, 10
+    AUTORADIOBUTTON "LF", IDC_OPT_NLLF, 128, 70, 22, 10
+    /* Display */
+    LTEXT           "Font:", IDC_OPT_DSLABEL1, 10, 23, 52, 8
+    COMBOBOX        IDC_OPT_FONTFACE, 64, 21, 84, 80, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP | WS_GROUP
+    COMBOBOX        IDC_OPT_FONTSIZE, 152, 21, 32, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX    "Fixed-width fonts only", IDC_OPT_FIXEDONLY, 64, 37, 110, 10, WS_GROUP | WS_TABSTOP
+    AUTOCHECKBOX    "Hide taskbar in full screen", IDC_OPT_HIDETASKBAR, 10, 53, 140, 10, WS_GROUP | WS_TABSTOP
+    /* Quick Note */
+    LTEXT           "Notes go to:", IDC_OPT_QNLABEL1, 10, 23, 52, 8
+    COMBOBOX        IDC_OPT_QNPLACE, 64, 21, 118, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP
+    LTEXT           "", IDC_OPT_QNFOLDER, 10, 38, 174, 8
+    LTEXT           "A card is known by a hidden file in its Notes folder, so it is found whatever its name. While it is out, notes go to device memory.",
+                    IDC_OPT_QNLABEL2, 10, 52, 174, 32
+    /* Always shown */
+    DEFPUSHBUTTON   "OK", IDOK, 194, 4, 46, 13, WS_GROUP
+    PUSHBUTTON      "Cancel", IDCANCEL, 194, 19, 46, 13
+    PUSHBUTTON      "Reset All...", IDC_OPT_RESET, 194, 34, 46, 13
+    CONTROL         "", IDC_OPT_PAGES, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS | WS_GROUP, 4, 4, 186, 88
 END

@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.61"
+#define PALMWEAVER_VERSION      L"0.4.0.62"
 
 /*
  * Debug menu (timing readout, slice sizes, redraw freeze): development
@@ -100,18 +100,39 @@
 #define IDC_REPLACEALL          1105
 #define IDC_LINE                1106
 #define IDC_LINE_LABEL          1107
-#define IDC_OPT_TABS            1110
-#define IDC_OPT_SPACES          1111
-#define IDC_OPT_TABSIZE         1112
-#define IDC_OPT_COLUMNS         1113
 #define IDC_OPT_RESET           1114
-#define IDC_OPT_HIDETASKBAR     1115
-#define IDC_OPT_FONTFACE        1116
-#define IDC_OPT_FONTSIZE        1117
-#define IDC_OPT_FIXEDONLY       1118
-#define IDC_OPT_NLAUTO          1119   /* Line endings: Auto / CRLF / LF */
-#define IDC_OPT_NLCRLF          1120
-#define IDC_OPT_NLLF            1121
+#define IDC_OPT_PAGES           1115   /* the tab strip (Editor / Display / Quick Note) */
+
+/* Options pages: each page's controls, labels too, are numbered in its
+ * own block of OPT_PAGE_IDS from IDC_OPT_PAGE0 (optdlg.c shows a page by
+ * these ranges). */
+#define IDC_OPT_PAGE0           1130
+#define OPT_PAGE_IDS            20
+/* Editor (1130-1149) */
+#define IDC_OPT_TABS            1130
+#define IDC_OPT_SPACES          1131
+#define IDC_OPT_TABSIZE         1132
+#define IDC_OPT_COLUMNS         1133
+#define IDC_OPT_NLAUTO          1134   /* Line endings: Auto / CRLF / LF */
+#define IDC_OPT_NLCRLF          1135
+#define IDC_OPT_NLLF            1136
+#define IDC_OPT_EDLABEL1        1140   /* labels */
+#define IDC_OPT_EDLABEL2        1141
+#define IDC_OPT_EDLABEL3        1142
+#define IDC_OPT_EDLABEL4        1143
+#define IDC_OPT_EDLABEL5        1144
+#define IDC_OPT_EDLABEL6        1145
+/* Display (1150-1169) */
+#define IDC_OPT_FONTFACE        1150
+#define IDC_OPT_FONTSIZE        1151
+#define IDC_OPT_FIXEDONLY       1152
+#define IDC_OPT_HIDETASKBAR     1153
+#define IDC_OPT_DSLABEL1        1160
+/* Quick Note (1170-1189) */
+#define IDC_OPT_QNPLACE         1170   /* Notes go to: */
+#define IDC_OPT_QNFOLDER        1171   /* the folder that means */
+#define IDC_OPT_QNLABEL1        1180
+#define IDC_OPT_QNLABEL2        1181
 
 /* Debug menu (PW_DEBUG_TOOLS builds only). */
 #define IDM_DEBUG_TIMING        501

@@ -725,6 +725,23 @@ static void SaveSetting(const void *var)
     }
 }
 
+/* QuickNoteCard again from the registry: the other window (main or
+ * Quick Note, its own process) may have changed it since this one
+ * started. Missing (Reset All there): "", nothing chosen. */
+static void LoadQnCard(void)
+{
+    PwSettingsStore store;
+    int i;
+
+    for (i = 0; i < SETTINGS_COUNT; i++) {
+        if (g_settings[i].str == A.qnCard) {
+            Reg_GetStore(&store);
+            Settings_Load(&g_settings[i], 1, &store);
+            return;
+        }
+    }
+}
+
 /* After the picker chose a file: keep its folder for next time. */
 static void RememberDir(void)
 {
@@ -924,6 +941,7 @@ static void QuickNoteHere(void)
     wchar_t m[MAX_PATH + 48];
     int len;
 
+    LoadQnCard();
     if (!Qn_Locate(A.qnCard, &q)) {
         Pw_StrCopy(m, MAX_PATH + 48, L"Quick Note can't make its folder:\n");
         Pw_StrAppend(m, MAX_PATH + 48, q.folder);
@@ -1237,10 +1255,38 @@ static void ResetSettings(void)
 }
 
 /* File > Options: save only what changed. */
+/* Options chose where Quick Note's notes go (o->qnPlace changed). A card
+ * gets its Notes folder and marker now, so a card that can't take them
+ * is refused here rather than at the next Ctrl+Q. */
+static void SetNotesPlace(const PwOptions *o)
+{
+    wchar_t id[QNOTE_ID_CAP], folder[MAX_PATH], m[MAX_PATH + 96];
+
+    if (o->qnPlace == OPT_QN_MISSING) return;   /* only offered as it was */
+    if (o->qnPlace == OPT_QN_DEVICE) {
+        Pw_StrCopy(id, QNOTE_ID_CAP, QNOTE_MEMORY);
+        QNote_Folder(NULL, folder, MAX_PATH);
+    } else {
+        QNote_Folder(o->qnCard, folder, MAX_PATH);
+        if (!Qn_MarkCard(o->qnCard, id)) {
+            Pw_StrCopy(m, MAX_PATH + 96, L"Quick Note can't use this card:\n");
+            Pw_StrAppend(m, MAX_PATH + 96, folder);
+            Pw_StrAppend(m, MAX_PATH + 96, L"\n\nIs it out, full or write-protected? "
+                                          L"Notes still go where they did.");
+            MessageBoxW(A.main, m, APP_NAME, MB_OK | MB_ICONEXCLAMATION);
+            return;
+        }
+    }
+    Pw_StrCopy(A.qnCard, QNOTE_ID_CAP, id);
+    SaveSetting(A.qnCard);
+    SetPathMsg(L"Quick Note: notes go to ", folder, L"");
+}
+
 static void DoOptions(void)
 {
     PwOptions o;
-    int r;
+    QNoteVolume vols[QN_MAX_CARDS];
+    int r, i, n, which, found, qnWas;
 
     o.useTabs = A.useTabs;
     o.tabSize = A.tabSize;
@@ -1252,6 +1298,17 @@ static void DoOptions(void)
     o.nSizes = FONT_SIZES;
     o.fixedOnly = A.fixedOnly;
     o.newlineMode = A.newlineMode;
+    LoadQnCard();
+    n = Qn_ListCards(vols);
+    found = QNote_Choose(vols, n, A.qnCard, &which);
+    o.nCards = 0;
+    for (i = 0; i < n && i < OPT_MAX_CARDS; i++) o.cards[o.nCards++] = vols[i].name;
+    /* Nothing chosen yet: what Ctrl+Q would use (a card it would adopt,
+     * else device memory); left as is, nothing is stored. */
+    o.qnPlace = (which >= 0 && which < o.nCards) ? which :
+                found == QNOTE_MISSING ? OPT_QN_MISSING : OPT_QN_DEVICE;
+    qnWas = o.qnPlace;
+    o.qnCard[0] = 0;
     r = Opt_Show(A.main, g_hInst, &o);
     if (r == OPT_RESET) {
         ResetSettings();
@@ -1305,6 +1362,7 @@ static void DoOptions(void)
         UpdateStatus();
     }
     View_SetTabSpaces(A.useTabs ? 0 : A.tabSize);
+    if (o.qnPlace != qnWas) SetNotesPlace(&o);
 }
 
 static void DoOpen(void)
