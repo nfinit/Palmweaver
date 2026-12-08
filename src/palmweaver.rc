@@ -61,7 +61,7 @@ CAPTION "Options"
 FONT 8, "Tahoma"
 BEGIN
     LTEXT           "Tab key types:", -1, 4, 6, 56, 8
-    AUTORADIOBUTTON "A tab", IDC_OPT_TABS, 62, 5, 34, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Tab", IDC_OPT_TABS, 62, 5, 34, 10, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "Spaces", IDC_OPT_SPACES, 98, 5, 40, 10
     LTEXT           "Tab width:", -1, 4, 22, 56, 8
     EDITTEXT        IDC_OPT_TABSIZE, 62, 20, 20, 12, ES_NUMBER | ES_AUTOHSCROLL | WS_GROUP
