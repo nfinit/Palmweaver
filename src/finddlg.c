@@ -32,6 +32,7 @@ static struct {
     wchar_t repl[FIND_CHARS];
     int matchCase;
     HWND replace;    /* the modeless Replace dialog, or NULL */
+    void (*activated)(int active, HWND w);   /* Find_SetActivateHook */
     int goLine;      /* Go to Line's answer, 0-based */
 } F;
 
@@ -305,8 +306,13 @@ void Find_Next(void)
 
 static BOOL CALLBACK ReplaceProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
-    (void)lp;
     switch (msg) {
+    case WM_ACTIVATE:
+        if (F.activated) {
+            if (LOWORD(wp) == WA_INACTIVE) F.activated(0, (HWND)lp);
+            else F.activated(1, dlg);
+        }
+        break;
     case WM_INITDIALOG:
         PlaceReplace(dlg);
         FillFind(dlg);
@@ -370,6 +376,16 @@ void Find_Close(void)
     F.replace = NULL;
     DestroyWindow(dlg);
     if (View_Hwnd()) SetFocus(View_Hwnd());
+}
+
+int Find_IsReplace(HWND w)
+{
+    return F.replace && w && (w == F.replace || IsChild(F.replace, w));
+}
+
+void Find_SetActivateHook(void (*hook)(int active, HWND w))
+{
+    F.activated = hook;
 }
 
 int Find_DialogMessage(MSG *msg)

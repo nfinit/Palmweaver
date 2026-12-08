@@ -35,4 +35,13 @@ int  Find_DialogMessage(MSG *msg);
 /* Close the Replace dialog if open (e.g. on exit). */
 void Find_Close(void);
 
+/* Is w the Replace dialog or one of its controls? (It shows the match
+ * selected in the text while it has the focus: ES_NOHIDESEL.) */
+int  Find_IsReplace(HWND w);
+
+/* Called when the Replace dialog is activated (active 1, w = the dialog)
+ * or deactivated (active 0, w = the window being activated, maybe NULL).
+ * For themed selection: main.c. Set after Find_Init. */
+void Find_SetActivateHook(void (*hook)(int active, HWND w));
+
 #endif /* FINDDLG_H */

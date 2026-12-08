@@ -27,6 +27,9 @@
 #include "view.h"
 #include "editops.h"
 
+#ifndef CLR_INVALID   /* GetNearestColor's failure value (standard) */
+#define CLR_INVALID        0xFFFFFFFF
+#endif
 #ifndef ES_NOHIDESEL   /* standard value, in case the CE 2.0 headers lack it */
 #define ES_NOHIDESEL       0x0100L
 #endif
@@ -919,6 +922,11 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 1;
     }
 
+    /* Focus: the app themes the selection only while the text has it. */
+    if ((msg == WM_SETFOCUS || msg == WM_KILLFOCUS) && V.hooks.focus) {
+        V.hooks.focus(msg == WM_SETFOCUS, (HWND)wp);
+    }
+
     /* Key-ups go too: the app swallows the Alt release after an Alt
      * shortcut, or the system opens the menu (see AppShortcut). */
     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_CHAR || msg == WM_SYSCHAR ||
@@ -1203,8 +1211,20 @@ static COLORREF Blend(COLORREF a, COLORREF b)
 void View_SetColors(COLORREF text, COLORREF back)
 {
     COLORREF num = Blend(text, back);
-    HBRUSH bg = CreateSolidBrush(back);
-    HBRUSH nb = CreateSolidBrush(num);
+    HDC dc = GetDC(NULL);
+    HBRUSH bg;
+    HBRUSH nb;
+
+    /* A blend is rarely in an 8-bit palette: use the nearest that is, so
+     * the separator is a solid line; but not if that is the text or the
+     * background colour itself (the numbers would vanish or shout). */
+    if (dc) {
+        COLORREF n = GetNearestColor(dc, num);
+        if (n != CLR_INVALID && n != text && n != back) num = n;
+        ReleaseDC(NULL, dc);
+    }
+    bg = CreateSolidBrush(back);
+    nb = CreateSolidBrush(num);
 
     if (!bg || !nb) {   /* out of GDI memory: keep the colours we have */
         if (bg) DeleteObject(bg);

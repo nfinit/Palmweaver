@@ -52,6 +52,11 @@
 #define PWM_CHECKFRONT (WM_USER + 1)   /* full screen: who is in front now? */
 #define PWM_RELAYOUT   (WM_USER + 2)   /* Layout() once the current message is done */
 #define TASKBAR_CLASS  L"HHTaskBar"    /* the H/PC taskbar (V03_LESSONS) */
+#define THEME_COUNT    4               /* View > Theme: Default, Green, Amber, Blue */
+#define COLOR_MAX      0xFFFFFF        /* a COLORREF, saved as a number */
+#ifndef CLR_INVALID
+#define CLR_INVALID    0xFFFFFFFF      /* GetNearestColor's failure value (standard) */
+#endif
 
 HINSTANCE g_hInst;
 
@@ -73,6 +78,17 @@ static struct {
     int fontSize;             /* its cell height in px: one of g_fontSizes */
     int fixedOnly;            /* Options lists fixed-width fonts only */
     int inverse;              /* View > Inverse Colors */
+    int theme;                /* View > Theme: 0 = Default (system colours) */
+    int themedSel;            /* View > Theme > Themed Selection */
+    int colorScreen;          /* more than 4 bits a pixel: themes offered */
+    int colorsSet;            /* ApplyColors has run: colText/colBack are real */
+    COLORREF colText;         /* the editor's colours as shown (ApplyColors) */
+    COLORREF colBack;
+    int selFlag;              /* saved as SelColorsSet: originals saved, ours maybe on */
+    int selOrig[2];           /* the system's highlight colours (COLORREFs) */
+    int selOn;                /* our selection colours are in place now */
+    COLORREF selCur[2];       /* ... these ones */
+    int selMenu;              /* a menu is open: system colours for it */
     int hideTaskbar;          /* full screen hides the taskbar (Options) */
     int taskbarFlag;          /* saved as TaskbarHidden while we hide it */
     int useTabs;              /* Tab types a tab (1) or spaces (0) */
@@ -114,6 +130,14 @@ static const PwSetting g_settings[] = {
     { L"FontSize",      PW_SET_INT, FONT_DEFAULT_SIZE, 8, 24, &A.fontSize, NULL, 0, NULL },
     { L"FixedFontsOnly", PW_SET_BOOL, 0, 0, 1, &A.fixedOnly, NULL, 0, NULL },
     { L"InverseColors", PW_SET_BOOL, 0, 0, 1, &A.inverse,    NULL, 0, NULL },
+    { L"Theme",         PW_SET_INT,  0, 0, THEME_COUNT - 1, &A.theme, NULL, 0, NULL },
+    { L"ThemedSelection", PW_SET_BOOL, 1, 0, 1, &A.themedSel, NULL, 0, NULL },
+    /* Not preferences: the system's selection colours, saved before ours
+     * replace them, so a start after a crash can put them back (see
+     * FixSelColors). */
+    { L"SelColorsSet",  PW_SET_BOOL, 0, 0, 1, &A.selFlag,    NULL, 0, NULL },
+    { L"SelHighlight",  PW_SET_INT,  0, 0, COLOR_MAX, &A.selOrig[0], NULL, 0, NULL },
+    { L"SelHighlightText", PW_SET_INT, 0, 0, COLOR_MAX, &A.selOrig[1], NULL, 0, NULL },
     { L"HideTaskbar",   PW_SET_BOOL, 1, 0, 1, &A.hideTaskbar, NULL, 0, NULL },
     /* Not a preference: set while the taskbar is hidden, so a start after
      * a crash can bring it back (see FixTaskbar). */
@@ -161,6 +185,9 @@ static void Layout(void);
 static void MenuBarDone(void);
 static int  ApplyFont(void);
 static void SayFont(int r);
+static void SelUpdate(HWND focus);
+static void SetSelColors(int on);
+static void SelMenuDone(void);
 
 /* ---- shortcuts: one table for keys, menus and beep suppression ------ */
 
@@ -245,8 +272,10 @@ static int AppShortcut(UINT msg, WPARAM wp)
     int i, mods = CurrentMods(msg);
     UINT letter;
 
-    /* A key after a menu closed: the command bar it showed can go. */
+    /* A key after a menu closed: the command bar it showed can go, and
+     * themed selection come back (if WM_EXITMENULOOP didn't). */
     if (A.fsMenu) MenuBarDone();
+    if (A.selMenu && msg == WM_KEYDOWN) SelMenuDone();
 
     /*
      * Releasing Alt opens the menu unless another key went by while it was
@@ -802,18 +831,57 @@ static void DoReflow(void)
     Pw_Free(out);
 }
 
+/* Themes as 0.3 had them: {text, background}. Default is the system's
+ * window colours (row 0 unused). */
+static const COLORREF g_themes[THEME_COUNT][2] = {
+    { RGB(0, 0, 0),       RGB(255, 255, 255) },   /* Default */
+    { RGB(0, 255, 0),     RGB(0, 0, 0) },         /* Green */
+    { RGB(255, 191, 0),   RGB(0, 0, 0) },         /* Amber */
+    { RGB(255, 255, 255), RGB(0, 0, 128) },       /* Blue */
+};
+
+/* The nearest colour the screen shows solid (an 8-bit palette has no
+ * amber): text and the empty area below it then match, as no brush
+ * dithers. c itself if there's no answer. */
+static COLORREF Solid(HDC dc, COLORREF c)
+{
+    COLORREF n;
+
+    if (!dc) return c;
+    n = GetNearestColor(dc, c);
+    return n == CLR_INVALID ? c : n;
+}
+
 /*
- * The editor's colours: the system's window colours, swapped by Inverse
- * Colors. Themes (later) choose the pair here; inverse swaps any of them.
- * Selection keeps the system highlight (changing it means SetSysColors,
- * system-wide, which 0.3 could leave behind after a crash).
+ * The editor's colours: the theme's pair (Default: the system's window
+ * colours), swapped by Inverse Colors. Monochrome screens have no themes.
+ * The selection follows (SelUpdate).
  */
 static void ApplyColors(void)
 {
-    COLORREF text = GetSysColor(COLOR_WINDOWTEXT), back = GetSysColor(COLOR_WINDOW);
+    COLORREF text, back, t;
+    int theme = A.colorScreen ? A.theme : 0;
+    HDC dc;
 
-    if (A.inverse) View_SetColors(back, text);
-    else View_SetColors(text, back);
+    if (theme > 0 && theme < THEME_COUNT) {
+        text = g_themes[theme][0];
+        back = g_themes[theme][1];
+    } else {
+        text = GetSysColor(COLOR_WINDOWTEXT);
+        back = GetSysColor(COLOR_WINDOW);
+    }
+    if (A.inverse) {
+        t = text;
+        text = back;
+        back = t;
+    }
+    dc = GetDC(NULL);
+    A.colText = Solid(dc, text);
+    A.colBack = Solid(dc, back);
+    if (dc) ReleaseDC(NULL, dc);
+    A.colorsSet = 1;
+    View_SetColors(A.colText, A.colBack);
+    SelUpdate(GetFocus());
 }
 
 /*
@@ -826,8 +894,12 @@ static void ResetSettings(void)
     int oldWrap = A.wrap, oldStatus = A.showStatus, oldBars = A.scrollbars;
     int oldSize = A.fontSize, fontChanged;
     wchar_t oldFace[LF_FACESIZE];
-    int cleared = Reg_Clear();
+    int cleared;
 
+    /* The saved system selection colours go with the registry: put them
+     * back first (the Options dialog has the focus, so they should be). */
+    SetSelColors(0);
+    cleared = Reg_Clear();
     Pw_StrCopy(oldFace, LF_FACESIZE, A.fontFace);
 
     Settings_Reset(g_settings, SETTINGS_COUNT);
@@ -998,6 +1070,7 @@ static HMENU BuildMenu(void)
     HMENU view = CreatePopupMenu();
     HMENU fontSize = CreatePopupMenu();
     HMENU help = CreatePopupMenu();
+    HMENU theme = CreatePopupMenu();
 #if PW_DEBUG_TOOLS
     HMENU debug = CreatePopupMenu();
 #endif
@@ -1039,6 +1112,17 @@ static HMENU BuildMenu(void)
     AppendMenuW(view, MF_STRING, IDM_VIEW_WORDWRAP, L"&Word Wrap\tAlt+W");
     AppendMenuW(view, MF_STRING, IDM_VIEW_LINENUMS, L"&Line Numbers\tAlt+L");
     AppendMenuW(view, MF_STRING, IDM_VIEW_INVERSE, L"&Inverse Colors\tAlt+I");
+    if (A.colorScreen) {   /* 0.3: themes on colour screens only */
+        AppendMenuW(theme, MF_STRING, IDM_VIEW_THEME0, L"&Default");
+        AppendMenuW(theme, MF_STRING, IDM_VIEW_THEME0 + 1, L"&Green");
+        AppendMenuW(theme, MF_STRING, IDM_VIEW_THEME0 + 2, L"&Amber");
+        AppendMenuW(theme, MF_STRING, IDM_VIEW_THEME0 + 3, L"&Blue");
+        AppendMenuW(theme, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(theme, MF_STRING, IDM_VIEW_THEMEDSEL, L"Themed &Selection");
+        AppendMenuW(view, MF_POPUP, (UINT)theme, L"&Theme");
+    } else {
+        DestroyMenu(theme);
+    }
     AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"&Status Bar\tAlt+B");
     AppendMenuW(view, MF_STRING, IDM_VIEW_SCROLLBARS, L"Scroll&bars\tAlt+S");
     AppendMenuW(fontSize, MF_STRING, IDM_VIEW_FONTLARGER, L"&Larger\tCtrl+=");
@@ -1079,6 +1163,7 @@ static HMENU BuildMenu(void)
 static void MenuState(void)
 {
     HMENU m = A.cmdbar ? CommandBar_GetMenu(A.cmdbar, 0) : NULL;
+    int i;
 
     UpdateRecentMenu();
     if (!m) return;
@@ -1087,6 +1172,10 @@ static void MenuState(void)
     CheckMenuItem(m, IDM_VIEW_WORDWRAP, MF_BYCOMMAND | (A.wrap ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_LINENUMS, MF_BYCOMMAND | (A.lineNums ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_INVERSE, MF_BYCOMMAND | (A.inverse ? MF_CHECKED : MF_UNCHECKED));
+    for (i = 0; i < THEME_COUNT; i++) {
+        CheckMenuItem(m, IDM_VIEW_THEME0 + i, MF_BYCOMMAND | (A.theme == i ? MF_CHECKED : MF_UNCHECKED));
+    }
+    CheckMenuItem(m, IDM_VIEW_THEMEDSEL, MF_BYCOMMAND | (A.themedSel ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_SCROLLBARS, MF_BYCOMMAND | (A.scrollbars ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_FULLSCREEN, MF_BYCOMMAND | (A.fullscreen ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_STATUSBAR, MF_BYCOMMAND | (A.showStatus ? MF_CHECKED : MF_UNCHECKED));
@@ -1301,6 +1390,140 @@ static int IsOurs(HWND w)
 }
 
 /*
+ * Themed selection: the selection in the theme's colours swapped (0.3).
+ * CE has no per-control selection colour, so it takes SetSysColors on
+ * COLOR_HIGHLIGHT/HIGHLIGHTTEXT, which changes every app (V03_LESSONS
+ * rule 9). So, as with the taskbar:
+ *   - ours only while the text has the focus, or the Replace dialog that
+ *     shows a match selected in it; never while a menu is open (menus
+ *     use the same colours: hw-proven 0.3);
+ *   - the system's own are saved (SelHighlight, SelHighlightText) and
+ *     marked (SelColorsSet) before ours go in, and a start after a crash
+ *     puts them back (FixSelColors); exit clears the mark (SelDone).
+ * Each change repaints every window, so nothing is set twice.
+ */
+
+/* Is a theme's selection wanted at all? With the option off, still yes if
+ * the system's selection would vanish into the background (Blue's navy
+ * is the usual highlight colour; Inverse on a grey screen). */
+static int SelThemed(void)
+{
+    COLORREF hi = A.selOn ? (COLORREF)A.selOrig[0] : GetSysColor(COLOR_HIGHLIGHT);
+
+    if (!A.colorsSet) return 0;
+    if (A.colorScreen && A.theme > 0 && A.themedSel) return 1;
+    return A.colBack == hi;
+}
+
+static void SetSelColors(int on)
+{
+    int el[2];
+    COLORREF c[2], hi, ht;
+
+    el[0] = COLOR_HIGHLIGHT;
+    el[1] = COLOR_HIGHLIGHTTEXT;
+    if (!on) {
+        if (!A.selOn) return;
+        c[0] = (COLORREF)A.selOrig[0];
+        c[1] = (COLORREF)A.selOrig[1];
+        SetSysColors(2, el, c);
+        A.selOn = 0;
+        return;
+    }
+    c[0] = A.colText;   /* selected text shows as the theme inverted */
+    c[1] = A.colBack;
+    if (A.selOn && c[0] == A.selCur[0] && c[1] == A.selCur[1]) return;
+    if (!A.selOn) {
+        /* The system's colours are in place: save them (if new) and the
+         * mark, both before changing anything. */
+        hi = GetSysColor(COLOR_HIGHLIGHT);
+        ht = GetSysColor(COLOR_HIGHLIGHTTEXT);
+        if (!A.selFlag || (COLORREF)A.selOrig[0] != hi || (COLORREF)A.selOrig[1] != ht) {
+            A.selOrig[0] = (int)hi;
+            A.selOrig[1] = (int)ht;
+            SaveSetting(&A.selOrig[0]);
+            SaveSetting(&A.selOrig[1]);
+        }
+        if (!A.selFlag) {
+            A.selFlag = 1;
+            SaveSetting(&A.selFlag);
+        }
+    }
+    if (!SetSysColors(2, el, c)) return;
+    A.selCur[0] = c[0];
+    A.selCur[1] = c[1];
+    A.selOn = 1;
+}
+
+/* Ours or the system's, for the window that has (or is getting) the
+ * focus. */
+static void SelUpdate(HWND focus)
+{
+    int want = 0;
+
+    if (!A.selMenu && focus && SelThemed()) {
+        want = (focus == View_Hwnd() || Find_IsReplace(focus));
+    }
+    SetSelColors(want);
+}
+
+/* View hook: the text got or lost the focus. */
+static void OnViewFocus(int gained, HWND other)
+{
+    SelUpdate(gained ? View_Hwnd() : other);
+}
+
+/* Find hook: the Replace dialog was activated, or something else was.
+ * Leaving it for one of ours, the focus decides (the text's hook); for
+ * another app, the system's colours go back now. */
+static void OnReplaceActivate(int active, HWND w)
+{
+    if (active) SelUpdate(w);
+    else if (!IsOurs(w)) SetSelColors(0);
+}
+
+/* A menu opened: system colours while it's open. */
+static void SelMenuStart(void)
+{
+    A.selMenu = 1;
+    SetSelColors(0);
+}
+
+/* ...and closed (WM_EXITMENULOOP; a key or command as a fallback). */
+static void SelMenuDone(void)
+{
+    if (!A.selMenu) return;
+    A.selMenu = 0;
+    SelUpdate(GetFocus());
+}
+
+/* Exit: the system's colours, and the mark cleared. */
+static void SelDone(void)
+{
+    SetSelColors(0);
+    if (A.selFlag) {
+        A.selFlag = 0;
+        SaveSetting(&A.selFlag);
+    }
+}
+
+/* At start: a previous run had its colours in place and never finished. */
+static void FixSelColors(void)
+{
+    int el[2];
+    COLORREF c[2];
+
+    if (!A.selFlag) return;
+    el[0] = COLOR_HIGHLIGHT;
+    el[1] = COLOR_HIGHLIGHTTEXT;
+    c[0] = (COLORREF)A.selOrig[0];
+    c[1] = (COLORREF)A.selOrig[1];
+    SetSysColors(2, el, c);
+    A.selFlag = 0;
+    SaveSetting(&A.selFlag);
+}
+
+/*
  * Full screen hides the command bar, but Alt alone still opens its menu
  * (the system does that). Show the bar while a menu is open so it's clear
  * where the menu came from: on top of the text, which doesn't move. It
@@ -1379,6 +1602,7 @@ static void Command(int id)
      * from (full screen). */
     ClearMsg();
     MenuBarDone();
+    SelMenuDone();
 
     switch (id) {
     case IDM_FILE_NEW:    DoNew(); break;
@@ -1428,6 +1652,19 @@ static void Command(int id)
         A.inverse = !A.inverse;
         ApplyColors();
         SaveSetting(&A.inverse);
+        break;
+    case IDM_VIEW_THEME0:
+    case IDM_VIEW_THEME0 + 1:
+    case IDM_VIEW_THEME0 + 2:
+    case IDM_VIEW_THEME0 + 3:
+        A.theme = id - IDM_VIEW_THEME0;
+        ApplyColors();
+        SaveSetting(&A.theme);
+        break;
+    case IDM_VIEW_THEMEDSEL:
+        A.themedSel = !A.themedSel;
+        SelUpdate(GetFocus());
+        SaveSetting(&A.themedSel);
         break;
     case IDM_VIEW_STATUSBAR:
         if (A.fullscreen) {   /* for now only: the saved choice is kept */
@@ -1496,8 +1733,16 @@ static int OnCreate(HWND hwnd)
 {
     PwViewHooks hooks;
     int font;
+    HDC dc;
 
     A.main = hwnd;
+
+    /* Themes need colour (0.3's test; the menu depends on it). */
+    dc = GetDC(NULL);
+    if (dc) {
+        A.colorScreen = GetDeviceCaps(dc, BITSPIXEL) > 4;
+        ReleaseDC(NULL, dc);
+    }
 
     A.cmdbar = CommandBar_Create(g_hInst, hwnd, ID_CMDBAR);
     if (A.cmdbar) {
@@ -1518,6 +1763,7 @@ static int OnCreate(HWND hwnd)
     hooks.caretMoved = OnCaretMoved;
     hooks.problem = OnProblem;
     hooks.message = SetMsg;
+    hooks.focus = OnViewFocus;
     if (!View_Create(hwnd, g_hInst, ID_EDIT, &A.doc, &A.hist, A.font, A.wrap, A.scrollbars, &hooks)) {
         return 0;
     }
@@ -1525,6 +1771,7 @@ static int OnCreate(HWND hwnd)
     View_SetTabSpaces(A.useTabs ? 0 : A.tabSize);
     ApplyColors();
     Find_Init(hwnd, g_hInst, &A.doc, &A.hist, SetMsg);
+    Find_SetActivateHook(OnReplaceActivate);
     Layout();
     View_Focus();
     TitleChanged();
@@ -1583,13 +1830,19 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         break;
     }
 
+    case WM_ENTERMENULOOP:
+        SelMenuStart();
+        break;
+
     case WM_INITMENUPOPUP:
+        SelMenuStart();   /* already, unless WM_ENTERMENULOOP didn't come */
         MenuState();
         MenuBarShow();
         break;
 
     case WM_EXITMENULOOP:
         MenuBarDone();
+        SelMenuDone();
         break;
 
 
@@ -1609,8 +1862,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DESTROY:
         KillTimer(hwnd, MSG_TIMER_ID);
         SetTaskbarHidden(0);
-        Find_Close();
+        Find_Close();     /* focuses the text: themed selection again... */
         View_Destroy();
+        SelDone();        /* ...so the system's colours go back after */
         if (A.cmdbar) CommandBar_Destroy(A.cmdbar);
         A.cmdbar = NULL;
         A.status = NULL;
@@ -1639,6 +1893,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         Reg_GetStore(&store);
         Settings_Load(g_settings, SETTINGS_COUNT, &store);
         FixTaskbar();
+        FixSelColors();
         if (A.lastDir[0]) FilePickerSetLastDir(A.lastDir);
         LoadRecent();
     }

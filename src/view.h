@@ -42,6 +42,10 @@ typedef struct PwViewHooks {
     void (*caretMoved)(void);     /* selection or caret may have moved */
     void (*problem)(int what);    /* VIEW_PROBLEM_* */
     void (*message)(const wchar_t *text);  /* a short status message */
+    /* The control got (gained 1) or lost the keyboard focus. other: the
+     * window that had it, or the one getting it (may be NULL: another
+     * app's). Called before the control handles it. */
+    void (*focus)(int gained, HWND other);
 } PwViewHooks;
 
 /* Create the control as a child of parent with ID ctlId. 1 on success. */
@@ -101,7 +105,8 @@ void View_SetSliceSize(int targetWrap);
 void View_SetFreeze(int on);
 
 /* Editor colours: text and background. The gutter's numbers and separator
- * are drawn halfway between the two. Until called, system colours. */
+ * are drawn halfway between the two (the nearest solid colour the screen
+ * has, so 8-bit screens don't dither it). Until called, system colours. */
 void View_SetColors(COLORREF text, COLORREF back);
 
 /* The main window passes WM_CTLCOLOREDIT/STATIC here first; 1 (and

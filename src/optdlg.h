@@ -9,8 +9,8 @@
  * edits the struct. View toggles stay on the View menu.
  *
  * 0.3's Options had tabs (Editor / Display / Storage) for settings 0.4
- * hasn't brought back yet; theme and Quick Note storage join this window
- * with their features. 0.3 also ignored invalid numbers silently;
+ * hasn't brought back yet; Quick Note storage joins this window with
+ * its feature (themes went to View > Theme). 0.3 also ignored invalid numbers silently;
  * here they are refused with a message and the box is focused.
  */
 #ifndef OPTDLG_H
