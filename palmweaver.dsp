@@ -278,6 +278,10 @@ SOURCE=.\src\slice.c
 
 SOURCE=.\src\settings.c
 # End Source File
+# Begin Source File
+
+SOURCE=.\src\editops.c
+# End Source File
 # End Group
 # Begin Group "Header Files"
 
@@ -345,6 +349,10 @@ SOURCE=.\src\slice.h
 # Begin Source File
 
 SOURCE=.\src\settings.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\src\editops.h
 # End Source File
 # End Group
 # Begin Group "Resource Files"

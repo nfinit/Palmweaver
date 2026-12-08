@@ -95,6 +95,10 @@ void View_SetColors(COLORREF text, COLORREF back);
  * *result, the brush to return) if it was for the view's control. */
 int  View_OnCtlColor(UINT msg, WPARAM wp, LPARAM lp, LRESULT *result);
 
+/* Tab key: 0 types a tab (default); 1-8 types spaces to the next stop of
+ * that width (one undo step like typing). */
+void View_SetTabSpaces(int width);
+
 /* Show or hide the line-number gutter (on by default). */
 void View_SetLineNumbers(int on);
 

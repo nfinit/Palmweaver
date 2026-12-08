@@ -25,6 +25,7 @@
  */
 #include <windows.h>
 #include "view.h"
+#include "editops.h"
 
 #ifndef ES_NOHIDESEL   /* standard value, in case the CE 2.0 headers lack it */
 #define ES_NOHIDESEL       0x0100L
@@ -108,6 +109,8 @@ static struct {
     int gCount;       /* rows in gLabels; -1 = repaint everything */
     int gTop;         /* y of the first row (the control's formatting rect) */
     int gBusy;        /* re-entry guard: resizing the control re-syncs */
+
+    int tabSpaces;    /* Tab inserts spaces to the next stop this wide; 0 = a tab */
 
     HWND sb;          /* the whole-document vertical scrollbar */
     int sbWidth;
@@ -918,6 +921,19 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         V.hooks.shortcut && V.hooks.shortcut(msg, wp)) {
         return 0;
     }
+    /* Tab as spaces: replace the tab with spaces to the next stop, sent
+     * back through here so it is observed (and undone) like any typing. */
+    if (msg == WM_CHAR && wp == L'\t' && V.tabSpaces > 0 && V.depth == 0 && V.selfEdit == 0) {
+        wchar_t sp[9];
+        int i, n;
+        GetDocSel(&s, &e);
+        n = Edit_TabSpaces(V.doc, s < e ? s : e, V.tabSpaces);
+        for (i = 0; i < n; i++) sp[i] = L' ';
+        sp[n] = 0;
+        SendMessageW(hwnd, EM_REPLACESEL, TRUE, (LPARAM)sp);
+        return 0;
+    }
+
     /* CE's own EDIT undo is broken (0.3, hw-proven); use ours. */
     if (msg == WM_UNDO || msg == EM_UNDO) return View_Undo();
 
@@ -1207,6 +1223,11 @@ int View_OnCtlColor(UINT msg, WPARAM wp, LPARAM lp, LRESULT *result)
     SetBkColor((HDC)wp, V.colBack);
     *result = (LRESULT)V.bgBrush;
     return 1;
+}
+
+void View_SetTabSpaces(int width)
+{
+    V.tabSpaces = (width < 0) ? 0 : (width > 8 ? 8 : width);
 }
 
 void View_SetLineNumbers(int on)

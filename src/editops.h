@@ -1,0 +1,55 @@
+/*
+ * editops.h - The text behind the editing commands (portable).
+ *
+ * Each function works out WHAT to change; the app applies it with
+ * Hist_Edit (one undo step) and View_DocWillChange / View_DocChanged.
+ * Lines are the document's lines (split on L'\n'), never the control's
+ * wrapped rows (0.3 used rows: V03_LESSONS 1.6).
+ */
+#ifndef EDITOPS_H
+#define EDITOPS_H
+
+#include "doc.h"
+
+/* Cut Line: the whole line holding pos, with its line break: [start of
+ * line, start of next line), or to the end of the document on the last
+ * line. */
+void Edit_LineRange(const PwDoc *d, int pos, int *start, int *end);
+
+/* Tab as spaces: how many spaces reach the next tab stop from pos. Columns
+ * count from the start of the line; a tab already in the line reaches the
+ * next stop. tabSize 1-8 (clamped). */
+int  Edit_TabSpaces(const PwDoc *d, int pos, int tabSize);
+
+/* Insert Rule at pos: a line break first unless pos starts a line, then
+ * `width` dashes, then a line break. Returns the length written to out
+ * (cap chars, NUL included), or -1 if it doesn't fit or width < 1. */
+int  Edit_Rule(const PwDoc *d, int pos, int width, wchar_t *out, int cap);
+
+#define PW_DATE      0   /* YYYY-MM-DD */
+#define PW_TIME      1   /* HH:MM (24-hour) */
+#define PW_DATETIME  2   /* YYYY-MM-DD HH:MM */
+
+/* Insert Date/Time text (0.3's formats). Returns the length, or -1 if cap
+ * (NUL included) is too small or `which` is unknown. Fields are printed
+ * as given (year 4 digits, the rest 2), out-of-range values clamped. */
+int  Edit_DateTime(int which, int year, int month, int day, int hour, int minute,
+                   wchar_t *out, int cap);
+
+/* Reflow: the range to work on. With a selection, it is extended to
+ * whole lines (a selection ending at a line start keeps that line out).
+ * Without one, the paragraph around pos: the lines up to the nearest
+ * blank lines (empty or only spaces/tabs). Returns 0 if there is nothing
+ * to reflow (the caret on a blank line). */
+int  Edit_ReflowRange(const PwDoc *d, int selStart, int selEnd, int *start, int *end);
+
+/* Reflow text[0..n) to `width` columns (20-200, clamped) into out:
+ * paragraphs (separated by blank lines) have their lines joined, runs of
+ * spaces and tabs become one space, and words are wrapped greedily; a word
+ * longer than the width gets a line to itself. Blank lines stay (emptied);
+ * a final line break stays. The result is never longer than the input, so
+ * cap = n + 1 always suffices. Returns its length, or -1 if cap is too
+ * small. */
+int  Edit_Reflow(const wchar_t *text, int n, int width, wchar_t *out, int cap);
+
+#endif /* EDITOPS_H */

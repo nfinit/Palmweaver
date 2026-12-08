@@ -24,6 +24,7 @@
 #include "finddlg.h"
 #include "settings.h"
 #include "regstore.h"
+#include "editops.h"
 
 /* Constants older CE SDK headers may lack (0.3 and 2089). */
 #ifndef ICON_SMALL
@@ -58,6 +59,9 @@ static struct {
     int showStatus;
     int lineNums;
     int inverse;              /* View > Inverse Colors */
+    int useTabs;              /* Tab types a tab (1) or spaces (0) */
+    int tabSize;              /* ... that many columns per stop */
+    int colLimit;             /* Reflow wraps here */
     wchar_t lastDir[MAX_PATH];
     int timing;               /* Debug > Show Timing (always 0 without debug tools) */
     int sliceCmd;             /* IDM_DEBUG_SLICE_* checked */
@@ -78,6 +82,9 @@ static const PwSetting g_settings[] = {
     { L"ShowStatusBar", PW_SET_BOOL, 1, 0, 1, &A.showStatus, NULL, 0, NULL },
     { L"ShowLineNums",  PW_SET_BOOL, 1, 0, 1, &A.lineNums,   NULL, 0, NULL },
     { L"InverseColors", PW_SET_BOOL, 0, 0, 1, &A.inverse,    NULL, 0, NULL },
+    { L"UseTabs",       PW_SET_BOOL, 1, 0, 1, &A.useTabs,    NULL, 0, NULL },
+    { L"TabSize",       PW_SET_INT,  4, 1, 8, &A.tabSize,    NULL, 0, NULL },
+    { L"ColumnLimit",   PW_SET_INT, 80, 20, 200, &A.colLimit, NULL, 0, NULL },
     { L"LastDir",       PW_SET_STR,  0, 0, 0, NULL, A.lastDir, MAX_PATH, NULL },
 };
 #define SETTINGS_COUNT ((int)(sizeof(g_settings) / sizeof(g_settings[0])))
@@ -94,6 +101,14 @@ static void ClearMsg(void);
 static int  DoSave(void);
 
 /* ---- shortcuts: one table for keys, menus and beep suppression ------ */
+
+/* US-layout keys for ; and ' (0.3 used these codes); not in CE 2.0 headers. */
+#ifndef VK_SEMICOLON
+#define VK_SEMICOLON 0xBA
+#endif
+#ifndef VK_QUOTE
+#define VK_QUOTE     0xDE
+#endif
 
 #define MOD_C 1   /* Ctrl */
 #define MOD_S 2   /* Shift */
@@ -114,6 +129,7 @@ static const KeyBind g_keys[] = {
     { 'Z', MOD_C, IDM_EDIT_UNDO },
     { 'Y', MOD_C, IDM_EDIT_REDO },
     { 'X', MOD_C, IDM_EDIT_CUT },
+    { 'X', MOD_C | MOD_S, IDM_EDIT_CUTLINE },
     { 'C', MOD_C, IDM_EDIT_COPY },
     { 'V', MOD_C, IDM_EDIT_PASTE },
     { 'A', MOD_C, IDM_EDIT_SELECTALL },
@@ -122,6 +138,11 @@ static const KeyBind g_keys[] = {
     { VK_F3, 0, IDM_EDIT_FINDNEXT },      /* for devices with F-keys */
     { 'H', MOD_C, IDM_EDIT_REPLACE },
     { 'G', MOD_C, IDM_EDIT_GOTO },
+    { VK_SEMICOLON, MOD_C, IDM_EDIT_INSDATE },
+    { VK_SEMICOLON, MOD_C | MOD_S, IDM_EDIT_INSDATETIME },  /* Ctrl+: */
+    { VK_QUOTE, MOD_C, IDM_EDIT_INSTIME },
+    { 'R', MOD_C, IDM_EDIT_INSRULE },
+    { 'J', MOD_C, IDM_EDIT_REFLOW },
     { 'W', MOD_A, IDM_VIEW_WORDWRAP },
     { 'L', MOD_A, IDM_VIEW_LINENUMS },
     { 'I', MOD_A, IDM_VIEW_INVERSE },
@@ -419,6 +440,137 @@ static void RememberDir(void)
     }
 }
 
+/* ---- editing commands ---------------------------------------------- */
+
+/*
+ * Replace doc [start, end) with text as one undo step (selection before:
+ * selS-selE) and put the caret at `caret`. The text is worked out by
+ * editops.c; this applies it the way Find/Replace does. 1 on success.
+ */
+static int ApplyEdit(int start, int end, const wchar_t *text, int len,
+                     int selS, int selE, int caret)
+{
+    View_DocWillChange();
+    if (Hist_Edit(&A.hist, &A.doc, start, end, text, len, HIST_OTHER, selS, selE) != PW_OK) {
+        SetMsg(L"Not enough memory; nothing was changed");
+        return 0;
+    }
+    View_DocChanged(caret, caret);
+    return 1;
+}
+
+/* Replace the selection with text; the caret goes after it. */
+static void InsertText(const wchar_t *text, int len)
+{
+    int s, e;
+
+    View_GetSel(&s, &e);
+    ApplyEdit(s, e, text, len, s, e, s + len);
+}
+
+static void DoInsertDate(int which)
+{
+    SYSTEMTIME st;
+    wchar_t t[24];
+    int n;
+
+    GetLocalTime(&st);
+    n = Edit_DateTime(which, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, t, 24);
+    if (n > 0) InsertText(t, n);
+}
+
+/* 40 dashes on screens up to 480 px wide, else 72 (as 0.3). */
+static void DoInsertRule(void)
+{
+    wchar_t t[80];
+    int s, e, n;
+
+    View_GetSel(&s, &e);
+    n = Edit_Rule(&A.doc, s, GetSystemMetrics(SM_CXSCREEN) <= 480 ? 40 : 72, t, 80);
+    if (n > 0) ApplyEdit(s, e, t, n, s, e, s + n);
+}
+
+/*
+ * Cut Line: the caret's whole line, its line break included, to the
+ * clipboard (CRLF, as the EDIT control would put it) and out of the
+ * document as one undo step. Nothing is removed if the copy fails.
+ */
+static void DoCutLine(void)
+{
+    HLOCAL mem;
+    wchar_t *p;
+    int s, e, ls, le, n, ok = 0;
+
+    View_GetSel(&s, &e);
+    Edit_LineRange(&A.doc, s, &ls, &le);
+    if (le <= ls) {
+        SetMsg(L"Nothing to cut");
+        return;
+    }
+    /* Control characters for [ls, le): each line break becomes CR LF. */
+    n = (le - ls) + (Doc_LineFromPos(&A.doc, le) - Doc_LineFromPos(&A.doc, ls));
+    /* CE: clipboard data is a LocalAlloc block, and CE's LocalAlloc has
+     * no movable memory, so the handle is the pointer. */
+    if (OpenClipboard(A.main)) {
+        mem = LocalAlloc(LMEM_FIXED, (UINT)(n + 1) * sizeof(wchar_t));
+        p = (wchar_t *)mem;
+        if (p) ok = (Slice_Render(&A.doc, ls, le, p, n + 1) == n);
+        if (ok) {
+            EmptyClipboard();
+            ok = (SetClipboardData(CF_UNICODETEXT, mem) != NULL);
+        }
+        if (!ok && mem) LocalFree(mem);
+        CloseClipboard();
+    }
+    if (!ok) {
+        SetMsg(L"Could not copy the line to the clipboard; nothing was cut");
+        return;
+    }
+    ApplyEdit(ls, le, NULL, 0, s, e, ls);
+}
+
+static int SameText(const wchar_t *a, const wchar_t *b, int n)
+{
+    int i;
+
+    for (i = 0; i < n; i++) {
+        if (a[i] != b[i]) return 0;
+    }
+    return 1;
+}
+
+/*
+ * Reflow (Ctrl+J): the selection's lines, or the paragraph at the caret,
+ * re-wrapped at the column limit as one undo step.
+ */
+static void DoReflow(void)
+{
+    wchar_t *text, *out;
+    int s, e, rs, re, n, m;
+
+    View_GetSel(&s, &e);
+    if (!Edit_ReflowRange(&A.doc, s, e, &rs, &re)) {
+        SetMsg(L"No paragraph here to reflow");
+        return;
+    }
+    n = re - rs;
+    text = Pw_AllocChars(n + 1);
+    out = Pw_AllocChars(n + 1);
+    m = -1;
+    if (text && out && Doc_GetText(&A.doc, rs, n, text) == PW_OK) {
+        m = Edit_Reflow(text, n, A.colLimit, out, n + 1);
+    }
+    if (m < 0) {
+        SetMsg(L"Not enough memory to reflow; nothing was changed");
+    } else if (m == n && SameText(text, out, n)) {
+        SetMsg(L"Already flowed");
+    } else {
+        ApplyEdit(rs, re, out, m, s, e, rs + m);
+    }
+    Pw_Free(text);
+    Pw_Free(out);
+}
+
 /*
  * The editor's colours: the system's window colours, swapped by Inverse
  * Colors. Themes (later) choose the pair here; inverse swaps any of them.
@@ -512,6 +664,7 @@ static HMENU BuildMenu(void)
     HMENU bar = CreateMenu();
     HMENU file = CreatePopupMenu();
     HMENU edit = CreatePopupMenu();
+    HMENU insert = CreatePopupMenu();
     HMENU view = CreatePopupMenu();
     HMENU help = CreatePopupMenu();
 #if PW_DEBUG_TOOLS
@@ -529,6 +682,7 @@ static HMENU BuildMenu(void)
     AppendMenuW(edit, MF_STRING, IDM_EDIT_REDO, L"&Redo\tCtrl+Y");
     AppendMenuW(edit, MF_SEPARATOR, 0, NULL);
     AppendMenuW(edit, MF_STRING, IDM_EDIT_CUT, L"Cu&t\tCtrl+X");
+    AppendMenuW(edit, MF_STRING, IDM_EDIT_CUTLINE, L"Cut &Line\tCtrl+Shift+X");
     AppendMenuW(edit, MF_STRING, IDM_EDIT_COPY, L"&Copy\tCtrl+C");
     AppendMenuW(edit, MF_STRING, IDM_EDIT_PASTE, L"&Paste\tCtrl+V");
     AppendMenuW(edit, MF_STRING, IDM_EDIT_SELECTALL, L"Select &All\tCtrl+A");
@@ -537,6 +691,13 @@ static HMENU BuildMenu(void)
     AppendMenuW(edit, MF_STRING, IDM_EDIT_FINDNEXT, L"Find &Next\tCtrl+3");
     AppendMenuW(edit, MF_STRING, IDM_EDIT_REPLACE, L"R&eplace...\tCtrl+H");
     AppendMenuW(edit, MF_STRING, IDM_EDIT_GOTO, L"&Go to Line...\tCtrl+G");
+    AppendMenuW(edit, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(insert, MF_STRING, IDM_EDIT_INSDATE, L"&Date\tCtrl+;");
+    AppendMenuW(insert, MF_STRING, IDM_EDIT_INSTIME, L"&Time\tCtrl+'");
+    AppendMenuW(insert, MF_STRING, IDM_EDIT_INSDATETIME, L"Date && T&ime\tCtrl+:");
+    AppendMenuW(insert, MF_STRING, IDM_EDIT_INSRULE, L"Horizontal &Rule\tCtrl+R");
+    AppendMenuW(edit, MF_POPUP, (UINT)insert, L"I&nsert");
+    AppendMenuW(edit, MF_STRING, IDM_EDIT_REFLOW, L"Re&flow Paragraph\tCtrl+J");
 
     AppendMenuW(view, MF_STRING, IDM_VIEW_WORDWRAP, L"&Word Wrap\tAlt+W");
     AppendMenuW(view, MF_STRING, IDM_VIEW_LINENUMS, L"&Line Numbers\tAlt+L");
@@ -667,6 +828,12 @@ static void Command(int id)
         Find_ShowReplace();
         return;
     case IDM_EDIT_GOTO:      Find_ShowGoTo(); break;
+    case IDM_EDIT_CUTLINE:   DoCutLine(); break;
+    case IDM_EDIT_INSDATE:   DoInsertDate(PW_DATE); break;
+    case IDM_EDIT_INSTIME:   DoInsertDate(PW_TIME); break;
+    case IDM_EDIT_INSDATETIME: DoInsertDate(PW_DATETIME); break;
+    case IDM_EDIT_INSRULE:   DoInsertRule(); break;
+    case IDM_EDIT_REFLOW:    DoReflow(); break;
 
     case IDM_VIEW_WORDWRAP:
         if (View_SetWrap(!A.wrap)) {
@@ -753,6 +920,7 @@ static int OnCreate(HWND hwnd)
         return 0;
     }
     View_SetLineNumbers(A.lineNums);
+    View_SetTabSpaces(A.useTabs ? 0 : A.tabSize);
     ApplyColors();
     Find_Init(hwnd, g_hInst, &A.doc, &A.hist, SetMsg);
     Layout();

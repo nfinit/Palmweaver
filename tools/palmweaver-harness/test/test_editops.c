@@ -1,0 +1,231 @@
+/*
+ * test_editops.c - editops.c: Cut Line range, tab spaces, rule, date and
+ * time, reflow range and reflow (directed cases plus random properties).
+ */
+#include <string.h>
+#include "testutil.h"
+#include "editops.h"
+
+void suite_editops_basic(void)
+{
+    PwDoc d;
+    int s, e;
+    wchar_t t[64];
+
+    /* Cut Line: the whole line and its break; last line to the end. */
+    DocFromString(&d, L"one\ntwo\nthree");
+    Edit_LineRange(&d, 5, &s, &e);
+    CHECK_EQ_INT(s, 4);
+    CHECK_EQ_INT(e, 8);
+    Edit_LineRange(&d, 0, &s, &e);
+    CHECK_EQ_INT(s, 0);
+    CHECK_EQ_INT(e, 4);
+    Edit_LineRange(&d, 13, &s, &e);   /* caret at the very end */
+    CHECK_EQ_INT(s, 8);
+    CHECK_EQ_INT(e, 13);
+    Edit_LineRange(&d, 3, &s, &e);    /* caret before the line's break */
+    CHECK_EQ_INT(s, 0);
+    CHECK_EQ_INT(e, 4);
+    Doc_Free(&d);
+    Doc_Init(&d);
+    Edit_LineRange(&d, 0, &s, &e);    /* empty document */
+    CHECK_EQ_INT(s, 0);
+    CHECK_EQ_INT(e, 0);
+    Doc_Free(&d);
+
+    /* Tab spaces: to the next stop; tabs in the line count to their stop. */
+    DocFromString(&d, L"ab\tc\nxyz");
+    CHECK_EQ_INT(Edit_TabSpaces(&d, 0, 4), 4);
+    CHECK_EQ_INT(Edit_TabSpaces(&d, 1, 4), 3);
+    CHECK_EQ_INT(Edit_TabSpaces(&d, 2, 4), 2);
+    CHECK_EQ_INT(Edit_TabSpaces(&d, 3, 4), 4);   /* after the tab: col 4 */
+    CHECK_EQ_INT(Edit_TabSpaces(&d, 4, 4), 3);
+    CHECK_EQ_INT(Edit_TabSpaces(&d, 8, 4), 1);   /* "xyz|" on line 2 */
+    CHECK_EQ_INT(Edit_TabSpaces(&d, 8, 1), 1);
+    CHECK_EQ_INT(Edit_TabSpaces(&d, 8, 8), 5);
+    CHECK_EQ_INT(Edit_TabSpaces(&d, 8, 0), 1);   /* clamped to 1 */
+    CHECK_EQ_INT(Edit_TabSpaces(&d, 8, 99), 5);  /* clamped to 8 */
+
+    /* Rule: a break first unless at a line start, one always after. */
+    CHECK_EQ_INT(Edit_Rule(&d, 0, 3, t, 64), 4);
+    CHECK_EQ_WSTR(t, L"---\n");
+    CHECK_EQ_INT(Edit_Rule(&d, 5, 3, t, 64), 4);     /* start of line 2 */
+    CHECK_EQ_WSTR(t, L"---\n");
+    CHECK_EQ_INT(Edit_Rule(&d, 2, 3, t, 64), 5);
+    CHECK_EQ_WSTR(t, L"\n---\n");
+    CHECK_EQ_INT(Edit_Rule(&d, 2, 3, t, 6), 5);      /* exactly fits */
+    CHECK_EQ_INT(Edit_Rule(&d, 2, 3, t, 5), -1);
+    CHECK_EQ_INT(Edit_Rule(&d, 0, 0, t, 64), -1);
+    Doc_Free(&d);
+
+    /* Date and time. */
+    CHECK_EQ_INT(Edit_DateTime(PW_DATE, 2026, 12, 7, 9, 5, t, 64), 10);
+    CHECK_EQ_WSTR(t, L"2026-12-07");
+    CHECK_EQ_INT(Edit_DateTime(PW_TIME, 2026, 12, 7, 9, 5, t, 64), 5);
+    CHECK_EQ_WSTR(t, L"09:05");
+    CHECK_EQ_INT(Edit_DateTime(PW_DATETIME, 1999, 1, 31, 23, 59, t, 64), 16);
+    CHECK_EQ_WSTR(t, L"1999-01-31 23:59");
+    CHECK_EQ_INT(Edit_DateTime(PW_DATETIME, 1999, 1, 31, 23, 59, t, 17), 16);
+    CHECK_EQ_INT(Edit_DateTime(PW_DATETIME, 1999, 1, 31, 23, 59, t, 16), -1);
+    CHECK_EQ_INT(Edit_DateTime(7, 1999, 1, 31, 23, 59, t, 64), -1);
+    CHECK_EQ_INT(Edit_DateTime(PW_DATE, 12345, 0, 100, 0, 0, t, 64), 10);
+    CHECK_EQ_WSTR(t, L"9999-00-99");   /* clamped to the digits */
+}
+
+void suite_editops_reflow(void)
+{
+    PwDoc d;
+    int s, e;
+    wchar_t out[512];
+
+    /* Range: the paragraph around the caret, between blank lines. */
+    DocFromString(&d, L"a\nb\n\nc d\ne\n \t\nf");
+    CHECK(Edit_ReflowRange(&d, 0, 0, &s, &e));
+    CHECK_EQ_INT(s, 0);
+    CHECK_EQ_INT(e, 3);
+    CHECK(Edit_ReflowRange(&d, 8, 8, &s, &e));
+    CHECK_EQ_INT(s, 5);
+    CHECK_EQ_INT(e, 10);
+    CHECK(Edit_ReflowRange(&d, 2, 2, &s, &e));    /* second line: up too */
+    CHECK_EQ_INT(s, 0);
+    CHECK_EQ_INT(e, 3);
+    CHECK(Edit_ReflowRange(&d, 9, 9, &s, &e));    /* "e": up to "c d" */
+    CHECK_EQ_INT(s, 5);
+    CHECK_EQ_INT(e, 10);
+    CHECK(!Edit_ReflowRange(&d, 4, 4, &s, &e));   /* empty line */
+    CHECK(!Edit_ReflowRange(&d, 12, 12, &s, &e)); /* space and tab only */
+    CHECK(Edit_ReflowRange(&d, 14, 14, &s, &e));  /* last line */
+    CHECK_EQ_INT(s, 14);
+    CHECK_EQ_INT(e, 15);
+    /* A selection: just its lines, whole (not the whole paragraph);
+     * ending at a line start leaves that line out. */
+    CHECK(Edit_ReflowRange(&d, 1, 6, &s, &e));
+    CHECK_EQ_INT(s, 0);
+    CHECK_EQ_INT(e, 8);                           /* end of "c d" */
+    CHECK(Edit_ReflowRange(&d, 6, 1, &s, &e));   /* reversed */
+    CHECK_EQ_INT(s, 0);
+    CHECK_EQ_INT(e, 8);
+    CHECK(Edit_ReflowRange(&d, 2, 5, &s, &e));
+    CHECK_EQ_INT(s, 2);
+    CHECK_EQ_INT(e, 5);
+    Doc_Free(&d);
+
+    /* Reflow. */
+    CHECK_EQ_INT(Edit_Reflow(L"one two\nthree", 13, 20, out, 512), 13);
+    CHECK_EQ_WSTR(out, L"one two three");
+    CHECK_EQ_INT(Edit_Reflow(L"  one\t two  \n  three ", 21, 20, out, 512), 13);
+    CHECK_EQ_WSTR(out, L"one two three");
+    /* wraps at 20: "aaaa bbbb cccc dddd" is 19, + " eeee" would be 24 */
+    CHECK_EQ_INT(Edit_Reflow(L"aaaa bbbb cccc dddd eeee", 24, 20, out, 512), 24);
+    CHECK_EQ_WSTR(out, L"aaaa bbbb cccc dddd\neeee");
+    /* exactly 20 fits */
+    CHECK_EQ_INT(Edit_Reflow(L"aaaa bbbb cccc dddde f", 22, 20, out, 512), 22);
+    CHECK_EQ_WSTR(out, L"aaaa bbbb cccc dddde\nf");
+    /* a long word gets its own line */
+    CHECK_EQ_INT(Edit_Reflow(L"a xxxxxxxxxxxxxxxxxxxxxxxxx b", 29, 20, out, 512), 29);
+    CHECK_EQ_WSTR(out, L"a\nxxxxxxxxxxxxxxxxxxxxxxxxx\nb");
+    /* blank lines stay (emptied), the final break stays */
+    CHECK_EQ_INT(Edit_Reflow(L"a\nb\n \t\nc\n", 9, 20, out, 512), 7);
+    CHECK_EQ_WSTR(out, L"a b\n\nc\n");
+    CHECK_EQ_INT(Edit_Reflow(L"\n\n", 2, 20, out, 512), 2);
+    CHECK_EQ_WSTR(out, L"\n\n");
+    CHECK_EQ_INT(Edit_Reflow(L"", 0, 20, out, 512), 0);
+    CHECK_EQ_WSTR(out, L"");
+    CHECK_EQ_INT(Edit_Reflow(L"\n", 1, 20, out, 512), 1);
+    CHECK_EQ_WSTR(out, L"\n");
+    CHECK_EQ_INT(Edit_Reflow(L"  ", 2, 20, out, 512), 0);
+    /* width clamps to 20..200 */
+    CHECK_EQ_INT(Edit_Reflow(L"aaaa bbbb cccc dddd eeee", 24, 5, out, 512), 24);
+    CHECK_EQ_WSTR(out, L"aaaa bbbb cccc dddd\neeee");
+    /* too small a buffer */
+    CHECK_EQ_INT(Edit_Reflow(L"one two", 7, 20, out, 7), -1);
+    CHECK_EQ_INT(Edit_Reflow(L"one two", 7, 20, out, 8), 7);
+    CHECK_EQ_INT(Edit_Reflow(L"a\n", 2, 20, out, 2), -1);
+    CHECK_EQ_INT(Edit_Reflow(NULL, 3, 20, out, 8), -1);
+}
+
+/* Random text: properties of Edit_Reflow. */
+void suite_editops_reflow_random(void)
+{
+    static const wchar_t alpha[] = L"ab  \t\n\n";
+    wchar_t text[400], out[401], again[401];
+    int round, i, n, m, m2, width, k, col, wordsIn, wordsOut, blankIn, emptyOut, start, blank;
+
+    Rng_Seed(31337UL);
+    for (round = 0; round < 5000; round++) {
+        n = Rng_Next(300);
+        for (i = 0; i < n; i++) text[i] = alpha[Rng_Next(7)];
+        width = 20 + Rng_Next(30);
+        m = Edit_Reflow(text, n, width, out, n + 1);
+        CHECK(m >= 0 && m <= n);
+        if (m < 0) continue;
+
+        /* the same words in the same order */
+        wordsIn = wordsOut = 0;
+        for (i = 0; i < n; i++) {
+            if (text[i] != L' ' && text[i] != L'\t' && text[i] != L'\n' &&
+                (i == 0 || text[i - 1] == L' ' || text[i - 1] == L'\t' || text[i - 1] == L'\n')) wordsIn++;
+        }
+        for (i = 0; i < m; i++) {
+            CHECK(out[i] != L'\t');
+            if (out[i] != L' ' && out[i] != L'\n' && (i == 0 || out[i - 1] == L' ' || out[i - 1] == L'\n')) wordsOut++;
+            if (out[i] == L' ') CHECK(i > 0 && out[i - 1] != L' ' && out[i - 1] != L'\n' &&
+                                      i + 1 < m && out[i + 1] != L' ' && out[i + 1] != L'\n');
+        }
+        CHECK_EQ_INT(wordsOut, wordsIn);
+        {
+            /* letters only, in order */
+            int a = 0, b = 0;
+            while (1) {
+                while (a < n && (text[a] == L' ' || text[a] == L'\t' || text[a] == L'\n')) a++;
+                while (b < m && (out[b] == L' ' || out[b] == L'\n')) b++;
+                if (a >= n || b >= m) break;
+                if (text[a] != out[b]) break;
+                a++;
+                b++;
+            }
+            while (a < n && (text[a] == L' ' || text[a] == L'\t' || text[a] == L'\n')) a++;
+            while (b < m && (out[b] == L' ' || out[b] == L'\n')) b++;
+            CHECK(a == n && b == m);
+        }
+
+        /* lines fit the width unless they are one word */
+        col = 0;
+        k = 1;   /* words on this line */
+        for (i = 0; i <= m; i++) {
+            if (i == m || out[i] == L'\n') {
+                if (k > 1) CHECK(col <= width);
+                col = 0;
+                k = 1;
+            } else {
+                if (out[i] == L' ') k++;
+                col++;
+            }
+        }
+
+        /* Split on '\n' (a final break leaves an empty last piece): every
+         * blank input line is an empty output line, and vice versa. */
+        blankIn = emptyOut = 0;
+        for (start = 0, i = 0; i <= n; i++) {
+            if (i == n || text[i] == L'\n') {
+                blank = 1;
+                for (k = start; k < i; k++) if (text[k] != L' ' && text[k] != L'\t') blank = 0;
+                blankIn += blank;
+                start = i + 1;
+            }
+        }
+        for (start = 0, i = 0; i <= m; i++) {
+            if (i == m || out[i] == L'\n') {
+                emptyOut += (i == start);
+                start = i + 1;
+            }
+        }
+        CHECK_EQ_INT(emptyOut, blankIn);
+
+        /* a final break stays; reflowing twice changes nothing */
+        if (n > 0 && text[n - 1] == L'\n') CHECK(m > 0 && out[m - 1] == L'\n');
+        m2 = Edit_Reflow(out, m, width, again, m + 1);
+        CHECK_EQ_INT(m2, m);
+        if (m2 == m) CHECK(memcmp(out, again, sizeof(wchar_t) * (size_t)m) == 0);
+    }
+}

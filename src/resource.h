@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.26"
+#define PALMWEAVER_VERSION      L"0.4.0.27"
 
 /*
  * Debug menu (timing readout, slice sizes, redraw freeze): development
@@ -61,6 +61,12 @@
 #define IDM_EDIT_FINDNEXT       321
 #define IDM_EDIT_REPLACE        322
 #define IDM_EDIT_GOTO           323
+#define IDM_EDIT_CUTLINE        324
+#define IDM_EDIT_INSDATE        325
+#define IDM_EDIT_INSTIME        326
+#define IDM_EDIT_INSDATETIME    327
+#define IDM_EDIT_INSRULE        328
+#define IDM_EDIT_REFLOW         329
 
 #define IDM_VIEW_WORDWRAP       351
 #define IDM_VIEW_STATUSBAR      353
