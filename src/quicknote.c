@@ -91,17 +91,64 @@ static int Join3(const wchar_t *a, const wchar_t *b, const wchar_t *c, wchar_t *
     return PW_ETOOBIG;
 }
 
-int QNote_Folder(const wchar_t *name, wchar_t *out, int cap)
+static int BadNameChar(wchar_t c)
+{
+    return c < 32 || c == L':' || c == L'*' || c == L'?' || c == L'"' ||
+           c == L'<' || c == L'>' || c == L'|';
+}
+
+int QNote_NormalizePath(const wchar_t *in, wchar_t *out, int cap)
+{
+    int i = 0, n = 0, s, e, k;
+
+    if (!out || cap < 1) return PW_ETOOBIG;
+    out[0] = 0;
+    if (!in) return PW_EINVAL;
+    for (;;) {
+        while (in[i] == L'\\' || in[i] == L'/') i++;   /* separators, empty parts */
+        if (!in[i]) break;
+        s = i;
+        while (in[i] && in[i] != L'\\' && in[i] != L'/') {
+            if (BadNameChar(in[i])) {
+                out[0] = 0;
+                return PW_EINVAL;
+            }
+            i++;
+        }
+        e = i;
+        while (s < e && in[s] == L' ') s++;
+        while (e > s && in[e - 1] == L' ') e--;
+        if (s == e) continue;                      /* only spaces: an empty part */
+        if (in[e - 1] == L'.') {   /* ".", "..", "name." */
+            out[0] = 0;
+            return PW_EINVAL;
+        }
+        if (n + 1 + (e - s) + 1 > cap) {
+            out[0] = 0;
+            return PW_ETOOBIG;
+        }
+        out[n++] = L'\\';
+        for (k = s; k < e; k++) out[n++] = in[k];
+        out[n] = 0;
+    }
+    return n ? PW_OK : PW_EINVAL;   /* nothing left: the root */
+}
+
+int QNote_Folder(const wchar_t *name, const wchar_t *path, wchar_t *out, int cap)
 {
     int i;
 
-    if (!name) return Join3(QNOTE_DEVICE_FOLDER, NULL, NULL, out, cap);
+    if (out && cap > 0) out[0] = 0;
+    if (!path || (path[0] && path[0] != L'\\')) return PW_EINVAL;
+    if (!name) {
+        if (!path[0]) return PW_EINVAL;   /* notes at the device's root: no */
+        return Join3(path, NULL, NULL, out, cap);
+    }
     if (!name[0]) return PW_EINVAL;
     for (i = 0; name[i]; i++) {
         if (name[i] == L'\\') return PW_EINVAL;
     }
-    if (Join3(L"\\", name, L"\\", out, cap) != PW_OK) return PW_ETOOBIG;
-    return Pw_StrAppend(out, cap, QNOTE_FOLDER) ? PW_OK : (out[0] = 0, PW_ETOOBIG);
+    return Join3(L"\\", name, path, out, cap);
 }
 
 /* Zero-padded decimal, `digits` wide (value fits). */

@@ -116,18 +116,27 @@ void suite_qnote_paths(void)
 {
     wchar_t out[CAP], small[12];
 
-    CHECK_EQ_INT(QNote_Folder(L"Disk", out, CAP), PW_OK);
-    CHECK_EQ_WSTR(out, L"\\Disk\\Notes");
-    CHECK_EQ_INT(QNote_Folder(L"Storage Card2", out, CAP), PW_OK);
-    CHECK_EQ_WSTR(out, L"\\Storage Card2\\Notes");
-    CHECK_EQ_INT(QNote_Folder(NULL, out, CAP), PW_OK);
+    /* In a card: "\<name>" + the path; in device memory: the path. */
+    CHECK_EQ_INT(QNote_Folder(L"Disk", QNOTE_DEFAULT_PATH, out, CAP), PW_OK);
+    CHECK_EQ_WSTR(out, L"\\Disk\\My Documents\\Notes");
+    CHECK_EQ_INT(QNote_Folder(L"Storage Card2", L"\\Notes", out, CAP), PW_OK);
+    CHECK_EQ_WSTR(out, L"\\Storage Card2\\Notes");   /* 0.3's place */
+    CHECK_EQ_INT(QNote_Folder(NULL, QNOTE_DEFAULT_PATH, out, CAP), PW_OK);
     CHECK_EQ_WSTR(out, L"\\My Documents\\Notes");
-    CHECK_EQ_INT(QNote_Folder(L"", out, CAP), PW_EINVAL);
-    CHECK_EQ_INT(QNote_Folder(L"a\\b", out, CAP), PW_EINVAL);
-    CHECK_EQ_INT(QNote_Folder(L"Storage Card", small, 12), PW_ETOOBIG);
+    CHECK_EQ_INT(QNote_Folder(L"Disk", L"", out, CAP), PW_OK);   /* the card's root */
+    CHECK_EQ_WSTR(out, L"\\Disk");
+    CHECK_EQ_INT(QNote_Folder(NULL, L"", out, CAP), PW_EINVAL);   /* device root */
+    CHECK_EQ_WSTR(out, L"");
+    CHECK_EQ_INT(QNote_Folder(L"Disk", L"Notes", out, CAP), PW_EINVAL);   /* not stored form */
+    CHECK_EQ_INT(QNote_Folder(L"Disk", NULL, out, CAP), PW_EINVAL);
+    CHECK_EQ_INT(QNote_Folder(L"", L"\\Notes", out, CAP), PW_EINVAL);
+    CHECK_EQ_INT(QNote_Folder(L"a\\b", L"\\Notes", out, CAP), PW_EINVAL);
+    CHECK_EQ_INT(QNote_Folder(L"Storage Card", L"\\Notes", small, 12), PW_ETOOBIG);
     CHECK_EQ_WSTR(small, L"");
-    CHECK_EQ_INT(QNote_Folder(L"D", small, 8), PW_ETOOBIG);   /* "\D\Notes" + NUL = 9 */
-    CHECK_EQ_INT(QNote_Folder(L"D", small, 9), PW_OK);
+    CHECK_EQ_INT(QNote_Folder(L"D", L"\\Notes", small, 8), PW_ETOOBIG);   /* "\D\Notes" + NUL = 9 */
+    CHECK_EQ_INT(QNote_Folder(L"D", L"\\Notes", small, 9), PW_OK);
+    CHECK_EQ_INT(QNote_Folder(NULL, L"\\Notes", small, 6), PW_ETOOBIG);   /* needs 7 */
+    CHECK_EQ_INT(QNote_Folder(NULL, L"\\Notes", small, 7), PW_OK);
 
     CHECK_EQ_INT(QNote_FileName(L"\\Disk\\Notes", 2026, 12, 8, out, CAP), PW_OK);
     CHECK_EQ_WSTR(out, L"\\Disk\\Notes\\2026-12-08.txt");
@@ -145,10 +154,60 @@ void suite_qnote_paths(void)
     CHECK_EQ_WSTR(out, L"");
     CHECK_EQ_INT(QNote_FileName(L"\\N", 2026, 1, 1, out, 18), PW_OK);
 
-    CHECK_EQ_INT(QNote_MarkerPath(L"\\Disk\\Notes", out, CAP), PW_OK);
-    CHECK_EQ_WSTR(out, L"\\Disk\\Notes\\Palmweaver.id");
+    CHECK_EQ_INT(QNote_MarkerPath(L"\\Disk", out, CAP), PW_OK);   /* at the card's root */
+    CHECK_EQ_WSTR(out, L"\\Disk\\Palmweaver.id");
     CHECK_EQ_INT(QNote_MarkerPath(L"", out, CAP), PW_EINVAL);
     CHECK_EQ_INT(QNote_MarkerPath(L"\\Disk\\Notes", small, 12), PW_ETOOBIG);
+}
+
+/* QNote_NormalizePath's result for in, or "!<status>" on failure. */
+static const wchar_t *Norm(const wchar_t *in)
+{
+    static wchar_t out[CAP];
+    int st = QNote_NormalizePath(in, out, CAP);
+
+    if (st == PW_OK) return out;
+    CHECK_EQ_WSTR(out, L"");   /* failures leave out empty */
+    return st == PW_EINVAL ? L"!inval" : L"!toobig";
+}
+
+void suite_qnote_normpath(void)
+{
+    wchar_t small[8];
+
+    CHECK_EQ_WSTR(Norm(L"\\My Documents\\Notes"), L"\\My Documents\\Notes");
+    CHECK_EQ_WSTR(Norm(L"/My Documents/Notes"), L"\\My Documents\\Notes");   /* owner typed it so */
+    CHECK_EQ_WSTR(Norm(L"My Documents\\Notes\\"), L"\\My Documents\\Notes");
+    CHECK_EQ_WSTR(Norm(L"\\\\Notes//2026\\/"), L"\\Notes\\2026");
+    CHECK_EQ_WSTR(Norm(L"  \\ My Documents \\ Notes  "), L"\\My Documents\\Notes");
+    CHECK_EQ_WSTR(Norm(L"\\a\\  \\b"), L"\\a\\b");   /* a part of spaces: dropped */
+    CHECK_EQ_WSTR(Norm(L"Notes"), L"\\Notes");
+    CHECK_EQ_WSTR(Norm(L"\\.hidden\\x.y"), L"\\.hidden\\x.y");
+    CHECK_EQ_WSTR(Norm(L"\\Caf\x00E9"), L"\\Caf\x00E9");
+
+    CHECK_EQ_WSTR(Norm(L""), L"!inval");
+    CHECK_EQ_WSTR(Norm(L"\\"), L"!inval");
+    CHECK_EQ_WSTR(Norm(L" / \\ "), L"!inval");
+    CHECK_EQ_WSTR(Norm(L"\\a\\..\\b"), L"!inval");
+    CHECK_EQ_WSTR(Norm(L"\\a\\."), L"!inval");
+    CHECK_EQ_WSTR(Norm(L"\\Notes."), L"!inval");
+    CHECK_EQ_WSTR(Norm(L"C:\\Notes"), L"!inval");
+    CHECK_EQ_WSTR(Norm(L"\\a*b"), L"!inval");
+    CHECK_EQ_WSTR(Norm(L"\\a?"), L"!inval");
+    CHECK_EQ_WSTR(Norm(L"\\a\"b"), L"!inval");
+    CHECK_EQ_WSTR(Norm(L"\\<a>"), L"!inval");
+    CHECK_EQ_WSTR(Norm(L"\\a|b"), L"!inval");
+    CHECK_EQ_WSTR(Norm(L"\\a\tb"), L"!inval");
+    CHECK_EQ_INT(QNote_NormalizePath(NULL, small, 8), PW_EINVAL);
+
+    /* cap: "\Notes" + NUL = 7. */
+    CHECK_EQ_INT(QNote_NormalizePath(L"Notes", small, 7), PW_OK);
+    CHECK_EQ_WSTR(small, L"\\Notes");
+    CHECK_EQ_INT(QNote_NormalizePath(L"Notes", small, 6), PW_ETOOBIG);
+    CHECK_EQ_WSTR(small, L"");
+    CHECK_EQ_INT(QNote_NormalizePath(L"\\a\\Notes", small, 8), PW_ETOOBIG);   /* needs 9 */
+    CHECK_EQ_WSTR(small, L"");
+    CHECK_EQ_INT(QNote_NormalizePath(L"x", small, 0), PW_ETOOBIG);
 }
 
 /* QNote_ParseId on a C string's bytes. */

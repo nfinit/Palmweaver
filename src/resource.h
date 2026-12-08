@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.62"
+#define PALMWEAVER_VERSION      L"0.4.0.63"
 
 /*
  * Debug menu (timing readout, slice sizes, redraw freeze): development
@@ -129,8 +129,9 @@
 #define IDC_OPT_HIDETASKBAR     1153
 #define IDC_OPT_DSLABEL1        1160
 /* Quick Note (1170-1189) */
-#define IDC_OPT_QNPLACE         1170   /* Notes go to: */
+#define IDC_OPT_QNPLACE         1170   /* Preferred volume: */
 #define IDC_OPT_QNFOLDER        1171   /* the folder that means */
+#define IDC_OPT_QNPATH          1172   /* Note path: */
 #define IDC_OPT_QNLABEL1        1180
 #define IDC_OPT_QNLABEL2        1181
 

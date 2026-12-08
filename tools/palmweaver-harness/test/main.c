@@ -59,6 +59,7 @@ void suite_cmdline_limits(void);
 void suite_cmdline_switch(void);
 void suite_qnote_choose(void);
 void suite_qnote_paths(void);
+void suite_qnote_normpath(void);
 void suite_qnote_ids(void);
 void suite_editops_basic(void);
 void suite_editops_reflow(void);
@@ -113,6 +114,7 @@ int main(void)
     RUN_SUITE(suite_cmdline_switch);
     RUN_SUITE(suite_qnote_choose);
     RUN_SUITE(suite_qnote_paths);
+    RUN_SUITE(suite_qnote_normpath);
     RUN_SUITE(suite_qnote_ids);
     RUN_SUITE(suite_editops_basic);
     RUN_SUITE(suite_editops_reflow);

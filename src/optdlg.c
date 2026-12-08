@@ -181,23 +181,34 @@ static int ShownPlace(HWND dlg)
     return (int)SendMessageW(box, CB_GETITEMDATA, (WPARAM)i, 0);
 }
 
-/* Under the list: the folder the choice shown means. */
+/* The path box's text in stored form, into out (MAX_PATH chars); 0 if
+ * it isn't a usable path (out is then ""). */
+static int TypedPath(HWND dlg, wchar_t *out)
+{
+    static wchar_t typed[MAX_PATH];   /* modal: one at a time */
+
+    GetWindowTextW(GetDlgItem(dlg, IDC_OPT_QNPATH), typed, MAX_PATH);
+    return QNote_NormalizePath(typed, out, MAX_PATH) == PW_OK;
+}
+
+/* Under the boxes: the folder the volume and path shown mean. */
 static void ShowQnFolder(HWND dlg)
 {
+    static wchar_t t[QN_TEXT_CHARS], name[MAX_PATH], path[MAX_PATH], folder[MAX_PATH];
     HWND box = GetDlgItem(dlg, IDC_OPT_QNPLACE);
-    wchar_t t[QN_TEXT_CHARS], name[MAX_PATH], folder[MAX_PATH];
     int i = (int)SendMessageW(box, CB_GETCURSEL, 0, 0);
     int place = ShownPlace(dlg);
+    const wchar_t *card = NULL;
 
     folder[0] = 0;
     if (place >= 0 && i != CB_ERR &&
         SendMessageW(box, CB_GETLBTEXTLEN, (WPARAM)i, 0) < MAX_PATH) {
         SendMessageW(box, CB_GETLBTEXT, (WPARAM)i, (LPARAM)name);
-        QNote_Folder(name, folder, MAX_PATH);   /* "" if it doesn't fit */
+        card = name;
     }
-    if (!folder[0]) Pw_StrCopy(folder, MAX_PATH, QNOTE_DEVICE_FOLDER);
+    if (TypedPath(dlg, path)) QNote_Folder(card, path, folder, MAX_PATH);   /* "" if too long */
     Pw_StrCopy(t, QN_TEXT_CHARS, place == OPT_QN_MISSING ? L"Until it is back: " : L"Folder: ");
-    Pw_StrAppend(t, QN_TEXT_CHARS, folder);
+    Pw_StrAppend(t, QN_TEXT_CHARS, folder[0] ? folder : L"(not a usable path)");
     SetWindowTextW(GetDlgItem(dlg, IDC_OPT_QNFOLDER), t);
 }
 
@@ -214,25 +225,40 @@ static void AddPlace(HWND box, const wchar_t *text, int place)
 static void FillPlaces(HWND dlg)
 {
     HWND box = GetDlgItem(dlg, IDC_OPT_QNPLACE);
+    HWND path = GetDlgItem(dlg, IDC_OPT_QNPATH);
     int i;
 
+    SendMessageW(path, EM_LIMITTEXT, MAX_PATH - 1, 0);
+    SetWindowTextW(path, O.o->qnPath);   /* before ShowQnFolder reads it */
     AddPlace(box, L"Device memory", OPT_QN_DEVICE);
     for (i = 0; i < O.o->nCards && i < OPT_MAX_CARDS; i++) {
         if (O.o->cards[i] && O.o->cards[i][0]) AddPlace(box, O.o->cards[i], i);
     }
-    if (O.o->qnPlace == OPT_QN_MISSING) AddPlace(box, L"Chosen card (not in)", OPT_QN_MISSING);
+    if (O.o->qnPlace == OPT_QN_MISSING) AddPlace(box, L"Preferred card (not in)", OPT_QN_MISSING);
     if (SendMessageW(box, CB_GETCURSEL, 0, 0) == CB_ERR) SendMessageW(box, CB_SETCURSEL, 0, 0);
     ShowQnFolder(dlg);
 }
 
 /* The choice into O.o: qnPlace, and qnCard for a card (from the list's
- * own copy of its name). 0 if a card's name is too long (can't be). */
+ * own copy of its name), and qnPath. 0 if the path isn't usable (said,
+ * its box focused) or a card's name is too long (can't be). */
 static int TakePlace(HWND dlg)
 {
     HWND box = GetDlgItem(dlg, IDC_OPT_QNPLACE);
     int i = (int)SendMessageW(box, CB_GETCURSEL, 0, 0);
     int place = ShownPlace(dlg);
 
+    if (!TypedPath(dlg, O.o->qnPath)) {
+        HWND box = GetDlgItem(dlg, IDC_OPT_QNPATH);
+
+        ShowPage(dlg, PageOf(IDC_OPT_QNPATH));
+        MessageBoxW(dlg, L"Note path must name a folder, like \\My Documents\\Notes. "
+                         L"Folder names can't hold : * ? \" < > | or end with a dot.",
+                    L"Options", MB_OK | MB_ICONEXCLAMATION);
+        SetFocus(box);
+        SendMessageW(box, EM_SETSEL, 0, -1);
+        return 0;
+    }
     O.o->qnCard[0] = 0;
     if (place >= 0) {
         if (i == CB_ERR || SendMessageW(box, CB_GETLBTEXTLEN, (WPARAM)i, 0) >= MAX_PATH) return 0;
@@ -338,6 +364,9 @@ static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         switch (LOWORD(wp)) {
         case IDC_OPT_QNPLACE:
             if (HIWORD(wp) == CBN_SELCHANGE) ShowQnFolder(dlg);
+            return TRUE;
+        case IDC_OPT_QNPATH:
+            if (HIWORD(wp) == EN_CHANGE) ShowQnFolder(dlg);
             return TRUE;
         case IDC_OPT_FIXEDONLY: {
             wchar_t keep[LF_FACESIZE];

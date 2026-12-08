@@ -4,8 +4,9 @@
  * A modal dialog (IDD_OPTIONS in palmweaver.rc) over the settings that
  * have no menu item, on three pages: Editor (what the Tab key types, its
  * width, the reflow column, line endings), Display (the editor font,
- * whether full screen hides the taskbar) and Quick Note (where notes go:
- * device memory or one of the cards that are in).
+ * whether full screen hides the taskbar) and Quick Note (the preferred
+ * volume: device memory or one of the cards that are in; and the notes
+ * folder's path inside it).
  * The font list is every installed family except symbol fonts. The
  * caller copies its values in and saves what changed; the dialog only
  * edits the struct. View toggles stay on the View menu.
@@ -39,6 +40,8 @@ typedef struct PwOptions {
                      * OPT_QN_MISSING (the chosen card isn't in; offered
                      * only when it is the choice coming in) */
     wchar_t qnCard[MAX_PATH];   /* out: the chosen card's name, when qnPlace >= 0 */
+    wchar_t qnPath[MAX_PATH];   /* in/out: the notes path, stored form
+                                 * (QNote_NormalizePath); typed "/" or "\\" */
 } PwOptions;
 
 #define OPT_QN_DEVICE  (-1)   /* device memory */

@@ -6,22 +6,24 @@
  * with the soft reset (the 620LX gives the PCMCIA card the first name if
  * it is in at reset), and the owner's 2.11/3.0 devices have them renamed
  * in the registry (often "Disk"). So the chosen card is known by an ID:
- * a marker file in its Notes folder holds it, and the registry keeps the
+ * a hidden marker file at its root holds it, and the registry keeps the
  * same ID (QuickNoteCard). The app lists the root's volumes and reads
  * each card's marker; QNote_Choose decides from that.
  *
  * Owner rules (2026-12-08): notes go to the chosen card, else to device
  * memory, never to another card; nothing is asked, the status bar says
- * where the note went.
+ * where the note went. The notes folder is one path (QuickNotePath,
+ * default \My Documents\Notes) inside whichever volume is used:
+ * \My Documents\Notes in device memory, \<card>\My Documents\Notes on a
+ * card (owner, 2026-12-08). 0.3 used \<card>\Notes.
  */
 #ifndef QUICKNOTE_H
 #define QUICKNOTE_H
 
 #include "pwport.h"
 
-#define QNOTE_FOLDER        L"Notes"                /* on a card: \<card>\Notes */
-#define QNOTE_DEVICE_FOLDER L"\\My Documents\\Notes"
-#define QNOTE_MARKER        L"Palmweaver.id"        /* in a card's Notes folder */
+#define QNOTE_DEFAULT_PATH  L"\\My Documents\\Notes"   /* QuickNotePath's default */
+#define QNOTE_MARKER        L"Palmweaver.id"        /* at a card's root, hidden */
 #define QNOTE_MEMORY        L"memory"               /* stored choice: device memory */
 #define QNOTE_ID_MAX        16                      /* an ID's chars, at most */
 #define QNOTE_ID_CAP        (QNOTE_ID_MAX + 1)
@@ -32,7 +34,7 @@
 typedef struct {
     const wchar_t *name;   /* its name, no backslashes ("Storage Card", "Disk") */
     int card;              /* a mounted card (CE: FILE_ATTRIBUTE_TEMPORARY) */
-    int hasNotes;          /* it has a Notes folder */
+    int hasNotes;          /* it has the notes folder (QuickNotePath) */
     const wchar_t *id;     /* the ID in its marker; NULL or "" if none */
 } QNoteVolume;
 
@@ -42,7 +44,8 @@ typedef struct {
 #define QNOTE_MISSING  2   /* the chosen card isn't in: device memory */
 #define QNOTE_ADOPT    3   /* nothing chosen yet, and one card is the clear
                             * choice (the only one with a marker, else the
-                            * only one with a Notes folder, as 0.3 left):
+                            * only one with the notes folder; 0.3's, when
+                            * the path is \Notes):
                             * use it, and store its ID (or write a marker) */
 #define QNOTE_UNSURE   4   /* nothing chosen yet, and several cards qualify:
                             * device memory until the owner chooses */
@@ -56,10 +59,25 @@ typedef struct {
  */
 int QNote_Choose(const QNoteVolume *v, int n, const wchar_t *chosen, int *which);
 
-/* A card's notes folder, "\<name>\Notes", or the device's when name is
- * NULL. PW_OK; PW_EINVAL for an empty name or one with a backslash;
- * PW_ETOOBIG if cap is too small (out is then ""). */
-int QNote_Folder(const wchar_t *name, wchar_t *out, int cap);
+/*
+ * The notes path as typed (Options) into its stored form: "/" taken as
+ * "\", one leading "\", no trailing one, no empty parts, spaces around
+ * each part trimmed. PW_OK; PW_EINVAL (out "") if nothing is left (the
+ * root), a part is "." or ".." or ends with a dot, or a character can't
+ * be in a file name (: * ? " < > | or a control character); PW_ETOOBIG
+ * (out "") if cap is too small. in and out may not overlap.
+ */
+int QNote_NormalizePath(const wchar_t *in, wchar_t *out, int cap);
+
+/*
+ * The notes folder in a volume: path (stored form: "\a\b", or "" for
+ * the volume's root) in card `name` ("\<name>" + path), or in device
+ * memory when name is NULL (path itself; its root is refused). PW_OK;
+ * PW_EINVAL for an empty name, one with a backslash, a path that doesn't
+ * start with one, or the device root; PW_ETOOBIG if cap is too small
+ * (out is then "").
+ */
+int QNote_Folder(const wchar_t *name, const wchar_t *path, wchar_t *out, int cap);
 
 /* "<folder>\YYYY-MM-DD.txt". PW_OK; PW_EINVAL for a date out of range
  * (year 1601-9999, month 1-12, day 1-31) or no folder; PW_ETOOBIG as above. */

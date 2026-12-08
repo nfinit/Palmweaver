@@ -85,11 +85,11 @@ BEGIN
     AUTOCHECKBOX    "Fixed-width fonts only", IDC_OPT_FIXEDONLY, 64, 37, 110, 10, WS_GROUP | WS_TABSTOP
     AUTOCHECKBOX    "Hide taskbar in full screen", IDC_OPT_HIDETASKBAR, 10, 53, 140, 10, WS_GROUP | WS_TABSTOP
     /* Quick Note */
-    LTEXT           "Notes go to:", IDC_OPT_QNLABEL1, 10, 23, 52, 8
-    COMBOBOX        IDC_OPT_QNPLACE, 64, 21, 118, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP
-    LTEXT           "", IDC_OPT_QNFOLDER, 10, 38, 174, 8
-    LTEXT           "A card is known by a hidden file in its Notes folder, so it is found whatever its name. While it is out, notes go to device memory.",
-                    IDC_OPT_QNLABEL2, 10, 52, 174, 32
+    LTEXT           "Preferred volume:", IDC_OPT_QNLABEL1, 10, 23, 62, 8
+    COMBOBOX        IDC_OPT_QNPLACE, 74, 21, 110, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP
+    LTEXT           "Note path:", IDC_OPT_QNLABEL2, 10, 39, 62, 8
+    EDITTEXT        IDC_OPT_QNPATH, 74, 37, 110, 12, ES_AUTOHSCROLL | WS_GROUP
+    LTEXT           "", IDC_OPT_QNFOLDER, 10, 54, 174, 8
     /* Always shown */
     DEFPUSHBUTTON   "OK", IDOK, 194, 4, 46, 13, WS_GROUP
     PUSHBUTTON      "Cancel", IDCANCEL, 194, 19, 46, 13
