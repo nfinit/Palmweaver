@@ -55,6 +55,9 @@
 #define MSG_PAD        10              /* px of the message part that text can't use (borders, margins) */
 #define LINE_PAD       4               /* status line: px before and after its text */
 #define LINE_GAP       16              /* status line: px at least between its halves */
+#define LINE_TIMER_ID  2               /* status line: repaint once typing pauses */
+#define LINE_DELAY_MS  200             /* ... this long after the last change */
+#define LINE_STALE_MS  1000            /* ... or at once if it hasn't been this long */
 #define FIT_CHARS      (MAX_PATH + 4)  /* a path shortened by Pw_FitPath */
 #define PWM_CHECKFRONT (WM_USER + 1)   /* full screen: who is in front now? */
 #define PWM_RELAYOUT   (WM_USER + 2)   /* Layout() once the current message is done */
@@ -126,6 +129,7 @@ static struct {
     int textStatus;           /* Options: full screen shows a status line in the
                                * editor's font, not the status bar (FullScreenStatus) */
     RECT lineRect;            /* the status line's strip; empty when not shown */
+    DWORD linePainted;        /* GetTickCount of its last paint */
     wchar_t lineParts[3][MSG_CHARS];   /* the status bar's three texts, for the line */
     wchar_t lineShort[64];    /* part 1 without the char count (narrow screens) */
     int taskbarHidden;        /* we have the taskbar hidden right now */
@@ -216,6 +220,7 @@ static void InvalidateLine(void);
 static int  LineHeight(void);
 static int  LineTextWidth(const wchar_t *text);
 static void PaintLine(HDC dc);
+static int  Shown(HWND w);
 static void ClearMsg(void);
 static int  DoSave(void);
 static void Layout(void);
@@ -467,6 +472,24 @@ static void InvalidateLine(void)
     if (A.main && !IsRectEmpty(&A.lineRect)) InvalidateRect(A.main, &A.lineRect, FALSE);
 }
 
+/*
+ * Its text changed (Ln/Col, counts: every key). A paint per key was too
+ * slow on the 620LX (owner: keys queue after three words), and WM_PAINT
+ * already waits for queued keys, so that alone doesn't help: the paint
+ * waits for a pause in typing instead (LINE_DELAY_MS after the last
+ * change; SetTimer on the same ID restarts it), but not longer than
+ * LINE_STALE_MS since the last one, so it keeps up about once a second
+ * through non-stop typing. Messages and layout changes paint at once.
+ */
+static void LineChanged(void)
+{
+    if (!A.main || IsRectEmpty(&A.lineRect)) return;
+    if (GetTickCount() - A.linePainted >= LINE_STALE_MS ||
+        !SetTimer(A.main, LINE_TIMER_ID, LINE_DELAY_MS, NULL)) {
+        InvalidateLine();
+    }
+}
+
 /* The line's height: the rule, a pixel above and below the text, and a
  * row of the editor's font. */
 static int LineHeight(void)
@@ -504,6 +527,7 @@ static int LineTextWidth(const wchar_t *text)
 typedef struct LineFit {
     HDC dc;
     int room;
+    int width;   /* out: the last text's width (-1 if it couldn't be measured) */
 } LineFit;
 
 static int LineFits(void *ctx, const wchar_t *s)
@@ -511,7 +535,11 @@ static int LineFits(void *ctx, const wchar_t *s)
     LineFit *f = (LineFit *)ctx;
     SIZE sz;
 
-    if (!GetTextExtentPoint32W(f->dc, s, lstrlenW(s), &sz)) return 1;   /* can't tell */
+    if (!GetTextExtentPoint32W(f->dc, s, lstrlenW(s), &sz)) {
+        f->width = -1;
+        return 1;   /* can't tell: as is */
+    }
+    f->width = sz.cx;
     return sz.cx <= f->room;
 }
 
@@ -525,23 +553,22 @@ static void PaintLine(HDC dc)
     static wchar_t full[MSG_CHARS + 8], mid[80];   /* one paint at a time */
     const wchar_t *left = A.lineParts[0];
     const wchar_t *right[4];
-    RECT r = A.lineRect, band, clip;
+    RECT r = A.lineRect, band;
     LineFit f;
     HFONT old = NULL;
     SIZE sz;
-    int i, x, y;
+    int i, n, x, y;
 
     if (IsRectEmpty(&r)) return;
+    A.linePainted = GetTickCount();
     if (A.font) old = (HFONT)SelectObject(dc, A.font);
 
-    band = r;   /* the rule, then the background: solid fills */
+    band = r;   /* the rule: a solid fill */
     band.bottom = band.top + 1;
     SetBkColor(dc, View_RuleColor());
     ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &band, L"", 0, NULL);
     band.top = band.bottom;
     band.bottom = r.bottom;
-    SetBkColor(dc, A.colBack);
-    ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &band, L"", 0, NULL);
 
     Pw_StrCopy(full, MSG_CHARS + 8, A.lineParts[1]);
     Pw_StrAppend(full, MSG_CHARS + 8, L"   ");
@@ -555,21 +582,30 @@ static void PaintLine(HDC dc)
     right[3] = L"";
     f.dc = dc;
     f.room = r.right - 2 * LINE_PAD - LINE_GAP;
+    f.width = 0;
     if (GetTextExtentPoint32W(dc, left, lstrlenW(left), &sz)) f.room -= sz.cx;
     i = Pw_FirstFit(right, 4, LineFits, &f);
+    if (i == 3) f.width = 0;   /* the fallback isn't measured: "" */
 
+    /* Two opaque draws cover the band: the right half (with the gap
+     * before it) and the left half, cut where the gap starts. */
     SetTextColor(dc, A.colText);
-    SetBkMode(dc, TRANSPARENT);
+    SetBkColor(dc, A.colBack);
     y = band.top + 1;
     x = r.right - LINE_PAD;
-    if (i >= 0 && right[i][0] &&
-        GetTextExtentPoint32W(dc, right[i], lstrlenW(right[i]), &sz)) {
-        x -= sz.cx;
-        ExtTextOutW(dc, x, y, 0, NULL, right[i], lstrlenW(right[i]), NULL);
-        x -= LINE_GAP;
+    n = (i >= 0) ? lstrlenW(right[i]) : 0;
+    if (n > 0 && f.width < 0 &&   /* the fits() call couldn't measure it */
+        GetTextExtentPoint32W(dc, right[i], n, &sz)) {
+        f.width = sz.cx;
     }
-    SetRect(&clip, LINE_PAD, band.top, x > LINE_PAD ? x : LINE_PAD, band.bottom);
-    ExtTextOutW(dc, LINE_PAD, y, ETO_CLIPPED, &clip, left, lstrlenW(left), NULL);
+    if (n > 0 && f.width > 0) x -= f.width + LINE_GAP;
+    if (x < LINE_PAD) x = LINE_PAD;
+    band.left = x;
+    ExtTextOutW(dc, x + (n > 0 ? LINE_GAP : 0), y, ETO_OPAQUE | ETO_CLIPPED, &band,
+                n > 0 ? right[i] : L"", n > 0 ? n : 0, NULL);
+    band.left = r.left;
+    band.right = x;
+    ExtTextOutW(dc, LINE_PAD, y, ETO_OPAQUE | ETO_CLIPPED, &band, left, lstrlenW(left), NULL);
     if (old) SelectObject(dc, old);
 }
 
@@ -577,9 +613,11 @@ static void SetPart(int part, const wchar_t *text)
 {
     if (lstrcmpW(A.lineParts[part], text) != 0) {   /* the line shows them too */
         Pw_StrCopy(A.lineParts[part], MSG_CHARS, text);
-        InvalidateLine();
+        LineChanged();
     }
-    if (!A.status) return;
+    /* A hidden bar (full screen) gets nothing: Layout resets the cache
+     * and sends it all when it shows again. */
+    if (!A.status || !Shown(A.status)) return;
     if (lstrcmpW(A.statusCache[part], text) == 0) return;
     Pw_StrCopy(A.statusCache[part], 64, text);
     SendMessageW(A.status, SB_SETTEXTW, (WPARAM)part, (LPARAM)text);
@@ -648,7 +686,11 @@ static void SetMsg(const wchar_t *text)
     }
     UpdateStatus();
     if (A.status) UpdateWindow(A.status);
-    if (LineShown()) UpdateWindow(A.main);   /* shown before a long job starts */
+    if (LineShown()) {   /* now, not after a pause: before a long job starts */
+        KillTimer(A.main, LINE_TIMER_ID);
+        InvalidateLine();
+        UpdateWindow(A.main);
+    }
 }
 
 static void ClearMsg(void)
@@ -2606,6 +2648,11 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             ClearMsg();
             return 0;
         }
+        if (wp == LINE_TIMER_ID) {   /* typing paused: the status line catches up */
+            KillTimer(hwnd, LINE_TIMER_ID);
+            InvalidateLine();
+            return 0;
+        }
         break;
 
     case WM_VSCROLL:
@@ -2650,6 +2697,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_DESTROY:
         KillTimer(hwnd, MSG_TIMER_ID);
+        KillTimer(hwnd, LINE_TIMER_ID);
         SetTaskbarHidden(0);
         Find_Close();     /* focuses the text: themed selection again... */
         View_Destroy();
