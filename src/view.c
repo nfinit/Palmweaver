@@ -13,8 +13,15 @@
  *     outermost message is observed.
  *   - The vertical scrollbar is our own SCROLLBAR control beside the EDIT
  *     (which has none), and covers the WHOLE document in lines. Its thumb
- *     is set from one place (SyncScrollbar, cached), and its input is
+ *     is set from one place (SyncThumb, cached), and its input is
  *     turned into control scrolls or slice loads (View_OnScroll).
+ *   - The line-number gutter is a window we paint, left of the EDIT. Each
+ *     paint reads the rows on screen from the control and numbers them
+ *     from the document (Slice_RowLabel). Nothing is mirrored and there
+ *     are no timers (0.3 kept a second EDIT in step with two: V03_LESSONS
+ *     1.7). SyncSides brings the gutter and the thumb up to date after
+ *     anything that can move the text; the gutter repaints only the rows
+ *     whose number changed.
  */
 #include <windows.h>
 #include "view.h"
@@ -44,6 +51,18 @@
                                       once the stylus rests this long */
 #define VIEW_TRACK_TIMER   0x5057  /* timer ID on the EDIT control ('PW') */
 #define VIEW_TIMING_MIN_MS 30      /* timing readout: report slower than this */
+
+#define VIEW_GUTTER_ID     1011    /* the gutter's control ID */
+#define VIEW_GUTTER_CLASS  L"PalmweaverGutter"
+#define VIEW_GUTTER_ROWS   96      /* rows numbered at most (a VGA screen: ~40) */
+#define VIEW_GUTTER_LEFT   4       /* px: left padding; numbers right-aligned  */
+#define VIEW_GUTTER_RIGHT  6       /* px: right padding, separator included    */
+#define VIEW_GUTTER_MIN    20      /* px: narrowest gutter (0.3)               */
+#define VIEW_GUTTER_DIGITS 2       /* width for at least this many digits      */
+
+#ifndef COLOR_GRAYTEXT
+#define COLOR_GRAYTEXT 17
+#endif
 
 #ifndef SM_CXVSCROLL
 #define SM_CXVSCROLL 2   /* missing from some CE 2.0 headers (0.3) */
@@ -75,6 +94,15 @@ static struct {
     wchar_t *buf;     /* control text / rendering scratch */
     int bufCap;
 
+    HWND gutter;      /* line numbers, left of the control (NULL: none) */
+    int gutterOn;     /* shown (View_SetLineNumbers) */
+    int gutterW;      /* its width in px while shown */
+    int digitW;       /* width of one digit in the font */
+    int gLabels[VIEW_GUTTER_ROWS];   /* numbers on screen (0 = blank) */
+    int gCount;       /* rows in gLabels; -1 = repaint everything */
+    int gTop;         /* y of the first row (the control's formatting rect) */
+    int gBusy;        /* re-entry guard: resizing the control re-syncs */
+
     HWND sb;          /* the whole-document vertical scrollbar */
     int sbWidth;
     int sbPos, sbLines, sbRows;   /* what it shows now (-1 = unknown) */
@@ -101,7 +129,8 @@ static struct {
 } V;
 
 static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
-static void SyncScrollbar(void);
+static void SyncSides(void);
+static void Place(void);
 
 /* ---- small helpers -------------------------------------------------- */
 
@@ -276,7 +305,7 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
     V.loads++;
     V.loadMs = GetTickCount() - t0;
     V.loadChars = Slice_CtlLength(V.doc, &V.sl);
-    SyncScrollbar();
+    SyncSides();
 }
 
 /*
@@ -403,7 +432,7 @@ static void SyncFromDoc(int selS, int selE)
             Slice_CtlLength(V.doc, &V.sl) <= VIEW_HARD_MAX) {
             Ctl(EM_SETSEL, (WPARAM)DocToCtl(selS), (LPARAM)DocToCtl(selE));
             Ctl(EM_SCROLLCARET, 0, 0);
-            SyncScrollbar();
+            SyncSides();
             return;
         }
     }
@@ -482,7 +511,7 @@ static int ThumbKey(int pos, int lines, int rows)
  * With word wrap the range counts file lines, not wrapped rows, so a file
  * of long paragraphs gets a slightly uneven thumb; positions stay right.
  */
-static void SyncScrollbar(void)
+static void SyncThumb(void)
 {
     SCROLLINFO si;
     int pos, lines, rows, key, redraw;
@@ -507,6 +536,177 @@ static void SyncScrollbar(void)
     si.nPos = pos;
     si.nTrackPos = 0;
     SetScrollInfo(V.sb, SB_CTL, &si, redraw);
+}
+
+/* ---- the line-number gutter --------------------------------------- */
+
+static int GutterWidth(void)
+{
+    return (V.gutter && V.gutterOn) ? V.gutterW : 0;
+}
+
+/* Width for a document of `lines` lines: the widest number plus padding.
+ * Whole-document numbers, so it doesn't change as slices load. */
+static int GutterWidthFor(int lines)
+{
+    int digits = 1, w;
+
+    while (lines >= 10) {
+        lines /= 10;
+        digits++;
+    }
+    if (digits < VIEW_GUTTER_DIGITS) digits = VIEW_GUTTER_DIGITS;
+    w = VIEW_GUTTER_LEFT + digits * V.digitW + VIEW_GUTTER_RIGHT;
+    return w < VIEW_GUTTER_MIN ? VIEW_GUTTER_MIN : w;
+}
+
+/*
+ * The numbers for the rows on screen now, into out[0..max). Returns the
+ * row count; *top gets the first row's y. Rows are read from the control
+ * (EM_LINEINDEX counts wrapped rows), so wrapping is the control's own.
+ * The first row sits at the top of the control's formatting rectangle
+ * (it scrolls by whole rows), which also covers an empty control.
+ */
+static int GutterLabels(int *out, int max, int *top)
+{
+    RECT fr, cr;
+    int first, count, rows, r;
+
+    Ctl(EM_GETRECT, 0, (LPARAM)&fr);
+    GetClientRect(V.hwnd, &cr);   /* excludes the horizontal scrollbar */
+    *top = fr.top;
+    if (V.lineHeight <= 0 || cr.bottom <= fr.top) return 0;
+    rows = (cr.bottom - fr.top + V.lineHeight - 1) / V.lineHeight;
+    if (rows > max) rows = max;
+    first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+    count = (int)Ctl(EM_GETLINECOUNT, 0, 0);
+    for (r = 0; r < rows; r++) {
+        out[r] = (first + r < count)
+               ? Slice_RowLabel(V.doc, &V.sl, (int)Ctl(EM_LINEINDEX, (WPARAM)(first + r), 0))
+               : 0;
+    }
+    return rows;
+}
+
+static void PaintGutter(HWND g)
+{
+    PAINTSTRUCT ps;
+    HDC dc;
+    HFONT old = NULL;
+    HBRUSH bg;
+    RECT gr, rr, cr;
+    SIZE sz;
+    wchar_t t[16];
+    int r, y, n, bottom;
+
+    dc = BeginPaint(g, &ps);
+    if (!dc) return;
+    GetClientRect(g, &gr);
+    bg = GetSysColorBrush(COLOR_WINDOW);
+    if (V.hwnd) {
+        /* Read the screen again: a plain exposure must be right too. */
+        V.gCount = GutterLabels(V.gLabels, VIEW_GUTTER_ROWS, &V.gTop);
+        GetClientRect(V.hwnd, &cr);
+        bottom = cr.bottom;
+    } else {
+        V.gCount = 0;
+        V.gTop = 0;
+        bottom = 0;
+    }
+    if (V.font) old = (HFONT)SelectObject(dc, V.font);
+    SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+    SetTextColor(dc, GetSysColor(COLOR_GRAYTEXT));
+
+    rr.left = 0;
+    rr.right = gr.right - 1;          /* the last column is the separator */
+    rr.top = 0;
+    rr.bottom = V.gTop;
+    if (rr.bottom > rr.top) FillRect(dc, &rr, bg);
+    y = V.gTop;
+    for (r = 0; r < V.gCount; r++, y += V.lineHeight) {
+        rr.top = y;
+        rr.bottom = y + V.lineHeight;
+        if (rr.bottom > bottom) rr.bottom = bottom;   /* a partly shown row */
+        n = 0;
+        t[0] = 0;
+        if (V.gLabels[r] > 0) {
+            Pw_FormatInt(V.gLabels[r], t, 16);
+            n = lstrlenW(t);
+        }
+        sz.cx = 0;
+        if (n > 0) GetTextExtentPoint32W(dc, t, n, &sz);
+        ExtTextOutW(dc, gr.right - VIEW_GUTTER_RIGHT - sz.cx, y, ETO_OPAQUE | ETO_CLIPPED,
+                    &rr, t, (UINT)n, NULL);
+    }
+    rr.top = y < bottom ? y : bottom;
+    rr.bottom = gr.bottom;
+    if (rr.bottom > rr.top) FillRect(dc, &rr, bg);
+
+    rr.left = gr.right - 1;
+    rr.right = gr.right;
+    rr.top = 0;
+    rr.bottom = gr.bottom;
+    FillRect(dc, &rr, GetSysColorBrush(COLOR_BTNSHADOW));
+
+    if (old) SelectObject(dc, old);
+    EndPaint(g, &ps);
+}
+
+static LRESULT CALLBACK GutterProc(HWND g, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg) {
+    case WM_PAINT:
+        PaintGutter(g);
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;   /* PaintGutter covers every pixel */
+    case WM_LBUTTONDOWN:
+        if (V.hwnd) SetFocus(V.hwnd);   /* a tap here keeps the caret */
+        return 0;
+    }
+    return DefWindowProcW(g, msg, wp, lp);
+}
+
+/*
+ * Bring the gutter up to date with the screen: widen or narrow it if the
+ * line count gained or lost a digit, then repaint the rows whose number
+ * changed (all of them if the rows moved), at once, so it keeps step with
+ * the text.
+ */
+static void SyncGutter(void)
+{
+    int labels[VIEW_GUTTER_ROWS], n, top, r, w;
+    RECT rr;
+
+    if (!V.gutter || !V.gutterOn || !V.hwnd || V.gBusy) return;
+    V.gBusy = 1;
+    w = GutterWidthFor(Doc_LineCount(V.doc));
+    if (w != V.gutterW) {
+        V.gutterW = w;
+        Place();   /* the control re-wraps at its new width */
+        V.gCount = -1;
+    }
+    n = GutterLabels(labels, VIEW_GUTTER_ROWS, &top);
+    if (n != V.gCount || top != V.gTop) {
+        InvalidateRect(V.gutter, NULL, FALSE);
+    } else {
+        GetClientRect(V.gutter, &rr);
+        for (r = 0; r < n; r++) {
+            if (labels[r] == V.gLabels[r]) continue;
+            rr.top = top + r * V.lineHeight;
+            rr.bottom = rr.top + V.lineHeight;
+            InvalidateRect(V.gutter, &rr, FALSE);
+        }
+    }
+    UpdateWindow(V.gutter);   /* PaintGutter stores what it drew */
+    V.gBusy = 0;
+}
+
+/* After anything that can move the text: the gutter, then the thumb. */
+static void SyncSides(void)
+{
+    SyncGutter();
+    SyncThumb();
 }
 
 /* Scroll so document line `line` is at the top. Within the slice this is a
@@ -681,7 +881,7 @@ static void AfterObserved(UINT msg)
     } else if (msg != WM_MOUSEMOVE && msg != WM_LBUTTONDOWN) {
         CheckEdges();
     }
-    SyncScrollbar();
+    SyncSides();
     V.tView += GetTickCount() - t;
 
     t = GetTickCount();
@@ -764,10 +964,10 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         } else if (V.scrolled) {
             V.scrolled = 0;
             CheckScroll();
-            SyncScrollbar();
+            SyncSides();
             NotifyCaret();
         } else if (msg == WM_TIMER || msg == WM_SIZE) {
-            SyncScrollbar();   /* e.g. auto-scroll while selecting */
+            SyncSides();   /* e.g. auto-scroll while selecting */
         }
     }
     return r;
@@ -777,8 +977,19 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 static int EditWidth(void)
 {
-    int w = V.w - (V.sb ? V.sbWidth : 0);
+    int w = V.w - (V.sb ? V.sbWidth : 0) - GutterWidth();
     return w > 0 ? w : 0;
+}
+
+/* Gutter | control | scrollbar, in the view's rectangle. */
+static void Place(void)
+{
+    int gw = GutterWidth();
+
+    if (V.gutter && gw > 0) MoveWindow(V.gutter, V.x, V.y, gw, V.h, TRUE);
+    if (V.hwnd) MoveWindow(V.hwnd, V.x + gw, V.y, EditWidth(), V.h, TRUE);
+    if (V.sb) MoveWindow(V.sb, V.x + gw + EditWidth(), V.y,
+                         V.w - gw - EditWidth(), V.h, TRUE);
 }
 
 static HWND MakeEdit(void)
@@ -793,6 +1004,7 @@ static HWND MakeEdit(void)
     HDC dc;
     HFONT old;
     TEXTMETRICW tm;
+    SIZE digit;
 
     if (!V.wrap) style |= WS_HSCROLL | ES_AUTOHSCROLL;
     /*
@@ -807,7 +1019,7 @@ static HWND MakeEdit(void)
     h = CreateWindowW(L"EDIT", NULL, style, 0, 0, 0, 0,
                       V.parent, (HMENU)V.ctlId, V.inst, NULL);
     if (!h) return NULL;
-    MoveWindow(h, V.x, V.y, EditWidth(), V.h, TRUE);
+    MoveWindow(h, V.x + GutterWidth(), V.y, EditWidth(), V.h, TRUE);
 
     SendMessageW(h, EM_LIMITTEXT, (WPARAM)EDIT_TEXT_LIMIT, 0);
     SendMessageW(h, EM_SETMARGINS, EC_LEFTMARGIN, MAKELONG(2, 0));
@@ -818,6 +1030,7 @@ static HWND MakeEdit(void)
     if (dc) {
         old = V.font ? (HFONT)SelectObject(dc, V.font) : NULL;
         if (GetTextMetricsW(dc, &tm)) V.lineHeight = tm.tmHeight;
+        if (GetTextExtentPoint32W(dc, L"0", 1, &digit)) V.digitW = digit.cx;
         if (old) SelectObject(dc, old);
         ReleaseDC(h, dc);
     }
@@ -825,6 +1038,8 @@ static HWND MakeEdit(void)
     V.orig = (WNDPROC)SetWindowLongW(h, GWL_WNDPROC, (LONG)ViewProc);
     V.hwnd = h;
     V.sbPos = V.sbLines = V.sbRows = -1;
+    V.gCount = -1;
+    if (V.gutter) InvalidateRect(V.gutter, NULL, FALSE);
     return h;
 }
 
@@ -833,6 +1048,9 @@ static HWND MakeEdit(void)
 int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
                 PwHistory *hist, HFONT font, int wrap, const PwViewHooks *hooks)
 {
+    static int gutterClass = 0;   /* registered once per process */
+    WNDCLASSW wc;
+
     V.hwnd = NULL;
     V.parent = parent;
     V.inst = inst;
@@ -857,6 +1075,30 @@ int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
     V.bufCap = V.buf ? VIEW_BUF_MIN : 0;
     if (!V.buf) return 0;
 
+    /* The gutter. Without it the app still works, with no line numbers. */
+    V.gutterOn = 1;
+    V.gutterW = 0;
+    V.gCount = -1;
+    V.gBusy = 0;
+    V.digitW = 8;
+    if (!gutterClass) {
+        wc.style = 0;
+        wc.lpfnWndProc = GutterProc;
+        wc.cbClsExtra = 0;
+        wc.cbWndExtra = 0;
+        wc.hInstance = inst;
+        wc.hIcon = NULL;
+        wc.hCursor = NULL;
+        wc.hbrBackground = NULL;   /* PaintGutter covers it */
+        wc.lpszMenuName = NULL;
+        wc.lpszClassName = VIEW_GUTTER_CLASS;
+        gutterClass = (RegisterClassW(&wc) != 0);
+    }
+    V.gutter = gutterClass
+             ? CreateWindowW(VIEW_GUTTER_CLASS, NULL, WS_CHILD | WS_VISIBLE, 0, 0, 0, 0,
+                             parent, (HMENU)VIEW_GUTTER_ID, inst, NULL)
+             : NULL;
+
     V.sbWidth = GetSystemMetrics(SM_CXVSCROLL);
     if (V.sbWidth <= 0) V.sbWidth = 13;
     V.sb = CreateWindowW(L"SCROLLBAR", NULL, WS_CHILD | WS_VISIBLE | SBS_VERT,
@@ -877,6 +1119,8 @@ void View_Destroy(void)
     if (h) DestroyWindow(h);
     if (V.sb) DestroyWindow(V.sb);
     V.sb = NULL;
+    if (V.gutter) DestroyWindow(V.gutter);
+    V.gutter = NULL;
     Pw_Free(V.buf);
     V.buf = NULL;
     V.bufCap = 0;
@@ -893,10 +1137,23 @@ void View_Move(int x, int y, int w, int h)
     V.y = y;
     V.w = w;
     V.h = h;
-    if (V.hwnd) MoveWindow(V.hwnd, x, y, EditWidth(), h, TRUE);
-    if (V.sb) MoveWindow(V.sb, x + EditWidth(), y, w - EditWidth(), h, TRUE);
+    Place();
     V.sbPos = -1;
-    SyncScrollbar();
+    V.gCount = -1;
+    SyncSides();
+}
+
+void View_SetLineNumbers(int on)
+{
+    V.gutterOn = on ? 1 : 0;
+    if (!V.gutter) return;
+    ShowWindow(V.gutter, V.gutterOn ? SW_SHOW : SW_HIDE);
+    if (!V.hwnd) return;
+    if (V.gutterOn) V.gutterW = GutterWidthFor(Doc_LineCount(V.doc));
+    Place();
+    V.sbPos = -1;
+    V.gCount = -1;
+    SyncSides();
 }
 
 int View_OnScroll(WPARAM wp, LPARAM lp)
@@ -970,7 +1227,7 @@ int View_OnScroll(WPARAM wp, LPARAM lp)
         return 1;
     }
     V.sbPos = -1;   /* re-send: the stylus may have left the thumb elsewhere */
-    SyncScrollbar();
+    SyncSides();
     NotifyCaret();
     return 1;
 }
@@ -1047,7 +1304,7 @@ void View_SetSel(int start, int end)
     if (start >= V.sl.start && end <= V.sl.end) {
         Ctl(EM_SETSEL, (WPARAM)DocToCtl(start), (LPARAM)DocToCtl(end));
         Ctl(EM_SCROLLCARET, 0, 0);
-        SyncScrollbar();
+        SyncSides();
     } else {
         LoadAround(end, start, end, -1, 0, LEAD_CENTRE);
     }
@@ -1104,7 +1361,7 @@ void View_Reveal(int start, int end, int clearY)
         first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
         row = line - first;
         if (row < 0 || row >= avail) Ctl(EM_LINESCROLL, 0, (LPARAM)(row - target));
-        SyncScrollbar();
+        SyncSides();
     } else {
         LoadAround(start, start, end, target, 0, LEAD_CENTRE);
     }

@@ -48,6 +48,13 @@ int  Slice_DocToCtl(const PwDoc *d, const PwSlice *s, int pos);
  * to the end of the line. */
 int  Slice_CtlToDoc(const PwDoc *d, const PwSlice *s, int ctl);
 
+/* The line-number gutter: the file line number (1-based) to show beside a
+ * control row starting at control offset rowCtl (EM_LINEINDEX), or 0 for
+ * no number: a wrapped continuation, a slice that begins mid-line, the
+ * empty row after a slice that ends before the document does, or rowCtl
+ * < 0 (no such row). Whole-document numbers, whatever the slice. */
+int  Slice_RowLabel(const PwDoc *d, const PwSlice *s, int rowCtl);
+
 /* Choose the slice to show around `anchor`. The whole document if it takes
  * at most wholeMax control chars; otherwise about `target` control chars,
  * on line boundaries where lines are short enough, never splitting a

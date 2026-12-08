@@ -56,6 +56,7 @@ static struct {
     int newline;              /* PW_NL_* to save with */
     int wrap;                 /* saved settings: see g_settings */
     int showStatus;
+    int lineNums;
     wchar_t lastDir[MAX_PATH];
     int timing;               /* Debug > Show Timing (always 0 without debug tools) */
     int sliceCmd;             /* IDM_DEBUG_SLICE_* checked */
@@ -74,6 +75,7 @@ static struct {
 static const PwSetting g_settings[] = {
     { L"WordWrap",      PW_SET_BOOL, 1, 0, 1, &A.wrap,       NULL, 0, NULL },
     { L"ShowStatusBar", PW_SET_BOOL, 1, 0, 1, &A.showStatus, NULL, 0, NULL },
+    { L"ShowLineNums",  PW_SET_BOOL, 1, 0, 1, &A.lineNums,   NULL, 0, NULL },
     { L"LastDir",       PW_SET_STR,  0, 0, 0, NULL, A.lastDir, MAX_PATH, NULL },
 };
 #define SETTINGS_COUNT ((int)(sizeof(g_settings) / sizeof(g_settings[0])))
@@ -119,6 +121,7 @@ static const KeyBind g_keys[] = {
     { 'H', MOD_C, IDM_EDIT_REPLACE },
     { 'G', MOD_C, IDM_EDIT_GOTO },
     { 'W', MOD_A, IDM_VIEW_WORDWRAP },
+    { 'L', MOD_A, IDM_VIEW_LINENUMS },
     { 'B', MOD_A, IDM_VIEW_STATUSBAR }
 };
 #define NKEYS ((int)(sizeof(g_keys) / sizeof(g_keys[0])))
@@ -519,6 +522,7 @@ static HMENU BuildMenu(void)
     AppendMenuW(edit, MF_STRING, IDM_EDIT_GOTO, L"&Go to Line...\tCtrl+G");
 
     AppendMenuW(view, MF_STRING, IDM_VIEW_WORDWRAP, L"&Word Wrap\tAlt+W");
+    AppendMenuW(view, MF_STRING, IDM_VIEW_LINENUMS, L"&Line Numbers\tAlt+L");
     AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"&Status Bar\tAlt+B");
 
 #if PW_DEBUG_TOOLS
@@ -554,6 +558,7 @@ static void MenuState(void)
     EnableMenuItem(m, IDM_EDIT_UNDO, MF_BYCOMMAND | (Hist_CanUndo(&A.hist) ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(m, IDM_EDIT_REDO, MF_BYCOMMAND | (Hist_CanRedo(&A.hist) ? MF_ENABLED : MF_GRAYED));
     CheckMenuItem(m, IDM_VIEW_WORDWRAP, MF_BYCOMMAND | (A.wrap ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_VIEW_LINENUMS, MF_BYCOMMAND | (A.lineNums ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_STATUSBAR, MF_BYCOMMAND | (A.showStatus ? MF_CHECKED : MF_UNCHECKED));
 #if PW_DEBUG_TOOLS
     CheckMenuItem(m, IDM_DEBUG_TIMING, MF_BYCOMMAND | (A.timing ? MF_CHECKED : MF_UNCHECKED));
@@ -650,6 +655,11 @@ static void Command(int id)
             SaveSetting(&A.wrap);
         }
         break;
+    case IDM_VIEW_LINENUMS:
+        A.lineNums = !A.lineNums;
+        View_SetLineNumbers(A.lineNums);
+        SaveSetting(&A.lineNums);
+        break;
     case IDM_VIEW_STATUSBAR:
         A.showStatus = !A.showStatus;
         if (A.status) ShowWindow(A.status, A.showStatus ? SW_SHOW : SW_HIDE);
@@ -718,6 +728,7 @@ static int OnCreate(HWND hwnd)
     if (!View_Create(hwnd, g_hInst, ID_EDIT, &A.doc, &A.hist, A.font, A.wrap, &hooks)) {
         return 0;
     }
+    View_SetLineNumbers(A.lineNums);
     Find_Init(hwnd, g_hInst, &A.doc, &A.hist, SetMsg);
     Layout();
     View_Focus();

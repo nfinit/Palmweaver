@@ -57,6 +57,7 @@ void suite_doc_changespan(void);
 void suite_slice_map(void);
 void suite_slice_choose(void);
 void suite_slice_sync(void);
+void suite_slice_rowlabel(void);
 
 int main(void)
 {
@@ -96,6 +97,7 @@ int main(void)
     RUN_SUITE(suite_slice_map);
     RUN_SUITE(suite_slice_choose);
     RUN_SUITE(suite_slice_sync);
+    RUN_SUITE(suite_slice_rowlabel);
 
     fprintf(stderr, "\n%d checks, %d failures\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

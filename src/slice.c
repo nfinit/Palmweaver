@@ -49,6 +49,17 @@ int Slice_CtlToDoc(const PwDoc *d, const PwSlice *s, int ctl)
     return p;
 }
 
+int Slice_RowLabel(const PwDoc *d, const PwSlice *s, int rowCtl)
+{
+    int pos, line;
+
+    if (rowCtl < 0 || rowCtl > Slice_CtlLength(d, s)) return 0;
+    pos = Slice_CtlToDoc(d, s, rowCtl);
+    if (pos >= s->end && s->end < Doc_Length(d)) return 0;   /* not loaded */
+    line = Doc_LineFromPos(d, pos);
+    return (Doc_LineStart(d, line) == pos) ? line + 1 : 0;
+}
+
 /* Don't let a slice edge fall between a surrogate pair. */
 static int FixEdge(const PwDoc *d, int pos, int forward)
 {

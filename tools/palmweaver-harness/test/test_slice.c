@@ -310,3 +310,87 @@ void suite_slice_sync(void)
     Hist_Free(&h);
     Doc_Free(&d);
 }
+
+/* The line-number gutter (0.4.0.24): Slice_RowLabel. */
+void suite_slice_rowlabel(void)
+{
+    PwDoc d;
+    PwSlice s;
+    int round, i, len, k, pos, want, line;
+    wchar_t text[300];
+    static const wchar_t alpha[] = L"ab\n";
+
+    /* "ab" "cdef" "" "xyz": control "ab\r\ncdef\r\n\r\nxyz" */
+    DocFromString(&d, L"ab\ncdef\n\nxyz");
+    s.start = 0;
+    s.end = 12;
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, 0), 1);
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, 4), 2);
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, 6), 0);    /* wrapped inside "cdef" */
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, 10), 3);   /* the empty line */
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, 12), 4);
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, 14), 0);   /* wrapped inside "xyz" */
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, -1), 0);   /* EM_LINEINDEX: no row */
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, 16), 0);   /* past the control text */
+
+    /* A slice in the middle numbers by the whole document. */
+    s.start = 3;
+    s.end = 9;                                     /* "cdef\r\n\r\n" */
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, 0), 2);
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, 6), 3);
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, 8), 0);    /* "xyz" isn't loaded */
+
+    /* A slice that starts mid-line: its first row is a continuation. */
+    s.start = 5;
+    s.end = 12;                                    /* "ef\r\n\r\nxyz" */
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, 0), 0);
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, 4), 3);
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, 6), 4);
+    Doc_Free(&d);
+
+    /* A trailing newline: the empty last row gets its number. */
+    DocFromString(&d, L"ab\n");
+    s.start = 0;
+    s.end = 3;
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, 4), 2);
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, 5), 0);    /* past the end: no row */
+    Doc_Free(&d);
+
+    /* Empty document: one row, line 1. */
+    Doc_Init(&d);
+    s.start = s.end = 0;
+    CHECK_EQ_INT(Slice_RowLabel(&d, &s, 0), 1);
+    Doc_Free(&d);
+
+    /* Random documents and slices against brute force, at every control
+     * offset a row can start at (not between CR and LF). */
+    Rng_Seed(777UL);
+    Doc_Init(&d);
+    for (round = 0; round < 2000; round++) {
+        len = Rng_Next(120);
+        for (i = 0; i < len; i++) text[i] = alpha[Rng_Next(3)];
+        Doc_Replace(&d, 0, Doc_Length(&d), text, len);
+        s.start = Rng_Next(len + 1);
+        s.end = s.start + Rng_Next(len - s.start + 1);
+        RenderToCtl(&d, &s);
+        for (k = 0; k <= g_cn; k++) {
+            if (k > 0 && g_ctl[k - 1] == L'\r') continue;
+            /* control offset -> doc position: each CRLF before k is one char */
+            pos = s.start;
+            for (i = 0; i < k; i++) {
+                if (g_ctl[i] == L'\r') continue;
+                pos++;
+            }
+            if (pos >= s.end && s.end < len) want = 0;
+            else if (pos == 0 || text[pos - 1] == L'\n') {
+                line = 0;
+                for (i = 0; i < pos; i++) line += (text[i] == L'\n');
+                want = line + 1;
+            } else {
+                want = 0;
+            }
+            CHECK_EQ_INT(Slice_RowLabel(&d, &s, k), want);
+        }
+    }
+    Doc_Free(&d);
+}

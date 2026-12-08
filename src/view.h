@@ -87,6 +87,9 @@ void View_SetSliceSize(int targetWrap);
  * repaint once (default on). Off shows each step of the load. */
 void View_SetFreeze(int on);
 
+/* Show or hide the line-number gutter (on by default). */
+void View_SetLineNumbers(int on);
+
 /* Parent forwards EN_CHANGE from the control here. */
 void View_OnEditChange(void);
 
