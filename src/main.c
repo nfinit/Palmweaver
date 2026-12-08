@@ -50,6 +50,8 @@
 #define MSG_TIMER_ID   1
 #define MSG_TIMEOUT_MS 3000            /* temporary messages clear after this */
 #define MSG_TIMING_MS  15000           /* ...or this, while Show Timing is on */
+#define MSG_PAD        10              /* px of the message part that text can't use (borders, margins) */
+#define FIT_CHARS      (MAX_PATH + 4)  /* a path shortened by Pw_FitPath */
 #define PWM_CHECKFRONT (WM_USER + 1)   /* full screen: who is in front now? */
 #define PWM_RELAYOUT   (WM_USER + 2)   /* Layout() once the current message is done */
 #define TASKBAR_CLASS  L"HHTaskBar"    /* the H/PC taskbar (V03_LESSONS) */
@@ -112,6 +114,7 @@ static struct {
     int sliceCmd;             /* IDM_DEBUG_SLICE_* checked */
     int freeze;               /* Debug > Freeze Redraw While Loading */
     wchar_t msg[MSG_CHARS];   /* temporary status message, "" = none */
+    int msgPartW;             /* the status bar's message part, px (Layout) */
     int msgSelStart;          /* selection when it was shown: moving it */
     int msgSelEnd;            /*   clears the message */
     int lastDirty;            /* -1 = title not set yet */
@@ -488,6 +491,70 @@ static void ClearMsg(void)
     }
 }
 
+/* SetPathMsg's question to Pw_FitPath: does before + path + after fit? */
+typedef struct MsgFit {
+    const wchar_t *before;
+    const wchar_t *after;
+    HDC dc;          /* the status bar's, with its font */
+    int width;       /* px available */
+} MsgFit;
+
+static int MsgFits(void *ctx, const wchar_t *path)
+{
+    MsgFit *f = (MsgFit *)ctx;
+    wchar_t m[MSG_CHARS];
+    SIZE sz;
+
+    Pw_StrCopy(m, MSG_CHARS, f->before);
+    if (!Pw_StrAppend(m, MSG_CHARS, path) || !Pw_StrAppend(m, MSG_CHARS, f->after)) return 0;
+    if (!GetTextExtentPoint32W(f->dc, m, lstrlenW(m), &sz)) return 1;   /* can't tell: as is */
+    return sz.cx <= f->width;
+}
+
+/*
+ * The message before + path + after, the path shortened to fit the
+ * status bar ("\My Documents\...\notes.txt": Pw_FitPath), measured in
+ * the bar's own font. Without a status bar to measure, the whole path.
+ */
+static void SetPathMsg(const wchar_t *before, const wchar_t *path, const wchar_t *after)
+{
+    MsgFit f;
+    wchar_t p[FIT_CHARS], m[MSG_CHARS];
+    HFONT font, old = NULL;
+
+    f.before = before;
+    f.after = after;
+    f.width = A.msgPartW - MSG_PAD;
+    f.dc = (A.status && f.width > 0) ? GetDC(A.status) : NULL;
+    if (f.dc) {
+        font = (HFONT)SendMessageW(A.status, WM_GETFONT, 0, 0);
+        if (font) old = (HFONT)SelectObject(f.dc, font);
+    }
+    if (Pw_FitPath(path, f.dc ? MsgFits : NULL, &f, p, FIT_CHARS) < 0) {
+        Pw_StrCopy(p, FIT_CHARS, path);
+    }
+    if (f.dc) {
+        if (old) SelectObject(f.dc, old);
+        ReleaseDC(A.status, f.dc);
+    }
+    Pw_StrCopy(m, MSG_CHARS, before);
+    Pw_StrAppend(m, MSG_CHARS, p);
+    Pw_StrAppend(m, MSG_CHARS, after);
+    SetMsg(m);
+}
+
+/* " (1.4 s)" for a duration in ms, into t (TOOK_CHARS). */
+#define TOOK_CHARS 24
+static void Took(DWORD ms, wchar_t *t)
+{
+    wchar_t d[16];
+
+    Pw_FormatMs(ms > 0x7FFFFFFFUL ? 0x7FFFFFFF : (int)ms, d, 16);
+    Pw_StrCopy(t, TOOK_CHARS, L" (");
+    Pw_StrAppend(t, TOOK_CHARS, d);
+    Pw_StrAppend(t, TOOK_CHARS, L")");
+}
+
 /* ---- documents ------------------------------------------------------- */
 
 /* Ask to save a changed document. 1 = go ahead, 0 = cancelled. */
@@ -525,7 +592,7 @@ static void DoNew(void)
 static int OpenPath(const wchar_t *path)
 {
     PwTextInfo info;
-    wchar_t m[MSG_CHARS], t[80];
+    wchar_t m[MSG_CHARS], t[80], took[TOOK_CHARS];
     int st;
     DWORD t0, tLoad, tView;
 
@@ -547,7 +614,15 @@ static int OpenPath(const wchar_t *path)
     tView = GetTickCount() - tView;
     TitleChanged();
 
+    /* "Opened: \path (1.4 s)"; with something to warn about, the warning
+     * takes the path's place: "Opened (1.4 s); mixed line endings..." */
+    Took(GetTickCount() - t0, took);
+    if (!info.mixed && !info.badBytes && !A.timing) {
+        SetPathMsg(L"Opened: ", path, took);
+        return 1;
+    }
     Pw_StrCopy(m, MSG_CHARS, L"Opened");
+    Pw_StrAppend(m, MSG_CHARS, took);
     if (info.mixed) {
         Pw_StrAppend(m, MSG_CHARS, L"; mixed line endings, will save as ");
         Pw_StrAppend(m, MSG_CHARS, NewlineName(info.newline));
@@ -1001,8 +1076,9 @@ static void DoOpen(void)
  * characters). 1 on success. */
 static int SaveTo(const wchar_t *path)
 {
-    wchar_t q[160], temp[MAX_PATH], n[16];
+    wchar_t q[160], temp[MAX_PATH], n[16], took[TOOK_CHARS];
     int enc = A.encoding, lost, st, r;
+    DWORD t0;
 
     if (enc == PW_ENC_ACP) {
         lost = Text_CountUnencodable(&A.doc, PW_ENC_ACP);
@@ -1019,7 +1095,9 @@ static int SaveTo(const wchar_t *path)
     }
 
     SetMsg(L"Saving...");
+    t0 = GetTickCount();
     st = File_SaveSafe(path, &A.doc, enc, A.newline, temp, MAX_PATH);
+    Took(GetTickCount() - t0, took);
     if (st != FILE_OK) {
         SetMsg(NULL);
         Pw_StrCopy(q, 160, File_ErrorText(st));
@@ -1030,9 +1108,12 @@ static int SaveTo(const wchar_t *path)
         MessageBoxW(A.main, q, APP_NAME, MB_OK | MB_ICONERROR);
         return 0;
     }
+    /* "Saved: \path (0.3 s)"; "Saved as UTF-8: ..." if ANSI couldn't hold
+     * it. After the encoding changes, so the status bar shows the new one. */
+    r = (enc != A.encoding);
     A.encoding = enc;
     Hist_MarkSaved(&A.hist);
-    SetMsg(L"Saved");
+    SetPathMsg(r ? L"Saved as UTF-8: " : L"Saved: ", path, took);
     return 1;
 }
 
@@ -1219,6 +1300,7 @@ static void Layout(void)
             sbh = sr.bottom - sr.top;
         }
         parts[0] = rc.right * (A.timing ? 72 : 45) / 100;
+        A.msgPartW = parts[0];
         parts[1] = rc.right * 78 / 100;
         parts[2] = -1;
         SendMessageW(A.status, SB_SETPARTS, 3, (LPARAM)parts);

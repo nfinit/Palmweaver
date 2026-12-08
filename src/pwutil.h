@@ -65,4 +65,22 @@ int Pw_StepInList(const int *list, int n, int value, int dir);
 /* Index of value in list[0..n), or -1. */
 int Pw_IndexInList(const int *list, int n, int value);
 
+/* A duration for a message: "120 ms" under a second, else tenths of a
+ * second, rounded: "1.4 s", "12.0 s". Negative counts as 0. Returns the
+ * length, or 0 if dstChars is too small (dst is then ""); 16 is enough. */
+int Pw_FormatMs(int ms, wchar_t *dst, int dstChars);
+
+/*
+ * A path made short enough to show: the first candidate that fits(ctx, s)
+ * accepts, else the last. The folders after the first go, one at a time
+ * from the left, then the first too:
+ *     \A\B\C\name.txt   \A\...\C\name.txt   \A\...\name.txt   ...\name.txt
+ * A path with one folder tries itself, then ...\name.txt; one with none,
+ * only itself. "..." is three dots: CE fonts may lack U+2026. Returns the
+ * length of out, or -1 if path is NULL or cap is under its length + 4
+ * (out is then ""); every candidate fits in that.
+ */
+int Pw_FitPath(const wchar_t *path, int (*fits)(void *ctx, const wchar_t *s), void *ctx,
+               wchar_t *out, int cap);
+
 #endif /* PWUTIL_H */

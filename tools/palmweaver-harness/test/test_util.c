@@ -97,8 +97,92 @@ void suite_util(void)
         CHECK_EQ_INT(Pw_IndexInList(NULL, n, 8), -1);
     }
 
+    /* Durations */
+    {
+        wchar_t t[16];
+        CHECK_EQ_INT(Pw_FormatMs(0, t, 16), 4);
+        CHECK_EQ_WSTR(t, L"0 ms");
+        CHECK_EQ_WSTR((Pw_FormatMs(120, t, 16), t), L"120 ms");
+        CHECK_EQ_WSTR((Pw_FormatMs(999, t, 16), t), L"999 ms");
+        CHECK_EQ_WSTR((Pw_FormatMs(1000, t, 16), t), L"1.0 s");
+        CHECK_EQ_WSTR((Pw_FormatMs(1449, t, 16), t), L"1.4 s");
+        CHECK_EQ_WSTR((Pw_FormatMs(1450, t, 16), t), L"1.5 s");
+        CHECK_EQ_WSTR((Pw_FormatMs(9960, t, 16), t), L"10.0 s");
+        CHECK_EQ_WSTR((Pw_FormatMs(123456, t, 16), t), L"123.5 s");
+        CHECK_EQ_WSTR((Pw_FormatMs(-5, t, 16), t), L"0 ms");
+        CHECK_EQ_INT(Pw_FormatMs(1450, t, 6), 5);          /* "1.5 s" + NUL */
+        CHECK_EQ_INT(Pw_FormatMs(1450, t, 5), 0);
+        CHECK_EQ_WSTR(t, L"");
+        CHECK_EQ_INT(Pw_FormatMs(1, NULL, 16), 0);
+    }
+
     /* Allocation guards */
     CHECK(Pw_AllocChars(0) == NULL);
     CHECK(Pw_AllocChars(-1) == NULL);
     CHECK(Pw_AllocChars(PW_MAX_CHARS + 1) == NULL);
+}
+
+/* Pw_FitPath's fits(): at most *(int *)ctx chars. Counts its calls. */
+static int g_fitCalls;
+static int FitsChars(void *ctx, const wchar_t *s)
+{
+    int n = 0;
+    g_fitCalls++;
+    while (s[n]) n++;
+    return n <= *(int *)ctx;
+}
+
+/* The path fitted to max chars. */
+static const wchar_t *Fit(const wchar_t *path, int max)
+{
+    static wchar_t out[80];
+    CHECK(Pw_FitPath(path, FitsChars, &max, out, 80) >= 0);
+    return out;
+}
+
+void suite_util_fitpath(void)
+{
+    const wchar_t *p = L"\\My Documents\\Notes\\2026\\todo.txt";   /* 33 */
+    wchar_t out[40];
+    int max;
+
+    CHECK_EQ_WSTR(Fit(p, 33), p);
+    CHECK_EQ_WSTR(Fit(p, 99), p);
+    CHECK_EQ_WSTR(Fit(p, 32), L"\\My Documents\\...\\2026\\todo.txt");   /* 31 */
+    CHECK_EQ_WSTR(Fit(p, 30), L"\\My Documents\\...\\todo.txt");         /* 26 */
+    CHECK_EQ_WSTR(Fit(p, 25), L"...\\todo.txt");
+    CHECK_EQ_WSTR(Fit(p, 3), L"...\\todo.txt");   /* nothing fits: the last */
+
+    /* One folder: itself, then ...\name. */
+    CHECK_EQ_WSTR(Fit(L"\\My Documents\\a.txt", 99), L"\\My Documents\\a.txt");
+    CHECK_EQ_WSTR(Fit(L"\\My Documents\\a.txt", 10), L"...\\a.txt");
+    /* None: only itself. */
+    CHECK_EQ_WSTR(Fit(L"\\a.txt", 2), L"\\a.txt");
+    CHECK_EQ_WSTR(Fit(L"a.txt", 2), L"a.txt");
+    /* Without a leading backslash the first folder still stays. */
+    CHECK_EQ_WSTR(Fit(L"A\\BBBB\\CCCC\\n.txt", 12), L"A\\...\\n.txt");
+    /* Trailing backslash: "name" is empty, still well formed. */
+    CHECK_EQ_WSTR(Fit(L"\\A\\B\\", 3), L"...\\");
+
+    /* Each candidate is offered once, in order; stops at the first fit. */
+    g_fitCalls = 0;
+    Fit(p, 30);
+    CHECK_EQ_INT(g_fitCalls, 3);
+
+    /* No callback: the whole path. */
+    CHECK_EQ_INT(Pw_FitPath(p, NULL, NULL, out, 40), 33);
+    CHECK_EQ_WSTR(out, p);
+
+    /* cap: length + 4 is enough: "\a\b\c\d" (8) tries "\a\...\c\d"
+     * (10) first. Exactly 12 here, so the sanitizer sees any overrun. */
+    {
+        wchar_t small[12];
+        max = 7;
+        CHECK_EQ_INT(Pw_FitPath(L"\\a\\b\\c\\d", FitsChars, &max, small, 12), 5);
+        CHECK_EQ_WSTR(small, L"...\\d");
+        CHECK_EQ_INT(Pw_FitPath(L"\\a\\b\\c\\d", FitsChars, &max, small, 11), -1);
+        CHECK_EQ_WSTR(small, L"");
+    }
+    CHECK_EQ_INT(Pw_FitPath(NULL, FitsChars, &max, out, 40), -1);
+    CHECK_EQ_INT(Pw_FitPath(p, FitsChars, &max, NULL, 40), -1);
 }

@@ -209,3 +209,77 @@ int Pw_IndexInList(const int *list, int n, int value)
     }
     return -1;
 }
+
+int Pw_FormatMs(int ms, wchar_t *dst, int dstChars)
+{
+    wchar_t t[16];
+    int n, tenths;
+
+    if (!dst || dstChars < 1) return 0;
+    dst[0] = 0;
+    if (ms < 0) ms = 0;
+    if (ms < 1000) {
+        n = Pw_FormatInt(ms, t, 16);
+        t[n++] = L' ';
+        t[n++] = L'm';
+    } else {
+        tenths = ms / 100 + (ms % 100 >= 50);
+        n = Pw_FormatInt(tenths / 10, t, 16);
+        t[n++] = L'.';
+        t[n++] = (wchar_t)(L'0' + tenths % 10);
+        t[n++] = L' ';
+    }
+    t[n++] = L's';
+    t[n] = 0;
+    if (n + 1 > dstChars) return 0;
+    Pw_StrCopy(dst, dstChars, t);
+    return n;
+}
+
+/* out = path[0, headLen) + "..." + path[tail...]. Fits: see Pw_FitPath. */
+static int Elided(const wchar_t *path, int headLen, int tail, wchar_t *out)
+{
+    int n = 0, i;
+
+    for (i = 0; i < headLen; i++) out[n++] = path[i];
+    out[n++] = L'.';
+    out[n++] = L'.';
+    out[n++] = L'.';
+    for (i = tail; path[i]; i++) out[n++] = path[i];
+    out[n] = 0;
+    return n;
+}
+
+int Pw_FitPath(const wchar_t *path, int (*fits)(void *ctx, const wchar_t *s), void *ctx,
+               wchar_t *out, int cap)
+{
+    int len, first, last, i, n;
+
+    if (out && cap > 0) out[0] = 0;
+    if (!path || !out) return -1;
+    for (len = 0; path[len]; len++) {}
+    if (cap < len + 4) return -1;
+
+    Pw_StrCopy(out, cap, path);
+    if (!fits || fits(ctx, out)) return len;
+
+    /* Backslashes after the first char: the one ending the first folder,
+     * and the one before the name. */
+    first = last = -1;
+    for (i = 1; i < len; i++) {
+        if (path[i] == L'\\') {
+            if (first < 0) first = i;
+            last = i;
+        }
+    }
+    if (first < 0) return len;   /* no folder to drop */
+
+    /* Drop folders after the first: keep "\A\" + "..." + from each later
+     * backslash on (each candidate drops one more). */
+    for (i = first + 1; i < len && first != last; i++) {
+        if (path[i] != L'\\') continue;
+        n = Elided(path, first + 1, i, out);
+        if (fits(ctx, out)) return n;
+    }
+    return Elided(path, 0, last, out);   /* "...\name.txt": the last resort */
+}
