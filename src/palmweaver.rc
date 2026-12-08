@@ -53,15 +53,15 @@ BEGIN
     PUSHBUTTON      "Cancel", IDCANCEL, 98, 19, 48, 13
 END
 
-/* Options: settings without a menu item. The width box is greyed while
- * Tab types a tab (optdlg.c). Reset All asks first, then closes. */
+/* Options: settings without a menu item. Labels follow 0.3 ("Indent:
+ * Tabs / Spaces"). The width box is greyed while Tabs is chosen (optdlg.c). Reset All asks first, then closes. */
 IDD_OPTIONS DIALOG 0, 0, 198, 70
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Options"
 FONT 8, "Tahoma"
 BEGIN
-    LTEXT           "Tab key types:", -1, 4, 6, 56, 8
-    AUTORADIOBUTTON "Tab", IDC_OPT_TABS, 62, 5, 34, 10, WS_GROUP | WS_TABSTOP
+    LTEXT           "Indent:", -1, 4, 6, 56, 8
+    AUTORADIOBUTTON "Tabs", IDC_OPT_TABS, 62, 5, 34, 10, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "Spaces", IDC_OPT_SPACES, 98, 5, 40, 10
     LTEXT           "Tab width:", -1, 4, 22, 56, 8
     EDITTEXT        IDC_OPT_TABSIZE, 62, 20, 20, 12, ES_NUMBER | ES_AUTOHSCROLL | WS_GROUP
