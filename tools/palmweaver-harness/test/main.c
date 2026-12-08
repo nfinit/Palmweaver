@@ -53,6 +53,8 @@ void suite_settings_save(void);
 void suite_recent_list(void);
 void suite_recent_compact(void);
 void suite_recent_label(void);
+void suite_cmdline_path(void);
+void suite_cmdline_limits(void);
 void suite_editops_basic(void);
 void suite_editops_reflow(void);
 void suite_editops_reflow_random(void);
@@ -99,6 +101,8 @@ int main(void)
     RUN_SUITE(suite_recent_list);
     RUN_SUITE(suite_recent_compact);
     RUN_SUITE(suite_recent_label);
+    RUN_SUITE(suite_cmdline_path);
+    RUN_SUITE(suite_cmdline_limits);
     RUN_SUITE(suite_editops_basic);
     RUN_SUITE(suite_editops_reflow);
     RUN_SUITE(suite_editops_reflow_random);

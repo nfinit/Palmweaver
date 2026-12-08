@@ -27,6 +27,7 @@
 #include "editops.h"
 #include "optdlg.h"
 #include "recent.h"
+#include "cmdline.h"
 
 /* Constants older CE SDK headers may lack (0.3 and 2089). */
 #ifndef ICON_SMALL
@@ -1876,6 +1877,24 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+/*
+ * A file named on the command line (Explorer on CE 2.11 and later, or a
+ * shell; parsing rules in cmdline.h), opened as File > Open would, once
+ * the window is up. If it can't be, the error says so and the document
+ * stays a new one. 0.3 took no file argument.
+ */
+static void OpenArgument(const wchar_t *cmd)
+{
+    wchar_t file[MAX_PATH];
+
+    if (Cmd_FilePath(cmd, file, MAX_PATH) == PW_ETOOBIG) {
+        MessageBoxW(A.main, L"The file name given to Palmweaver is too long to open.",
+                    APP_NAME, MB_OK | MB_ICONERROR);
+        return;
+    }
+    if (file[0] && OpenPath(file)) AddRecent(file);
+}
+
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                    LPWSTR lpCmdLine, int nCmdShow)
 {
@@ -1885,7 +1904,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     LONG style;
 
     (void)hPrevInstance;
-    (void)lpCmdLine;
     g_hInst = hInstance;
 
     {
@@ -1938,6 +1956,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                                    IMAGE_ICON, 16, 16, 0));
     ShowWindow(hwnd, nCmdShow);
     UpdateWindow(hwnd);
+    OpenArgument(lpCmdLine);
 
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         if (Find_DialogMessage(&msg)) continue;   /* Replace: Tab, Enter, Esc */

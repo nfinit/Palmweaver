@@ -290,6 +290,10 @@ SOURCE=.\src\settings.c
 
 SOURCE=.\src\editops.c
 # End Source File
+# Begin Source File
+
+SOURCE=.\src\cmdline.c
+# End Source File
 # End Group
 # Begin Group "Header Files"
 
@@ -369,6 +373,10 @@ SOURCE=.\src\settings.h
 # Begin Source File
 
 SOURCE=.\src\editops.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\src\cmdline.h
 # End Source File
 # End Group
 # Begin Group "Resource Files"
