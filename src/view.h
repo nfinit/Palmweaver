@@ -87,6 +87,14 @@ void View_SetSliceSize(int targetWrap);
  * repaint once (default on). Off shows each step of the load. */
 void View_SetFreeze(int on);
 
+/* Editor colours: text and background. The gutter's numbers and separator
+ * are drawn halfway between the two. Until called, system colours. */
+void View_SetColors(COLORREF text, COLORREF back);
+
+/* The main window passes WM_CTLCOLOREDIT/STATIC here first; 1 (and
+ * *result, the brush to return) if it was for the view's control. */
+int  View_OnCtlColor(UINT msg, WPARAM wp, LPARAM lp, LRESULT *result);
+
 /* Show or hide the line-number gutter (on by default). */
 void View_SetLineNumbers(int on);
 

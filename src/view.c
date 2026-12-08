@@ -94,6 +94,12 @@ static struct {
     wchar_t *buf;     /* control text / rendering scratch */
     int bufCap;
 
+    COLORREF colText;  /* editor colours (View_SetColors) */
+    COLORREF colBack;
+    COLORREF colNum;   /* gutter numbers and separator: halfway between */
+    HBRUSH bgBrush;    /* colBack, for the control and the gutter (or NULL) */
+    HBRUSH numBrush;   /* colNum, for the gutter's separator (or NULL) */
+
     HWND gutter;      /* line numbers, left of the control (NULL: none) */
     int gutterOn;     /* shown (View_SetLineNumbers) */
     int gutterW;      /* its width in px while shown */
@@ -602,7 +608,7 @@ static void PaintGutter(HWND g)
     dc = BeginPaint(g, &ps);
     if (!dc) return;
     GetClientRect(g, &gr);
-    bg = GetSysColorBrush(COLOR_WINDOW);
+    bg = V.bgBrush ? V.bgBrush : GetSysColorBrush(COLOR_WINDOW);
     if (V.hwnd) {
         /* Read the screen again: a plain exposure must be right too. */
         V.gCount = GutterLabels(V.gLabels, VIEW_GUTTER_ROWS, &V.gTop);
@@ -614,8 +620,8 @@ static void PaintGutter(HWND g)
         bottom = 0;
     }
     if (V.font) old = (HFONT)SelectObject(dc, V.font);
-    SetBkColor(dc, GetSysColor(COLOR_WINDOW));
-    SetTextColor(dc, GetSysColor(COLOR_GRAYTEXT));
+    SetBkColor(dc, V.colBack);
+    SetTextColor(dc, V.colNum);
 
     rr.left = 0;
     rr.right = gr.right - 1;          /* the last column is the separator */
@@ -646,7 +652,7 @@ static void PaintGutter(HWND g)
     rr.right = gr.right;
     rr.top = 0;
     rr.bottom = gr.bottom;
-    FillRect(dc, &rr, GetSysColorBrush(COLOR_BTNSHADOW));
+    FillRect(dc, &rr, V.numBrush ? V.numBrush : GetSysColorBrush(COLOR_BTNSHADOW));
 
     if (old) SelectObject(dc, old);
     EndPaint(g, &ps);
@@ -898,6 +904,16 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     /* A window being replaced (word wrap toggle) is no longer the view. */
     if (hwnd != V.hwnd) return CallWindowProcW(V.orig, hwnd, msg, wp, lp);
 
+    /* The editor background, including below the last row: CE's EDIT
+     * only colours rows holding text from WM_CTLCOLOREDIT (0.3,
+     * hw-proven). */
+    if (msg == WM_ERASEBKGND && V.bgBrush) {
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        FillRect((HDC)wp, &rc, V.bgBrush);
+        return 1;
+    }
+
     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_CHAR || msg == WM_SYSCHAR) &&
         V.hooks.shortcut && V.hooks.shortcut(msg, wp)) {
         return 0;
@@ -1075,6 +1091,11 @@ int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
     V.bufCap = V.buf ? VIEW_BUF_MIN : 0;
     if (!V.buf) return 0;
 
+    V.colText = GetSysColor(COLOR_WINDOWTEXT);
+    V.colBack = GetSysColor(COLOR_WINDOW);
+    V.colNum = GetSysColor(COLOR_GRAYTEXT);
+    V.bgBrush = V.numBrush = NULL;
+
     /* The gutter. Without it the app still works, with no line numbers. */
     V.gutterOn = 1;
     V.gutterW = 0;
@@ -1121,6 +1142,9 @@ void View_Destroy(void)
     V.sb = NULL;
     if (V.gutter) DestroyWindow(V.gutter);
     V.gutter = NULL;
+    if (V.bgBrush) DeleteObject(V.bgBrush);
+    if (V.numBrush) DeleteObject(V.numBrush);
+    V.bgBrush = V.numBrush = NULL;
     Pw_Free(V.buf);
     V.buf = NULL;
     V.bufCap = 0;
@@ -1141,6 +1165,48 @@ void View_Move(int x, int y, int w, int h)
     V.sbPos = -1;
     V.gCount = -1;
     SyncSides();
+}
+
+/* Halfway between two colours: gray numbers on any background. */
+static COLORREF Blend(COLORREF a, COLORREF b)
+{
+    return RGB((GetRValue(a) + GetRValue(b)) / 2,
+               (GetGValue(a) + GetGValue(b)) / 2,
+               (GetBValue(a) + GetBValue(b)) / 2);
+}
+
+void View_SetColors(COLORREF text, COLORREF back)
+{
+    COLORREF num = Blend(text, back);
+    HBRUSH bg = CreateSolidBrush(back);
+    HBRUSH nb = CreateSolidBrush(num);
+
+    if (!bg || !nb) {   /* out of GDI memory: keep the colours we have */
+        if (bg) DeleteObject(bg);
+        if (nb) DeleteObject(nb);
+        return;
+    }
+    if (V.bgBrush) DeleteObject(V.bgBrush);
+    if (V.numBrush) DeleteObject(V.numBrush);
+    V.bgBrush = bg;
+    V.numBrush = nb;
+    V.colText = text;
+    V.colBack = back;
+    V.colNum = num;
+    if (V.hwnd) InvalidateRect(V.hwnd, NULL, TRUE);
+    if (V.gutter) InvalidateRect(V.gutter, NULL, FALSE);
+}
+
+int View_OnCtlColor(UINT msg, WPARAM wp, LPARAM lp, LRESULT *result)
+{
+    if ((msg != WM_CTLCOLOREDIT && msg != WM_CTLCOLORSTATIC) ||
+        !V.hwnd || (HWND)lp != V.hwnd || !V.bgBrush) {
+        return 0;
+    }
+    SetTextColor((HDC)wp, V.colText);
+    SetBkColor((HDC)wp, V.colBack);
+    *result = (LRESULT)V.bgBrush;
+    return 1;
 }
 
 void View_SetLineNumbers(int on)

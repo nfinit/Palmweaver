@@ -57,6 +57,7 @@ static struct {
     int wrap;                 /* saved settings: see g_settings */
     int showStatus;
     int lineNums;
+    int inverse;              /* View > Inverse Colors */
     wchar_t lastDir[MAX_PATH];
     int timing;               /* Debug > Show Timing (always 0 without debug tools) */
     int sliceCmd;             /* IDM_DEBUG_SLICE_* checked */
@@ -76,6 +77,7 @@ static const PwSetting g_settings[] = {
     { L"WordWrap",      PW_SET_BOOL, 1, 0, 1, &A.wrap,       NULL, 0, NULL },
     { L"ShowStatusBar", PW_SET_BOOL, 1, 0, 1, &A.showStatus, NULL, 0, NULL },
     { L"ShowLineNums",  PW_SET_BOOL, 1, 0, 1, &A.lineNums,   NULL, 0, NULL },
+    { L"InverseColors", PW_SET_BOOL, 0, 0, 1, &A.inverse,    NULL, 0, NULL },
     { L"LastDir",       PW_SET_STR,  0, 0, 0, NULL, A.lastDir, MAX_PATH, NULL },
 };
 #define SETTINGS_COUNT ((int)(sizeof(g_settings) / sizeof(g_settings[0])))
@@ -122,6 +124,7 @@ static const KeyBind g_keys[] = {
     { 'G', MOD_C, IDM_EDIT_GOTO },
     { 'W', MOD_A, IDM_VIEW_WORDWRAP },
     { 'L', MOD_A, IDM_VIEW_LINENUMS },
+    { 'I', MOD_A, IDM_VIEW_INVERSE },
     { 'B', MOD_A, IDM_VIEW_STATUSBAR }
 };
 #define NKEYS ((int)(sizeof(g_keys) / sizeof(g_keys[0])))
@@ -416,6 +419,20 @@ static void RememberDir(void)
     }
 }
 
+/*
+ * The editor's colours: the system's window colours, swapped by Inverse
+ * Colors. Themes (later) choose the pair here; inverse swaps any of them.
+ * Selection keeps the system highlight (changing it means SetSysColors,
+ * system-wide, which 0.3 could leave behind after a crash).
+ */
+static void ApplyColors(void)
+{
+    COLORREF text = GetSysColor(COLOR_WINDOWTEXT), back = GetSysColor(COLOR_WINDOW);
+
+    if (A.inverse) View_SetColors(back, text);
+    else View_SetColors(text, back);
+}
+
 static void DoOpen(void)
 {
     wchar_t file[MAX_PATH];
@@ -523,6 +540,7 @@ static HMENU BuildMenu(void)
 
     AppendMenuW(view, MF_STRING, IDM_VIEW_WORDWRAP, L"&Word Wrap\tAlt+W");
     AppendMenuW(view, MF_STRING, IDM_VIEW_LINENUMS, L"&Line Numbers\tAlt+L");
+    AppendMenuW(view, MF_STRING, IDM_VIEW_INVERSE, L"&Inverse Colors\tAlt+I");
     AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"&Status Bar\tAlt+B");
 
 #if PW_DEBUG_TOOLS
@@ -559,6 +577,7 @@ static void MenuState(void)
     EnableMenuItem(m, IDM_EDIT_REDO, MF_BYCOMMAND | (Hist_CanRedo(&A.hist) ? MF_ENABLED : MF_GRAYED));
     CheckMenuItem(m, IDM_VIEW_WORDWRAP, MF_BYCOMMAND | (A.wrap ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_LINENUMS, MF_BYCOMMAND | (A.lineNums ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_VIEW_INVERSE, MF_BYCOMMAND | (A.inverse ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_STATUSBAR, MF_BYCOMMAND | (A.showStatus ? MF_CHECKED : MF_UNCHECKED));
 #if PW_DEBUG_TOOLS
     CheckMenuItem(m, IDM_DEBUG_TIMING, MF_BYCOMMAND | (A.timing ? MF_CHECKED : MF_UNCHECKED));
@@ -660,6 +679,11 @@ static void Command(int id)
         View_SetLineNumbers(A.lineNums);
         SaveSetting(&A.lineNums);
         break;
+    case IDM_VIEW_INVERSE:
+        A.inverse = !A.inverse;
+        ApplyColors();
+        SaveSetting(&A.inverse);
+        break;
     case IDM_VIEW_STATUSBAR:
         A.showStatus = !A.showStatus;
         if (A.status) ShowWindow(A.status, A.showStatus ? SW_SHOW : SW_HIDE);
@@ -729,6 +753,7 @@ static int OnCreate(HWND hwnd)
         return 0;
     }
     View_SetLineNumbers(A.lineNums);
+    ApplyColors();
     Find_Init(hwnd, g_hInst, &A.doc, &A.hist, SetMsg);
     Layout();
     View_Focus();
@@ -761,6 +786,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_VSCROLL:
         if (View_OnScroll(wp, lp)) return 0;
         break;
+
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORSTATIC: {
+        LRESULT brush;
+        if (View_OnCtlColor(msg, wp, lp, &brush)) return brush;
+        break;
+    }
 
     case WM_INITMENUPOPUP:
         MenuState();
