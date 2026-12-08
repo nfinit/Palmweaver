@@ -34,13 +34,13 @@ LDFLAGS += $(SAN)
 
 # Portable core modules (host-testable). UI/app-layer files are NOT listed:
 # they are only compile-checked by `make appcheck`.
-CORE_NAMES = pwutil doc history textio search layout slice
+CORE_NAMES = pwutil doc history textio search layout slice settings
 CORE_SRC   = $(addprefix $(APPDIR)/,$(addsuffix .c,$(CORE_NAMES)))
 HOST_SRC   = host/hostshim.c host/memfile.c
 TEST_SRC   = test/main.c test/testutil.c test/test_harness.c test/test_util.c test/test_doc.c \
              test/test_history.c test/test_textio.c \
              test/test_search.c test/test_layout.c \
-             test/test_slice.c
+             test/test_slice.c test/test_settings.c
 
 OBJDIR = build
 OBJ = $(addprefix $(OBJDIR)/core/,$(addsuffix .o,$(CORE_NAMES))) \

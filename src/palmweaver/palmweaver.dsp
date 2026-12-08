@@ -244,6 +244,10 @@ SOURCE=finddlg.c
 # End Source File
 # Begin Source File
 
+SOURCE=regstore.c
+# End Source File
+# Begin Source File
+
 SOURCE=pwutil.c
 # End Source File
 # Begin Source File
@@ -269,6 +273,10 @@ SOURCE=layout.c
 # Begin Source File
 
 SOURCE=slice.c
+# End Source File
+# Begin Source File
+
+SOURCE=settings.c
 # End Source File
 # End Group
 # Begin Group "Header Files"
@@ -304,6 +312,10 @@ SOURCE=finddlg.h
 # End Source File
 # Begin Source File
 
+SOURCE=regstore.h
+# End Source File
+# Begin Source File
+
 SOURCE=pwutil.h
 # End Source File
 # Begin Source File
@@ -329,6 +341,10 @@ SOURCE=layout.h
 # Begin Source File
 
 SOURCE=slice.h
+# End Source File
+# Begin Source File
+
+SOURCE=settings.h
 # End Source File
 # End Group
 # Begin Group "Resource Files"

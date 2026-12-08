@@ -22,6 +22,8 @@
 #include "fileio.h"
 #include "filepicker.h"
 #include "finddlg.h"
+#include "settings.h"
+#include "regstore.h"
 
 /* Constants older CE SDK headers may lack (0.3 and 2089). */
 #ifndef ICON_SMALL
@@ -52,8 +54,9 @@ static struct {
     wchar_t path[MAX_PATH];   /* "" = untitled */
     int encoding;             /* PW_ENC_* to save with */
     int newline;              /* PW_NL_* to save with */
-    int wrap;
+    int wrap;                 /* saved settings: see g_settings */
     int showStatus;
+    wchar_t lastDir[MAX_PATH];
     int timing;               /* Debug > Show Timing (always 0 without debug tools) */
     int sliceCmd;             /* IDM_DEBUG_SLICE_* checked */
     int freeze;               /* Debug > Freeze Redraw While Loading */
@@ -63,6 +66,17 @@ static struct {
     int lastDirty;            /* -1 = title not set yet */
     wchar_t statusCache[3][64];
 } A;
+
+/*
+ * Saved settings (settings.h): one row each. Loaded before the window is
+ * made; each saved when it changes (SaveSetting). Value names are 0.3's.
+ */
+static const PwSetting g_settings[] = {
+    { L"WordWrap",      PW_SET_BOOL, 1, 0, 1, &A.wrap,       NULL, 0, NULL },
+    { L"ShowStatusBar", PW_SET_BOOL, 1, 0, 1, &A.showStatus, NULL, 0, NULL },
+    { L"LastDir",       PW_SET_STR,  0, 0, 0, NULL, A.lastDir, MAX_PATH, NULL },
+};
+#define SETTINGS_COUNT ((int)(sizeof(g_settings) / sizeof(g_settings[0])))
 
 static const wchar_t g_filter[] =
     L"Text (*.txt)\0*.txt\0Markdown (*.md)\0*.md\0HTML (*.htm)\0*.htm\0All Files (*.*)\0*.*\0";
@@ -376,6 +390,29 @@ static void OpenPath(const wchar_t *path)
     SetMsg(m);
 }
 
+/* Write one setting (its variable, e.g. &A.wrap) to the registry. */
+static void SaveSetting(const void *var)
+{
+    PwSettingsStore store;
+
+    Reg_GetStore(&store);
+    if (Settings_Save(g_settings, SETTINGS_COUNT, &store, var) != PW_OK) {
+        SetMsg(L"Could not save the setting to the registry");
+    }
+}
+
+/* After the picker chose a file: keep its folder for next time. */
+static void RememberDir(void)
+{
+    wchar_t dir[MAX_PATH];
+
+    FilePickerGetLastDir(dir, MAX_PATH);
+    if (dir[0] && lstrcmpW(dir, A.lastDir) != 0) {
+        Pw_StrCopy(A.lastDir, MAX_PATH, dir);
+        SaveSetting(A.lastDir);
+    }
+}
+
 static void DoOpen(void)
 {
     wchar_t file[MAX_PATH];
@@ -383,6 +420,7 @@ static void DoOpen(void)
     if (!PromptSave()) return;
     file[0] = 0;
     if (!FilePicker(A.main, file, MAX_PATH, L"Open", g_filter, NULL, NULL, 0)) return;
+    RememberDir();
     OpenPath(file);
 }
 
@@ -431,6 +469,7 @@ static int DoSaveAs(void)
 
     Pw_StrCopy(file, MAX_PATH, A.path);
     if (!FilePicker(A.main, file, MAX_PATH, L"Save As", g_filter, L"txt", NULL, 1)) return 0;
+    RememberDir();
     if (!SaveTo(file)) return 0;
     /* Only now: a failed Save As leaves the document's path alone. */
     Pw_StrCopy(A.path, MAX_PATH, file);
@@ -606,12 +645,16 @@ static void Command(int id)
     case IDM_EDIT_GOTO:      Find_ShowGoTo(); break;
 
     case IDM_VIEW_WORDWRAP:
-        if (View_SetWrap(!A.wrap)) A.wrap = !A.wrap;
+        if (View_SetWrap(!A.wrap)) {
+            A.wrap = !A.wrap;
+            SaveSetting(&A.wrap);
+        }
         break;
     case IDM_VIEW_STATUSBAR:
         A.showStatus = !A.showStatus;
         if (A.status) ShowWindow(A.status, A.showStatus ? SW_SHOW : SW_HIDE);
         Layout();
+        SaveSetting(&A.showStatus);
         break;
 
 #if PW_DEBUG_TOOLS
@@ -752,8 +795,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     (void)lpCmdLine;
     g_hInst = hInstance;
 
-    A.wrap = 1;
-    A.showStatus = 1;
+    {
+        PwSettingsStore store;
+        Reg_GetStore(&store);
+        Settings_Load(g_settings, SETTINGS_COUNT, &store);
+        if (A.lastDir[0]) FilePickerSetLastDir(A.lastDir);
+    }
     A.sliceCmd = IDM_DEBUG_SLICE_S;  /* = VIEW_TARGET_WRAP */
     A.freeze = 1;                    /* = the view's default */
     A.encoding = PW_ENC_UTF16LE;

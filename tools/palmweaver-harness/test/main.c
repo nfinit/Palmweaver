@@ -48,6 +48,8 @@ void suite_search_find(void);
 void suite_search_replace(void);
 void suite_search_random(void);
 void suite_search_replace_random(void);
+void suite_settings_load(void);
+void suite_settings_save(void);
 void suite_layout_wrap(void);
 void suite_layout_caret(void);
 void suite_layout_random(void);
@@ -85,6 +87,8 @@ int main(void)
     RUN_SUITE(suite_search_replace);
     RUN_SUITE(suite_search_random);
     RUN_SUITE(suite_search_replace_random);
+    RUN_SUITE(suite_settings_load);
+    RUN_SUITE(suite_settings_save);
     RUN_SUITE(suite_layout_wrap);
     RUN_SUITE(suite_layout_caret);
     RUN_SUITE(suite_layout_random);
