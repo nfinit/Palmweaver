@@ -44,6 +44,9 @@
 #define MSG_TIMER_ID   1
 #define MSG_TIMEOUT_MS 3000            /* temporary messages clear after this */
 #define MSG_TIMING_MS  15000           /* ...or this, while Show Timing is on */
+#ifndef WM_EXITMENULOOP
+#define WM_EXITMENULOOP 0x0212         /* may never come on CE 2.0: harmless */
+#endif
 #define PWM_CHECKFRONT (WM_USER + 1)   /* full screen: who is in front now? */
 #define PWM_RELAYOUT   (WM_USER + 2)   /* Layout() once the current message is done */
 #define TASKBAR_CLASS  L"HHTaskBar"    /* the H/PC taskbar (V03_LESSONS) */
@@ -80,6 +83,8 @@ static struct {
     int taskbarHidden;        /* we have the taskbar hidden right now */
     int fsSized;              /* full screen resized the window (taskbar mode) */
     RECT normalRect;          /* the window before full screen took it */
+    int altUsed;              /* an Alt shortcut ran: swallow the Alt release */
+    int fsMenu;               /* full screen: command bar shown for a menu */
     int timing;               /* Debug > Show Timing (always 0 without debug tools) */
     int sliceCmd;             /* IDM_DEBUG_SLICE_* checked */
     int freeze;               /* Debug > Freeze Redraw While Loading */
@@ -138,6 +143,7 @@ static void SetMsg(const wchar_t *text);
 static void ClearMsg(void);
 static int  DoSave(void);
 static void Layout(void);
+static void MenuBarDone(void);
 
 /* ---- shortcuts: one table for keys, menus and beep suppression ------ */
 
@@ -209,6 +215,24 @@ static int AppShortcut(UINT msg, WPARAM wp)
     int i, mods = CurrentMods(msg);
     UINT letter;
 
+    /* A key after a menu closed: the command bar it showed can go. */
+    if (A.fsMenu) MenuBarDone();
+
+    /*
+     * Releasing Alt opens the menu unless another key went by while it was
+     * down, and the key of an Alt shortcut never reaches the system (it is
+     * swallowed here), so Alt+B also opened the File menu (owner, 620LX,
+     * 0.4.0.32). Swallow the release that follows a handled Alt shortcut.
+     * Alt alone still opens the menu; in full screen the command bar shows
+     * while it is open (MenuBarShow).
+     */
+    if ((msg == WM_SYSKEYUP || msg == WM_KEYUP) && wp == VK_MENU) {
+        if (!A.altUsed) return 0;
+        A.altUsed = 0;
+        return 1;
+    }
+    if (msg == WM_KEYUP || msg == WM_SYSKEYUP) return 0;
+
     /* Esc leaves full screen (and only then means anything). */
     if (A.fullscreen && wp == VK_ESCAPE && mods == 0) {
         if (msg == WM_KEYDOWN) {
@@ -220,6 +244,7 @@ static int AppShortcut(UINT msg, WPARAM wp)
     if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
         for (i = 0; i < NKEYS; i++) {
             if (g_keys[i].vk == (UINT)wp && g_keys[i].mods == mods) {
+                if (mods & MOD_A) A.altUsed = 1;
                 PostMessageW(A.main, WM_COMMAND, (WPARAM)g_keys[i].cmd, 0);
                 return 1;
             }
@@ -259,6 +284,8 @@ static void OnTextChanged(void)
 static void OnCaretMoved(void)
 {
     int s, e;
+
+    if (A.fsMenu) MenuBarDone();   /* a tap after a menu closed */
 
     if (A.msg[0] && !A.timing) {
         View_GetSel(&s, &e);
@@ -1009,14 +1036,14 @@ static void Layout(void)
 {
     RECT rc, sr;
     int top = 0, sbh = 0, parts[3], i;
-    int bar = !A.fullscreen;
+    int bar = !A.fullscreen || A.fsMenu;
     int status = A.fullscreen ? (A.fsStatus || A.fsHint) : A.showStatus;
 
     if (!A.main) return;
     GetClientRect(A.main, &rc);
     if (A.cmdbar) {
         if (Shown(A.cmdbar) != bar) ShowWindow(A.cmdbar, bar ? SW_SHOW : SW_HIDE);
-        if (bar) top = CommandBar_Height(A.cmdbar);
+        if (!A.fullscreen) top = CommandBar_Height(A.cmdbar);   /* fsMenu: over the text */
     }
     if (A.status) {
         if (Shown(A.status) != status) ShowWindow(A.status, status ? SW_SHOW : SW_HIDE);
@@ -1101,12 +1128,34 @@ static int IsOurs(HWND w)
     return 0;
 }
 
+/*
+ * Full screen hides the command bar, but Alt alone still opens its menu
+ * (the system does that). Show the bar while a menu is open so it's clear
+ * where the menu came from: on top of the text, which doesn't move. It
+ * goes when the menu ends: a command, WM_EXITMENULOOP / WM_MENUSELECT's
+ * "closed" if CE sends them, or else the next key or tap.
+ */
+static void MenuBarShow(void)
+{
+    if (!A.fullscreen || A.fsMenu || !A.cmdbar) return;
+    A.fsMenu = 1;
+    SetWindowPos(A.cmdbar, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+}
+
+static void MenuBarDone(void)
+{
+    if (!A.fsMenu) return;
+    A.fsMenu = 0;
+    if (A.fullscreen && A.cmdbar) ShowWindow(A.cmdbar, SW_HIDE);
+}
+
 static void SetFullScreen(int on)
 {
     on = on ? 1 : 0;
     if (on == A.fullscreen || !A.main) return;
     A.fullscreen = on;
     A.fsStatus = 0;
+    A.fsMenu = 0;
     if (on) {
         GetWindowRect(A.main, &A.normalRect);
         if (A.hideTaskbar) SetTaskbarHidden(1);
@@ -1153,8 +1202,10 @@ static void ShowAbout(void)
 
 static void Command(int id)
 {
-    /* Any command ends a temporary status message. */
+    /* Any command ends a temporary status message, and the menu it came
+     * from (full screen). */
     ClearMsg();
+    MenuBarDone();
 
     switch (id) {
     case IDM_FILE_NEW:    DoNew(); break;
@@ -1350,6 +1401,15 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_INITMENUPOPUP:
         MenuState();
+        MenuBarShow();
+        break;
+
+    case WM_EXITMENULOOP:
+        MenuBarDone();
+        break;
+
+    case WM_MENUSELECT:   /* flags 0xFFFF with no menu: it closed */
+        if (HIWORD(wp) == 0xFFFF && lp == 0) MenuBarDone();
         break;
 
     case WM_COMMAND:

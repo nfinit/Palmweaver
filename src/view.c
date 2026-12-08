@@ -917,7 +917,10 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 1;
     }
 
-    if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_CHAR || msg == WM_SYSCHAR) &&
+    /* Key-ups go too: the app swallows the Alt release after an Alt
+     * shortcut, or the system opens the menu (see AppShortcut). */
+    if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_CHAR || msg == WM_SYSCHAR ||
+         msg == WM_KEYUP || msg == WM_SYSKEYUP) &&
         V.hooks.shortcut && V.hooks.shortcut(msg, wp)) {
         return 0;
     }

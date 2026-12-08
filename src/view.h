@@ -35,7 +35,8 @@
 
 typedef struct PwViewHooks {
     /* A key the app handles itself: return 1 and the control never sees
-     * it. Called for WM_KEYDOWN, WM_SYSKEYDOWN, WM_CHAR and WM_SYSCHAR. */
+     * it. Called for WM_KEYDOWN, WM_SYSKEYDOWN, WM_CHAR, WM_SYSCHAR,
+     * WM_KEYUP and WM_SYSKEYUP. */
     int  (*shortcut)(UINT msg, WPARAM wp);
     void (*textChanged)(void);    /* the document changed */
     void (*caretMoved)(void);     /* selection or caret may have moved */
