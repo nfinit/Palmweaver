@@ -12,6 +12,13 @@
 #include <windows.h>
 #include <commctrl.h>
 
+/*
+ * Constants the desktop headers have but CE 2.0's don't, found the hard
+ * way on the VM. Undefined here so appcheck fails like VC6 would; if one
+ * is ever needed, define it in the source with a comment (as 0.3 did).
+ */
+#undef WM_MENUSELECT   /* 0.4.0.33 didn't build (2026-12-07) */
+
 /* CE WinMain takes LPWSTR; desktop headers declare the LPSTR form. */
 #define WinMain PwCeWinMain
 
