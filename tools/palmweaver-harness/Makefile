@@ -92,7 +92,7 @@ appcheck:
 	elif command -v $(APPCC) >/dev/null 2>&1; then \
 		for f in $(APP_SRC); do \
 			echo "appcheck: $$f"; \
-			for cfg in -DNDEBUG -DDEBUG; do \
+			for cfg in -DNDEBUG -DDEBUG -D_DEBUG; do \
 				$(APPCC) -std=c89 -pedantic -Wall -Wextra -Werror \
 					-DUNICODE -D_UNICODE $$cfg -include wincheck/cecompat.h \
 					-fsyntax-only $$f || exit 1; \
