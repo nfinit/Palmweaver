@@ -244,6 +244,10 @@ SOURCE=.\src\finddlg.c
 # End Source File
 # Begin Source File
 
+SOURCE=.\src\optdlg.c
+# End Source File
+# Begin Source File
+
 SOURCE=.\src\regstore.c
 # End Source File
 # Begin Source File
@@ -313,6 +317,10 @@ SOURCE=.\src\filepicker.h
 # Begin Source File
 
 SOURCE=.\src\finddlg.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\src\optdlg.h
 # End Source File
 # Begin Source File
 

@@ -70,6 +70,33 @@ static int WriteStr(void *ctx, const wchar_t *name, const wchar_t *value)
                  (DWORD)(lstrlenW(value) + 1) * sizeof(wchar_t));
 }
 
+/*
+ * CE's RegDeleteKey takes the values with the key; NT's (the desktop
+ * build) does too, but refuses a key with subkeys. Values are deleted
+ * first anyway, as 0.3 did; the loop stops if one won't go, so it can't
+ * spin. 0.4 writes no subkeys.
+ */
+int Reg_Clear(void)
+{
+    HKEY key;
+    wchar_t name[64];   /* our names are short; a longer one stops the loop */
+    DWORD len;
+    int i;
+
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, PW_REG_KEY, 0, 0, &key) == ERROR_SUCCESS) {
+        for (i = 0; i < 256; i++) {
+            len = 64;
+            if (RegEnumValueW(key, 0, name, &len, NULL, NULL, NULL, NULL) != ERROR_SUCCESS) break;
+            if (RegDeleteValueW(key, name) != ERROR_SUCCESS) break;
+        }
+        RegCloseKey(key);
+    }
+    RegDeleteKeyW(HKEY_CURRENT_USER, PW_REG_KEY);
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, PW_REG_KEY, 0, 0, &key) != ERROR_SUCCESS) return 1;
+    RegCloseKey(key);
+    return 0;
+}
+
 void Reg_GetStore(PwSettingsStore *out)
 {
     out->ctx = NULL;

@@ -1124,9 +1124,10 @@ void FilePickerGetLastDir(wchar_t *buf, int maxLen)
     }
 }
 
+/* "" forgets the folder (Options > Reset All). */
 void FilePickerSetLastDir(const wchar_t *dir)
 {
-    if (dir && dir[0]) {
+    if (dir) {
         Pw_StrCopy(g_lastDir, MAX_PATH, dir);
     }
 }

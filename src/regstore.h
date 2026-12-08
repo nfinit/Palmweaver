@@ -19,4 +19,8 @@
  * REG_SZ. */
 void Reg_GetStore(PwSettingsStore *out);
 
+/* Delete the key and every value in it (Options > Reset All). Settings
+ * written afterwards create it again. 1 if the key is gone. */
+int Reg_Clear(void);
+
 #endif /* REGSTORE_H */

@@ -52,3 +52,24 @@ BEGIN
     DEFPUSHBUTTON   "Go", IDOK, 98, 4, 48, 13
     PUSHBUTTON      "Cancel", IDCANCEL, 98, 19, 48, 13
 END
+
+/* Options: settings without a menu item. The width box is greyed while
+ * Tab types a tab (optdlg.c). Reset All asks first, then closes. */
+IDD_OPTIONS DIALOG 0, 0, 198, 70
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Options"
+FONT 8, "Tahoma"
+BEGIN
+    LTEXT           "Tab key types:", -1, 4, 6, 56, 8
+    AUTORADIOBUTTON "A tab", IDC_OPT_TABS, 62, 5, 34, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Spaces", IDC_OPT_SPACES, 98, 5, 40, 10
+    LTEXT           "Tab width:", -1, 4, 22, 56, 8
+    EDITTEXT        IDC_OPT_TABSIZE, 62, 20, 20, 12, ES_NUMBER | ES_AUTOHSCROLL | WS_GROUP
+    LTEXT           "spaces (1-8)", -1, 86, 22, 56, 8
+    LTEXT           "Reflow width:", -1, 4, 38, 56, 8
+    EDITTEXT        IDC_OPT_COLUMNS, 62, 36, 20, 12, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT           "columns (20-200)", -1, 86, 38, 60, 8
+    PUSHBUTTON      "Reset All...", IDC_OPT_RESET, 4, 53, 56, 13
+    DEFPUSHBUTTON   "OK", IDOK, 148, 4, 46, 13
+    PUSHBUTTON      "Cancel", IDCANCEL, 148, 19, 46, 13
+END

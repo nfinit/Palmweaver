@@ -25,6 +25,7 @@
 #include "settings.h"
 #include "regstore.h"
 #include "editops.h"
+#include "optdlg.h"
 
 /* Constants older CE SDK headers may lack (0.3 and 2089). */
 #ifndef ICON_SMALL
@@ -99,6 +100,7 @@ static void UpdateStatus(void);
 static void SetMsg(const wchar_t *text);
 static void ClearMsg(void);
 static int  DoSave(void);
+static void Layout(void);
 
 /* ---- shortcuts: one table for keys, menus and beep suppression ------ */
 
@@ -585,6 +587,60 @@ static void ApplyColors(void)
     else View_SetColors(text, back);
 }
 
+/*
+ * Options > Reset All: forget the registry and go back to every default
+ * now (0.3 said "take effect on restart" and stopped saving). A later
+ * change saves as usual and creates the key again.
+ */
+static void ResetSettings(void)
+{
+    int oldWrap = A.wrap, oldStatus = A.showStatus;
+    int cleared = Reg_Clear();
+
+    Settings_Reset(g_settings, SETTINGS_COUNT);
+    if (A.wrap != oldWrap && !View_SetWrap(A.wrap)) A.wrap = oldWrap;   /* no memory: as shown */
+    if (A.showStatus != oldStatus) {
+        if (A.status) ShowWindow(A.status, A.showStatus ? SW_SHOW : SW_HIDE);
+        Layout();
+    }
+    View_SetLineNumbers(A.lineNums);
+    View_SetTabSpaces(A.useTabs ? 0 : A.tabSize);
+    ApplyColors();
+    FilePickerSetLastDir(L"");
+    SetMsg(cleared ? L"Settings reset to their defaults"
+                   : L"Settings reset, but the registry could not be cleared");
+}
+
+/* File > Options: save only what changed. */
+static void DoOptions(void)
+{
+    PwOptions o;
+    int r;
+
+    o.useTabs = A.useTabs;
+    o.tabSize = A.tabSize;
+    o.colLimit = A.colLimit;
+    r = Opt_Show(A.main, g_hInst, &o);
+    if (r == OPT_RESET) {
+        ResetSettings();
+        return;
+    }
+    if (r != OPT_OK) return;
+    if (o.useTabs != A.useTabs) {
+        A.useTabs = o.useTabs;
+        SaveSetting(&A.useTabs);
+    }
+    if (o.tabSize != A.tabSize) {
+        A.tabSize = o.tabSize;
+        SaveSetting(&A.tabSize);
+    }
+    if (o.colLimit != A.colLimit) {
+        A.colLimit = o.colLimit;
+        SaveSetting(&A.colLimit);
+    }
+    View_SetTabSpaces(A.useTabs ? 0 : A.tabSize);
+}
+
 static void DoOpen(void)
 {
     wchar_t file[MAX_PATH];
@@ -675,6 +731,8 @@ static HMENU BuildMenu(void)
     AppendMenuW(file, MF_STRING, IDM_FILE_OPEN, L"&Open...\tCtrl+O");
     AppendMenuW(file, MF_STRING, IDM_FILE_SAVE, L"&Save\tCtrl+S");
     AppendMenuW(file, MF_STRING, IDM_FILE_SAVEAS, L"Save &As...");
+    AppendMenuW(file, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(file, MF_STRING, IDM_FILE_OPTIONS, L"O&ptions...");
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     AppendMenuW(file, MF_STRING, IDM_FILE_EXIT, L"E&xit\tCtrl+W");
 
@@ -808,6 +866,7 @@ static void Command(int id)
     case IDM_FILE_OPEN:   DoOpen(); break;
     case IDM_FILE_SAVE:   DoSave(); break;
     case IDM_FILE_SAVEAS: DoSaveAs(); break;
+    case IDM_FILE_OPTIONS: DoOptions(); break;
     case IDM_FILE_EXIT:   SendMessageW(A.main, WM_CLOSE, 0, 0); return;
 
     case IDM_EDIT_UNDO:
