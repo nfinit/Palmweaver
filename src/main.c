@@ -1679,6 +1679,8 @@ static HMENU BuildMenu(void)
     HMENU recent = CreatePopupMenu();
     HMENU edit = CreatePopupMenu();
     HMENU insert = CreatePopupMenu();
+    HMENU cut = CreatePopupMenu();
+    HMENU find = CreatePopupMenu();
     HMENU view = CreatePopupMenu();
     HMENU fontSize = CreatePopupMenu();
     HMENU help = CreatePopupMenu();
@@ -1705,31 +1707,37 @@ static HMENU BuildMenu(void)
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     AppendMenuW(file, MF_STRING, IDM_FILE_EXIT, L"E&xit\tCtrl+W");
 
+    /* Edit groups Cut and Find into submenus as 0.3 did, so it fits the
+     * 620LX's 240 rows (flat, it scrolled: 0.4.0.69). Keys are unchanged. */
     AppendMenuW(edit, MF_STRING, IDM_EDIT_UNDO, L"&Undo\tCtrl+Z");
     AppendMenuW(edit, MF_STRING, IDM_EDIT_REDO, L"&Redo\tCtrl+Y");
     AppendMenuW(edit, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(edit, MF_STRING, IDM_EDIT_CUT, L"Cu&t\tCtrl+X");
-    AppendMenuW(edit, MF_STRING, IDM_EDIT_CUTLINE, L"Cut &Line\tCtrl+Shift+X");
+    AppendMenuW(cut, MF_STRING, IDM_EDIT_CUT, L"&Selection\tCtrl+X");
+    AppendMenuW(cut, MF_STRING, IDM_EDIT_CUTLINE, L"&Line\tCtrl+Shift+X");
+    AppendMenuW(edit, MF_POPUP, (UINT)cut, L"Cu&t");
     AppendMenuW(edit, MF_STRING, IDM_EDIT_COPY, L"&Copy\tCtrl+C");
     AppendMenuW(edit, MF_STRING, IDM_EDIT_PASTE, L"&Paste\tCtrl+V");
     AppendMenuW(edit, MF_STRING, IDM_EDIT_SELECTALL, L"Select &All\tCtrl+A");
     AppendMenuW(edit, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(edit, MF_STRING, IDM_EDIT_FIND, L"&Find...\tCtrl+F");
-    AppendMenuW(edit, MF_STRING, IDM_EDIT_FINDNEXT, L"Find &Next\tCtrl+3");
-    AppendMenuW(edit, MF_STRING, IDM_EDIT_REPLACE, L"R&eplace...\tCtrl+H");
+    AppendMenuW(find, MF_STRING, IDM_EDIT_FIND, L"&Find...\tCtrl+F");
+    AppendMenuW(find, MF_STRING, IDM_EDIT_FINDNEXT, L"Find &Next\tCtrl+3");
+    AppendMenuW(find, MF_STRING, IDM_EDIT_REPLACE, L"&Replace...\tCtrl+H");
+    AppendMenuW(edit, MF_POPUP, (UINT)find, L"&Find");
     AppendMenuW(edit, MF_STRING, IDM_EDIT_GOTO, L"&Go to Line...\tCtrl+G");
     AppendMenuW(edit, MF_SEPARATOR, 0, NULL);
     AppendMenuW(insert, MF_STRING, IDM_EDIT_INSDATE, L"&Date\tCtrl+;");
     AppendMenuW(insert, MF_STRING, IDM_EDIT_INSTIME, L"&Time\tCtrl+'");
     AppendMenuW(insert, MF_STRING, IDM_EDIT_INSDATETIME, L"Date && T&ime\tCtrl+:");
     AppendMenuW(insert, MF_STRING, IDM_EDIT_INSRULE, L"Horizontal &Rule\tCtrl+R");
-    AppendMenuW(edit, MF_POPUP, (UINT)insert, L"I&nsert");
-    AppendMenuW(edit, MF_STRING, IDM_EDIT_REFLOW, L"Re&flow Paragraph\tCtrl+J");
+    AppendMenuW(edit, MF_POPUP, (UINT)insert, L"&Insert");
+    AppendMenuW(edit, MF_STRING, IDM_EDIT_REFLOW, L"Refl&ow Paragraph\tCtrl+J");
 
     AppendMenuW(view, MF_STRING, IDM_VIEW_WORDWRAP, L"&Word Wrap\tAlt+W");
     AppendMenuW(view, MF_STRING, IDM_VIEW_LINENUMS, L"&Line Numbers\tAlt+L");
     AppendMenuW(view, MF_STRING, IDM_VIEW_GUIDE, L"&Column Indicator\tAlt+C");
-    AppendMenuW(view, MF_STRING, IDM_VIEW_INVERSE, L"&Inverse Colors\tAlt+I");
+    AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"&Status Bar\tAlt+B");
+    AppendMenuW(view, MF_STRING, IDM_VIEW_SCROLLBARS, L"Scroll&bars\tAlt+S");
+    AppendMenuW(view, MF_SEPARATOR, 0, NULL);   /* then how it looks (0.3's groups) */
     if (A.colorScreen) {   /* 0.3: themes on colour screens only */
         AppendMenuW(theme, MF_STRING, IDM_VIEW_THEME0, L"&Default");
         AppendMenuW(theme, MF_STRING, IDM_VIEW_THEME0 + 1, L"&Green");
@@ -1741,8 +1749,7 @@ static HMENU BuildMenu(void)
     } else {
         DestroyMenu(theme);
     }
-    AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"&Status Bar\tAlt+B");
-    AppendMenuW(view, MF_STRING, IDM_VIEW_SCROLLBARS, L"Scroll&bars\tAlt+S");
+    AppendMenuW(view, MF_STRING, IDM_VIEW_INVERSE, L"&Inverse Colors\tAlt+I");
     AppendMenuW(fontSize, MF_STRING, IDM_VIEW_FONTLARGER, L"&Larger\tCtrl+=");
     AppendMenuW(fontSize, MF_STRING, IDM_VIEW_FONTSMALLER, L"&Smaller\tCtrl+-");
     AppendMenuW(fontSize, MF_STRING, IDM_VIEW_FONTDEFAULT, L"&Default\tCtrl+0");
