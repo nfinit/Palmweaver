@@ -302,6 +302,14 @@ SOURCE=.\src\cmdline.c
 
 SOURCE=.\src\quicknote.c
 # End Source File
+# Begin Source File
+
+SOURCE=.\src\qnmerge.c
+# End Source File
+# Begin Source File
+
+SOURCE=.\src\mergedlg.c
+# End Source File
 # End Group
 # Begin Group "Header Files"
 
@@ -393,6 +401,14 @@ SOURCE=.\src\cmdline.h
 # Begin Source File
 
 SOURCE=.\src\quicknote.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\src\qnmerge.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\src\mergedlg.h
 # End Source File
 # End Group
 # Begin Group "Resource Files"

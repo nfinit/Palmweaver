@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.73"
+#define PALMWEAVER_VERSION      L"0.4.0.74"
 
 /*
  * Debug menu (timing readout, slice sizes, redraw freeze): development
@@ -86,6 +86,7 @@
 #define IDM_VIEW_THEMEDSEL      365
 #define IDM_VIEW_GUIDE          366   /* Column Indicator */
 #define IDM_HELP_ABOUT          401
+#define IDM_TOOLS_QNMERGE       601   /* Tools > Merge Quick Notes */
 
 /* Dialogs (palmweaver.rc) and their controls. */
 #define IDD_FIND                110
@@ -93,6 +94,7 @@
 #define IDD_GOTO                112
 #define IDD_OPTIONS             113
 #define IDD_ABOUT               114
+#define IDD_QNMERGE             115
 
 #define IDC_FIND_TEXT           1101
 #define IDC_REPLACE_TEXT        1102
@@ -143,6 +145,11 @@
 #define IDC_ABOUT_TITLE         1190   /* the name, set in bold */
 #define IDC_ABOUT_VERSION       1191
 #define IDC_ABOUT_BUILD         1192   /* the processor, and "debug tools" */
+
+/* Merge Quick Notes (mergedlg.c). */
+#define IDC_QM_INTO             1200   /* Merge into: */
+#define IDC_QM_SUMMARY          1201   /* what it will do */
+#define IDC_QM_PREFER           1202   /* Make it the Preferred volume */
 
 /* Debug menu (PW_DEBUG_TOOLS builds only). */
 #define IDM_DEBUG_TIMING        501

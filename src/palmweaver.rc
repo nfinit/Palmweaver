@@ -100,6 +100,20 @@ BEGIN
     CONTROL         "", IDC_OPT_PAGES, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS | WS_GROUP, 4, 4, 186, 101
 END
 
+/* Tools > Merge Quick Notes (mergedlg.c fills it in). */
+IDD_QNMERGE DIALOG 0, 0, 220, 78
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Merge Quick Notes"
+FONT 8, "Tahoma"
+BEGIN
+    LTEXT           "Merge into:", -1, 6, 8, 44, 8
+    COMBOBOX        IDC_QM_INTO, 52, 6, 110, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP
+    LTEXT           "", IDC_QM_SUMMARY, 6, 24, 156, 34
+    AUTOCHECKBOX    "Make it the Preferred volume", IDC_QM_PREFER, 6, 62, 156, 10, WS_GROUP | WS_TABSTOP
+    DEFPUSHBUTTON   "Merge", IDOK, 168, 6, 46, 13, WS_GROUP
+    PUSHBUTTON      "Cancel", IDCANCEL, 168, 21, 46, 13
+END
+
 /* About Palmweaver, as 2089's About 2048 (device-proven layout): the icon
  * and name (made bold in main.c), the copyright, a line on what it is,
  * then the version, build, home, credits and licence. */

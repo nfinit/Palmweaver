@@ -54,4 +54,12 @@ int Qn_MarkCard(const wchar_t *name, wchar_t *id);
  */
 int Qn_Locate(const wchar_t *chosen, const wchar_t *path, QnPlace *place);
 
+/*
+ * Make folder (a notes folder: QNote_Folder) in card `card`, or in device
+ * memory when card is NULL, with any missing folders above it but never
+ * the card's root (a card taken out must not come back as a plain
+ * folder). 1 if it exists afterwards.
+ */
+int Qn_MakeFolder(const wchar_t *card, const wchar_t *folder);
+
 #endif /* QNSTORE_H */

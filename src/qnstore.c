@@ -200,3 +200,8 @@ int Qn_Locate(const wchar_t *chosen, const wchar_t *path, QnPlace *place)
     return QNote_FileName(place->folder, st.wYear, st.wMonth, st.wDay,
                           place->path, MAX_PATH) == PW_OK;
 }
+
+int Qn_MakeFolder(const wchar_t *card, const wchar_t *folder)
+{
+    return MakePath(folder, card ? 1 + lstrlenW(card) : 0);   /* "\<card>" stays */
+}

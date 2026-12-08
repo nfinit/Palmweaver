@@ -30,6 +30,7 @@
 #include "cmdline.h"
 #include "quicknote.h"
 #include "qnstore.h"
+#include "mergedlg.h"
 
 /* Constants older CE SDK headers may lack (0.3 and 2089). */
 #ifndef ICON_SMALL
@@ -1469,24 +1470,33 @@ static void ResetSettings(void)
  * path. A card gets its marker now, so a card that can't take one is
  * refused here rather than at the next Ctrl+Q (then nothing changes).
  */
-static void SetNotesPlace(const PwOptions *o, int placeChanged)
+/* Make card (NULL: device memory) the Preferred volume: a card gets its
+ * marker. 0 (told why, nothing changed) if the card can't take one. */
+static int PreferVolume(const wchar_t *card)
 {
-    wchar_t id[QNOTE_ID_CAP], folder[MAX_PATH], m[MAX_PATH + 96];
-    const wchar_t *card = (o->qnPlace >= 0) ? o->qnCard : NULL;
+    wchar_t id[QNOTE_ID_CAP], m[MAX_PATH + 96];
 
-    if (placeChanged && card && !Qn_MarkCard(card, id)) {
+    if (card && !Qn_MarkCard(card, id)) {
         Pw_StrCopy(m, MAX_PATH + 96, L"Quick Note can't use the card \"");
         Pw_StrAppend(m, MAX_PATH + 96, card);
         Pw_StrAppend(m, MAX_PATH + 96, L"\". Is it out, full or write-protected?\n\n"
                                       L"Quick Note's settings were not changed.");
         MessageBoxW(A.main, m, APP_NAME, MB_OK | MB_ICONEXCLAMATION);
-        return;
+        return 0;
     }
-    if (placeChanged && o->qnPlace != OPT_QN_MISSING) {   /* MISSING: only as it was */
-        if (!card) Pw_StrCopy(id, QNOTE_ID_CAP, QNOTE_MEMORY);
-        Pw_StrCopy(A.qnCard, QNOTE_ID_CAP, id);
-        SaveSetting(A.qnCard);
-    }
+    if (!card) Pw_StrCopy(id, QNOTE_ID_CAP, QNOTE_MEMORY);
+    Pw_StrCopy(A.qnCard, QNOTE_ID_CAP, id);
+    SaveSetting(A.qnCard);
+    return 1;
+}
+
+static void SetNotesPlace(const PwOptions *o, int placeChanged)
+{
+    wchar_t folder[MAX_PATH];
+    const wchar_t *card = (o->qnPlace >= 0) ? o->qnCard : NULL;
+
+    /* MISSING: the choice stays as it was. */
+    if (placeChanged && o->qnPlace != OPT_QN_MISSING && !PreferVolume(card)) return;
     if (lstrcmpW(o->qnPath, A.qnPath) != 0) {
         Pw_StrCopy(A.qnPath, MAX_PATH, o->qnPath);
         SaveSetting(A.qnPath);
@@ -1494,6 +1504,36 @@ static void SetNotesPlace(const PwOptions *o, int placeChanged)
     if (QNote_Folder(card, A.qnPath, folder, MAX_PATH) != PW_OK) return;
     SetPathMsg(o->qnPlace == OPT_QN_MISSING ? L"Quick Note, until the card is back: "
                                             : L"Quick Note: notes go to ", folder, L"");
+}
+
+/*
+ * Tools > Merge Quick Notes (mergedlg.c). Not while another window has
+ * Quick Note open (it would save over a note being merged), nor while
+ * this one has a note open (mergedlg checks). Afterwards the chosen
+ * volume can become the Preferred one, so new notes don't split again.
+ */
+static void DoMergeNotes(void)
+{
+    static MergeArgs a;   /* ~520 bytes of card name: not on the stack */
+    wchar_t folder[MAX_PATH];
+    const wchar_t *card;
+
+    if (!A.quickNote && FindQuickNote(A.main)) {
+        MessageBoxW(A.main, L"Close the Quick Note window first, then merge.",
+                    APP_NAME, MB_OK | MB_ICONEXCLAMATION);
+        return;
+    }
+    LoadQnSettings();   /* the other process may have changed them */
+    a.chosen = A.qnCard;
+    a.path = A.qnPath;
+    a.busy = A.path;
+    if (Merge_Show(A.main, g_hInst, &a) && a.prefer) {
+        card = a.card[0] ? a.card : NULL;
+        if (PreferVolume(card) && QNote_Folder(card, A.qnPath, folder, MAX_PATH) == PW_OK) {
+            SetPathMsg(L"Quick Note: notes go to ", folder, L"");
+        }
+    }
+    View_Focus();
 }
 
 static void DoOptions(void)
@@ -1793,6 +1833,8 @@ static HMENU BuildMenu(void)
     AppendMenuW(endings, MF_STRING, IDM_FILE_NL_CRLF, L"&CRLF (Windows)");
     AppendMenuW(endings, MF_STRING, IDM_FILE_NL_LF, L"&LF (Unix)");
     AppendMenuW(tools, MF_POPUP, (UINT)endings, L"&Line Endings");
+    AppendMenuW(tools, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(tools, MF_STRING, IDM_TOOLS_QNMERGE, L"&Merge Quick Notes...");
     AppendMenuW(tools, MF_SEPARATOR, 0, NULL);
     AppendMenuW(tools, MF_STRING, IDM_FILE_OPTIONS, L"&Options...");
 
@@ -2522,6 +2564,7 @@ static void Command(int id)
     case IDM_FILE_SAVE:   DoSave(); break;
     case IDM_FILE_SAVEAS: DoSaveAs(); break;
     case IDM_FILE_OPTIONS: DoOptions(); break;
+    case IDM_TOOLS_QNMERGE: DoMergeNotes(); break;
     case IDM_FILE_NL_CRLF: SetNewline(PW_NL_CRLF); break;
     case IDM_FILE_NL_LF:   SetNewline(PW_NL_LF); break;
     case IDM_FILE_EXIT:   SendMessageW(A.main, WM_CLOSE, 0, 0); return;
