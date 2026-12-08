@@ -83,3 +83,32 @@ void suite_cmdline_limits(void)
     CHECK_EQ_INT(Cmd_FilePath(L"\\a", out, 1), PW_EINVAL);
     CHECK_EQ_INT(Cmd_FilePath(L"\\a", out, 0), PW_EINVAL);
 }
+
+void suite_cmdline_switch(void)
+{
+    CHECK_EQ_INT(Cmd_HasSwitch(L"/quicknote", L"quicknote"), 1);
+    CHECK_EQ_INT(Cmd_HasSwitch(L"-quicknote", L"quicknote"), 1);
+    CHECK_EQ_INT(Cmd_HasSwitch(L"  /QuickNote  ", L"quicknote"), 1);
+    CHECK_EQ_INT(Cmd_HasSwitch(L"/x /quicknote", L"quicknote"), 1);
+    CHECK_EQ_INT(Cmd_HasSwitch(L"\\a b.txt /quicknote", L"quicknote"), 1);
+    CHECK_EQ_INT(Cmd_HasSwitch(L"\"\\a -quicknote.txt\" /quicknote", L"quicknote"), 1);
+
+    CHECK_EQ_INT(Cmd_HasSwitch(L"", L"quicknote"), 0);
+    CHECK_EQ_INT(Cmd_HasSwitch(NULL, L"quicknote"), 0);
+    CHECK_EQ_INT(Cmd_HasSwitch(L"/quicknote", NULL), 0);
+    CHECK_EQ_INT(Cmd_HasSwitch(L"/quicknote", L""), 0);
+    CHECK_EQ_INT(Cmd_HasSwitch(L"/quicknotes", L"quicknote"), 0);
+    CHECK_EQ_INT(Cmd_HasSwitch(L"/quick", L"quicknote"), 0);
+    CHECK_EQ_INT(Cmd_HasSwitch(L"quicknote", L"quicknote"), 0);   /* a path */
+    CHECK_EQ_INT(Cmd_HasSwitch(L"/", L"quicknote"), 0);
+    /* Inside a path: not a switch. */
+    CHECK_EQ_INT(Cmd_HasSwitch(L"\\a.txt -quicknote", L"quicknote"), 0);
+    CHECK_EQ_INT(Cmd_HasSwitch(L"\"\\a /quicknote\"", L"quicknote"), 0);
+    /* The file is still found beside it. */
+    {
+        wchar_t out[32];
+        CHECK_EQ_INT(Cmd_FilePath(L"/quicknote \\a.txt", out, 32), PW_OK);
+        CHECK_EQ_WSTR(out, L"\\a.txt");
+    }
+}
+

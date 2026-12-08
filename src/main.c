@@ -28,6 +28,8 @@
 #include "optdlg.h"
 #include "recent.h"
 #include "cmdline.h"
+#include "quicknote.h"
+#include "qnstore.h"
 
 /* Constants older CE SDK headers may lack (0.3 and 2089). */
 #ifndef ICON_SMALL
@@ -54,6 +56,13 @@
 #define FIT_CHARS      (MAX_PATH + 4)  /* a path shortened by Pw_FitPath */
 #define PWM_CHECKFRONT (WM_USER + 1)   /* full screen: who is in front now? */
 #define PWM_RELAYOUT   (WM_USER + 2)   /* Layout() once the current message is done */
+/* Quick Note windows find each other with these (sent between processes,
+ * to windows of APP_CLASS only). Not 0.3's numbers (WM_APP + 0x46/0x47),
+ * so a 0.3 window never answers. */
+#define PWM_QN_QUERY    (WM_APP + 0x50)   /* "are you the Quick Note window?" */
+#define PWM_QN_ACTIVATE (WM_APP + 0x51)   /* "bring today's note up" */
+#define QN_ANSWER       0x514E            /* PWM_QN_QUERY's yes ('QN') */
+#define QN_START_MS     5000              /* a second Ctrl+Q this soon waits for the first */
 #define TASKBAR_CLASS  L"HHTaskBar"    /* the H/PC taskbar (V03_LESSONS) */
 #define THEME_COUNT    4               /* View > Theme: Default, Green, Amber, Blue */
 #define COLOR_MAX      0xFFFFFF        /* a COLORREF, saved as a number */
@@ -101,6 +110,9 @@ static struct {
     int tabSize;              /* ... that many columns per stop */
     int colLimit;             /* Reflow wraps here */
     wchar_t lastDir[MAX_PATH];
+    int quickNote;            /* this is the Quick Note window (/quicknote) */
+    DWORD qnStarted;          /* when Ctrl+Q started a Quick Note process; 0 = not */
+    wchar_t qnCard[QNOTE_ID_CAP];   /* QuickNoteCard: "" none yet, "memory", or a card's ID */
     wchar_t recent[PW_RECENT_MAX][MAX_PATH];   /* File > Recent Files, newest first */
     HMENU recentMenu;         /* its popup as built (see RecentMenu) */
     unsigned long recentHash; /* the list the popup shows (RecentHash) */
@@ -155,6 +167,7 @@ static const PwSetting g_settings[] = {
     { L"ColumnLimit",   PW_SET_INT, 80, 20, 200, &A.colLimit, NULL, 0, NULL },
     { L"NewlineMode",   PW_SET_INT,  OPT_NL_AUTO, OPT_NL_AUTO, OPT_NL_LF, &A.newlineMode, NULL, 0, NULL },
     { L"LastDir",       PW_SET_STR,  0, 0, 0, NULL, A.lastDir, MAX_PATH, NULL },
+    { L"QuickNoteCard", PW_SET_STR,  0, 0, 0, NULL, A.qnCard, QNOTE_ID_CAP, NULL },
 };
 #define SETTINGS_COUNT ((int)(sizeof(g_settings) / sizeof(g_settings[0])))
 
@@ -197,6 +210,12 @@ static void SayFont(int r);
 static void SelUpdate(HWND focus);
 static void SetSelColors(int on);
 static void SelMenuDone(void);
+static int  ApplyEdit(int start, int end, const wchar_t *text, int len,
+                      int selS, int selE, int caret);
+static HWND FindQuickNote(HWND exclude);
+static void ActivateQuickNote(HWND w);
+static void QuickNoteHere(void);
+static void DoQuickNote(void);
 
 /* ---- shortcuts: one table for keys, menus and beep suppression ------ */
 
@@ -229,6 +248,7 @@ static const KeyBind g_keys[] = {
     { 'O', MOD_C, IDM_FILE_OPEN },
     { 'S', MOD_C, IDM_FILE_SAVE },
     { 'W', MOD_C, IDM_FILE_EXIT },        /* Pocket Word's close key */
+    { 'Q', MOD_C, IDM_FILE_QUICKNOTE },
     { 'X', MOD_A, IDM_FILE_EXIT },
     { 'Z', MOD_C, IDM_EDIT_UNDO },
     { 'Y', MOD_C, IDM_EDIT_REDO },
@@ -831,6 +851,153 @@ static void DoOpenRecent(int i)
     if (OpenPath(path)) AddRecent(path);
 }
 
+/* ---- Quick Note ----------------------------------------------------- */
+
+/*
+ * Ctrl+Q: today's note (\<card>\Notes\YYYY-MM-DD.txt, else in device
+ * memory: qnstore.h) in a window of its own, a second Palmweaver started
+ * with /quicknote, as 0.3. Owner (2026-12-08): no questions; the status
+ * bar says where the note went. Notes stay out of Recent Files.
+ */
+
+/* Our Quick Note window, other than exclude, or NULL. Every window of
+ * our class is asked (0.3's walk, device-proven). */
+static HWND FindQuickNote(HWND exclude)
+{
+    wchar_t cls[32];
+    HWND w = FindWindowW(APP_CLASS, NULL);
+
+    while (w) {
+        if (w != exclude && SendMessageW(w, PWM_QN_QUERY, 0, 0) == QN_ANSWER) return w;
+        do {
+            w = GetWindow(w, GW_HWNDNEXT);
+        } while (w && (GetClassNameW(w, cls, 32) <= 0 || lstrcmpW(cls, APP_CLASS) != 0));
+    }
+    return NULL;
+}
+
+static void ActivateQuickNote(HWND w)
+{
+    SetForegroundWindow(w);
+    PostMessageW(w, PWM_QN_ACTIVATE, 0, 0);   /* posted: it may ask to save */
+}
+
+/* A second Palmweaver with /quicknote. CE passes lpCommandLine to its
+ * WinMain as is (the arguments only), and takes no STARTUPINFO. */
+static int StartQuickNote(void)
+{
+    wchar_t exe[MAX_PATH], args[16];   /* args writable: Win32 may write to it */
+    PROCESS_INFORMATION pi;
+
+    if (!GetModuleFileNameW(g_hInst, exe, MAX_PATH)) return 0;
+    Pw_StrCopy(args, 16, L"/quicknote");
+    if (!CreateProcessW(exe, args, NULL, NULL, FALSE, 0, NULL, NULL, NULL, &pi)) return 0;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 1;
+}
+
+/* "Quick Note: \Disk\Notes\2026-12-08.txt", and why if not the card. */
+static void QuickNoteSaid(const QnPlace *q)
+{
+    const wchar_t *why = L"";
+
+    if (q->result == QNOTE_MISSING) why = L" (card not in)";
+    else if (q->result == QNOTE_UNSURE) why = L" (several cards have notes)";
+    else if (q->result == QNOTE_ADOPT) {
+        why = q->adoptId[0] ? L" (card remembered)" : L" (card not marked)";
+    }
+    SetPathMsg(L"Quick Note: ", q->path, why);
+}
+
+/*
+ * Today's note in this window. Already showing it (Ctrl+Q again, or from
+ * another window): the caret goes to the end, after a line break if the
+ * text doesn't end with one (an undo step, like typing). Otherwise (the
+ * first time, a new day, a card put in or out) it is opened after the
+ * save prompt, or started empty if there is none yet; that line break
+ * is then no change (0.3 made it one: closing an untouched note asked).
+ */
+static void QuickNoteHere(void)
+{
+    static QnPlace q;   /* ~1.6 KB: not on the stack */
+    wchar_t m[MAX_PATH + 48];
+    int len;
+
+    if (!Qn_Locate(A.qnCard, &q)) {
+        Pw_StrCopy(m, MAX_PATH + 48, L"Quick Note can't make its folder:\n");
+        Pw_StrAppend(m, MAX_PATH + 48, q.folder);
+        MessageBoxW(A.main, m, APP_NAME, MB_OK | MB_ICONERROR);
+        return;
+    }
+    if (q.result == QNOTE_ADOPT && q.adoptId[0] && lstrcmpW(q.adoptId, A.qnCard) != 0) {
+        Pw_StrCopy(A.qnCard, QNOTE_ID_CAP, q.adoptId);
+        SaveSetting(A.qnCard);
+    }
+
+    if (A.path[0] && lstrcmpiW(A.path, q.path) == 0) {
+        len = Doc_Length(&A.doc);
+        View_Focus();   /* before the selection moves (CE) */
+        if (len > 0 && PW_DOC_AT(&A.doc, len - 1) != L'\n') {
+            ApplyEdit(len, len, L"\n", 1, len, len, len + 1);
+        } else {
+            View_SetSel(len, len);
+        }
+        QuickNoteSaid(&q);
+        return;
+    }
+
+    if (!PromptSave()) return;
+    if (GetFileAttributesW(q.path) != 0xFFFFFFFF) {
+        if (!OpenPath(q.path)) return;   /* told why; the document is unchanged */
+    } else {   /* none yet today: a new document with the note's name */
+        Doc_Replace(&A.doc, 0, Doc_Length(&A.doc), NULL, 0);   /* no allocation */
+        Hist_Clear(&A.hist, 1);
+        Pw_StrCopy(A.path, MAX_PATH, q.path);
+        A.encoding = PW_ENC_UTF16LE;   /* as File > New */
+        A.newline = NewFileNewline();
+        TitleChanged();
+    }
+    /* Outside the history, so it is neither a change nor an undo step. */
+    len = Doc_Length(&A.doc);
+    if (len > 0 && PW_DOC_AT(&A.doc, len - 1) != L'\n' &&
+        Doc_Replace(&A.doc, len, len, L"\n", 1) == PW_OK) {
+        len++;
+    }
+    View_Reload(len);
+    View_Focus();
+    UpdateStatus();
+    QuickNoteSaid(&q);
+}
+
+/* File > Quick Note, Ctrl+Q. */
+static void DoQuickNote(void)
+{
+    HWND w;
+
+    if (A.quickNote) {
+        QuickNoteHere();
+        return;
+    }
+    w = FindQuickNote(A.main);
+    if (w) {
+        ActivateQuickNote(w);
+        return;
+    }
+    /* Started one a moment ago: two starting together wouldn't see each
+     * other, and both would open the note. */
+    if (A.qnStarted && GetTickCount() - A.qnStarted < QN_START_MS) {
+        SetMsg(L"Quick Note is starting...");
+        return;
+    }
+    if (StartQuickNote()) {
+        A.qnStarted = GetTickCount() | 1;   /* never 0 */
+        SetMsg(L"Starting Quick Note...");
+        return;
+    }
+    QuickNoteHere();   /* no second window: here, as 0.3 did */
+}
+
 /* ---- editing commands ---------------------------------------------- */
 
 /*
@@ -1242,6 +1409,7 @@ static HMENU BuildMenu(void)
     /* at RECENT_MENU_POS; filled as the menu opens (UpdateRecentMenu) */
     AppendMenuW(recent, MF_STRING | MF_GRAYED, 0, L"(none)");
     AppendMenuW(file, MF_POPUP, (UINT)recent, L"&Recent Files");
+    AppendMenuW(file, MF_STRING, IDM_FILE_QUICKNOTE, L"&Quick Note\tCtrl+Q");
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     AppendMenuW(file, MF_STRING, IDM_FILE_SAVE, L"&Save\tCtrl+S");
     AppendMenuW(file, MF_STRING, IDM_FILE_SAVEAS, L"Save &As...");
@@ -1828,6 +1996,7 @@ static void Command(int id)
     switch (id) {
     case IDM_FILE_NEW:    DoNew(); break;
     case IDM_FILE_OPEN:   DoOpen(); break;
+    case IDM_FILE_QUICKNOTE: DoQuickNote(); break;
     case IDM_FILE_SAVE:   DoSave(); break;
     case IDM_FILE_SAVEAS: DoSaveAs(); break;
     case IDM_FILE_OPTIONS: DoOptions(); break;
@@ -2039,6 +2208,17 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         Layout();
         return 0;
 
+    case PWM_QN_QUERY:
+        return A.quickNote ? QN_ANSWER : 0;
+
+    case PWM_QN_ACTIVATE:
+        if (A.quickNote) {
+            ShowWindow(hwnd, SW_SHOWNORMAL);
+            SetForegroundWindow(hwnd);
+            QuickNoteHere();
+        }
+        return 0;
+
     case PWM_CHECKFRONT:
         if (A.fullscreen && !IsOurs(GetForegroundWindow())) SetTaskbarHidden(0);
         return 0;
@@ -2136,6 +2316,17 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     (void)hPrevInstance;
     g_hInst = hInstance;
 
+    /* /quicknote: the Quick Note window. If there is one already, bring
+     * it up instead (as 0.3). */
+    A.quickNote = Cmd_HasSwitch(lpCmdLine, L"quicknote");
+    if (A.quickNote) {
+        hwnd = FindQuickNote(NULL);
+        if (hwnd) {
+            ActivateQuickNote(hwnd);
+            return 0;
+        }
+    }
+
     {
         PwSettingsStore store;
         Reg_GetStore(&store);
@@ -2186,7 +2377,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                                    IMAGE_ICON, 16, 16, 0));
     ShowWindow(hwnd, nCmdShow);
     UpdateWindow(hwnd);
-    OpenArgument(lpCmdLine);
+    if (A.quickNote) QuickNoteHere();
+    else OpenArgument(lpCmdLine);
 
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         if (Find_DialogMessage(&msg)) continue;   /* Replace: Tab, Enter, Esc */

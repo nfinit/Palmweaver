@@ -56,6 +56,7 @@ void suite_recent_compact(void);
 void suite_recent_label(void);
 void suite_cmdline_path(void);
 void suite_cmdline_limits(void);
+void suite_cmdline_switch(void);
 void suite_qnote_choose(void);
 void suite_qnote_paths(void);
 void suite_qnote_ids(void);
@@ -109,6 +110,7 @@ int main(void)
     RUN_SUITE(suite_recent_label);
     RUN_SUITE(suite_cmdline_path);
     RUN_SUITE(suite_cmdline_limits);
+    RUN_SUITE(suite_cmdline_switch);
     RUN_SUITE(suite_qnote_choose);
     RUN_SUITE(suite_qnote_paths);
     RUN_SUITE(suite_qnote_ids);

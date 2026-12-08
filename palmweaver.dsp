@@ -256,6 +256,10 @@ SOURCE=.\src\regstore.c
 # End Source File
 # Begin Source File
 
+SOURCE=.\src\qnstore.c
+# End Source File
+# Begin Source File
+
 SOURCE=.\src\pwutil.c
 # End Source File
 # Begin Source File
@@ -341,6 +345,10 @@ SOURCE=.\src\recent.h
 # Begin Source File
 
 SOURCE=.\src\regstore.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\src\qnstore.h
 # End Source File
 # Begin Source File
 

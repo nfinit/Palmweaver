@@ -17,6 +17,44 @@ static int SwitchFollows(const wchar_t *p)
     return *p == L'/';
 }
 
+/* [start, end) is name, ASCII case ignored. */
+static int SameWord(const wchar_t *start, const wchar_t *end, const wchar_t *name)
+{
+    wchar_t a, b;
+
+    for (; start < end; start++, name++) {
+        a = *start;
+        b = *name;
+        if (!b) return 0;
+        if (a >= L'A' && a <= L'Z') a = (wchar_t)(a + 32);
+        if (b >= L'A' && b <= L'Z') b = (wchar_t)(b + 32);
+        if (a != b) return 0;
+    }
+    return *name == 0;
+}
+
+int Cmd_HasSwitch(const wchar_t *cmd, const wchar_t *name)
+{
+    const wchar_t *p = cmd, *start;
+
+    if (!cmd || !name || !name[0]) return 0;
+    for (;;) {
+        while (IsSpace(*p)) p++;
+        if (!*p) return 0;
+        if (*p == L'/' || *p == L'-') {
+            start = ++p;
+            while (*p && !IsSpace(*p)) p++;
+            if (SameWord(start, p, name)) return 1;
+        } else if (*p == L'"') {   /* a quoted path */
+            p++;
+            while (*p && *p != L'"') p++;
+            if (*p) p++;
+        } else {                   /* a bare path, as Cmd_FilePath reads it */
+            while (*p && !(IsSpace(*p) && SwitchFollows(p))) p++;
+        }
+    }
+}
+
 int Cmd_FilePath(const wchar_t *cmd, wchar_t *out, int cap)
 {
     const wchar_t *p, *start, *end;
