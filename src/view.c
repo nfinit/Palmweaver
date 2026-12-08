@@ -113,6 +113,8 @@ static struct {
     int tabSpaces;    /* Tab inserts spaces to the next stop this wide; 0 = a tab */
 
     HWND sb;          /* the whole-document vertical scrollbar */
+    int sbOn;         /* scrollbars shown (View_SetScrollbars): this one, and
+                       * the control's horizontal one when wrap is off */
     int sbWidth;
     int sbPos, sbLines, sbRows;   /* what it shows now (-1 = unknown) */
     int sbThumb;      /* ThumbKey of what it last drew */
@@ -525,7 +527,7 @@ static void SyncThumb(void)
     SCROLLINFO si;
     int pos, lines, rows, key, redraw;
 
-    if (!V.sb || !V.hwnd || V.tracking) return;
+    if (!V.sb || !V.sbOn || !V.hwnd || V.tracking) return;
     pos = TopLine();
     lines = Doc_LineCount(V.doc);
     rows = VisibleRows();
@@ -1012,7 +1014,7 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 static int EditWidth(void)
 {
-    int w = V.w - (V.sb ? V.sbWidth : 0) - GutterWidth();
+    int w = V.w - ((V.sb && V.sbOn) ? V.sbWidth : 0) - GutterWidth();
     return w > 0 ? w : 0;
 }
 
@@ -1023,7 +1025,7 @@ static void Place(void)
 
     if (V.gutter && gw > 0) MoveWindow(V.gutter, V.x, V.y, gw, V.h, TRUE);
     if (V.hwnd) MoveWindow(V.hwnd, V.x + gw, V.y, EditWidth(), V.h, TRUE);
-    if (V.sb) MoveWindow(V.sb, V.x + gw + EditWidth(), V.y,
+    if (V.sb && V.sbOn) MoveWindow(V.sb, V.x + gw + EditWidth(), V.y,
                          V.w - gw - EditWidth(), V.h, TRUE);
 }
 
@@ -1041,7 +1043,9 @@ static HWND MakeEdit(void)
     TEXTMETRICW tm;
     SIZE digit;
 
-    if (!V.wrap) style |= WS_HSCROLL | ES_AUTOHSCROLL;
+    /* Without wrap, ES_AUTOHSCROLL keeps lines whole even when the
+     * horizontal scrollbar is hidden (View_SetScrollbars). */
+    if (!V.wrap) style |= ES_AUTOHSCROLL | (V.sbOn ? WS_HSCROLL : 0);
     /*
      * Create at 0x0, then move to the real size: CE's EDIT appears to set
      * up its scrollbars on resize. Created at full size (0.4.0.5's word
@@ -1081,7 +1085,8 @@ static HWND MakeEdit(void)
 /* ---- public API ------------------------------------------------------ */
 
 int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
-                PwHistory *hist, HFONT font, int wrap, const PwViewHooks *hooks)
+                PwHistory *hist, HFONT font, int wrap, int scrollbars,
+                const PwViewHooks *hooks)
 {
     static int gutterClass = 0;   /* registered once per process */
     WNDCLASSW wc;
@@ -1094,6 +1099,7 @@ int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
     V.hist = hist;
     V.font = font;
     V.wrap = wrap;
+    V.sbOn = scrollbars ? 1 : 0;
     V.x = V.y = 0;
     V.w = V.h = 1;
     V.sl.start = V.sl.end = 0;
@@ -1141,7 +1147,7 @@ int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
 
     V.sbWidth = GetSystemMetrics(SM_CXVSCROLL);
     if (V.sbWidth <= 0) V.sbWidth = 13;
-    V.sb = CreateWindowW(L"SCROLLBAR", NULL, WS_CHILD | WS_VISIBLE | SBS_VERT,
+    V.sb = CreateWindowW(L"SCROLLBAR", NULL, WS_CHILD | (V.sbOn ? WS_VISIBLE : 0) | SBS_VERT,
                          0, 0, 0, 0, parent, (HMENU)VIEW_SB_ID, inst, NULL);
     /* Without it, the app still works; the document just can't be
      * scrolled with a bar (keys and the caret still page it). */
@@ -1356,27 +1362,60 @@ void View_Reload(int caret)
     NotifyCaret();
 }
 
-int View_SetWrap(int wrap)
+/*
+ * Replace the control with one made for (wrap, sbOn): CE can't change
+ * word wrap or a control's own scrollbar on a live control. The selection
+ * and top line are kept; sized first, then filled (0.3 lesson). If the
+ * new one can't be made, the old settings are made again. 1 if the new
+ * settings took.
+ */
+static int Remake(int wrap, int sbOn)
 {
     HWND old = V.hwnd;
-    int s, e, top;
-
-    if (!old || wrap == V.wrap) return 1;
+    int s, e, top, oldWrap = V.wrap, oldSb = V.sbOn;
 
     GetDocSel(&s, &e);
     top = CtlToDoc((int)Ctl(EM_LINEINDEX, (WPARAM)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0), 0));
 
-    /* Replace the control; sized first, then filled (0.3 lesson). */
     V.hwnd = NULL;
     DestroyWindow(old);
     V.wrap = wrap;
+    V.sbOn = sbOn;
     if (!MakeEdit()) {
-        V.wrap = !wrap;
+        V.wrap = oldWrap;
+        V.sbOn = oldSb;
         if (!MakeEdit()) return 0;
     }
     LoadAround(top, s, e, 0, 0, LEAD_TOP_DOWN);
     SetFocus(V.hwnd);
-    return V.wrap == wrap;
+    return V.wrap == wrap && V.sbOn == sbOn;
+}
+
+int View_SetWrap(int wrap)
+{
+    wrap = wrap ? 1 : 0;
+    if (!V.hwnd || wrap == V.wrap) return 1;
+    return Remake(wrap, V.sbOn);
+}
+
+int View_SetScrollbars(int on)
+{
+    int ok = 1;
+
+    on = on ? 1 : 0;
+    if (on == V.sbOn) return 1;
+    if (!V.hwnd) {
+        V.sbOn = on;
+        return 1;
+    }
+    /* Wrap off: the control's horizontal bar goes or comes with it. */
+    if (!V.wrap) ok = Remake(V.wrap, on);
+    else V.sbOn = on;
+    if (V.sb) ShowWindow(V.sb, V.sbOn ? SW_SHOW : SW_HIDE);
+    Place();
+    V.sbPos = -1;   /* the thumb shows the right place when it comes back */
+    SyncSides();
+    return ok;
 }
 
 void View_GetSel(int *start, int *end)

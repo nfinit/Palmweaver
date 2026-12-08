@@ -63,6 +63,7 @@ static struct {
     int wrap;                 /* saved settings: see g_settings */
     int showStatus;
     int lineNums;
+    int scrollbars;           /* View > Scrollbars */
     int inverse;              /* View > Inverse Colors */
     int hideTaskbar;          /* full screen hides the taskbar (Options) */
     int taskbarFlag;          /* saved as TaskbarHidden while we hide it */
@@ -100,6 +101,7 @@ static const PwSetting g_settings[] = {
     { L"WordWrap",      PW_SET_BOOL, 1, 0, 1, &A.wrap,       NULL, 0, NULL },
     { L"ShowStatusBar", PW_SET_BOOL, 1, 0, 1, &A.showStatus, NULL, 0, NULL },
     { L"ShowLineNums",  PW_SET_BOOL, 1, 0, 1, &A.lineNums,   NULL, 0, NULL },
+    { L"ShowScrollbars", PW_SET_BOOL, 1, 0, 1, &A.scrollbars, NULL, 0, NULL },
     { L"InverseColors", PW_SET_BOOL, 0, 0, 1, &A.inverse,    NULL, 0, NULL },
     { L"HideTaskbar",   PW_SET_BOOL, 1, 0, 1, &A.hideTaskbar, NULL, 0, NULL },
     /* Not a preference: set while the taskbar is hidden, so a start after
@@ -189,6 +191,7 @@ static const KeyBind g_keys[] = {
     { 'L', MOD_A, IDM_VIEW_LINENUMS },
     { 'I', MOD_A, IDM_VIEW_INVERSE },
     { 'B', MOD_A, IDM_VIEW_STATUSBAR },
+    { 'S', MOD_A, IDM_VIEW_SCROLLBARS },
     { VK_RETURN, MOD_A, IDM_VIEW_FULLSCREEN }
 };
 #define NKEYS ((int)(sizeof(g_keys) / sizeof(g_keys[0])))
@@ -787,12 +790,13 @@ static void ApplyColors(void)
  */
 static void ResetSettings(void)
 {
-    int oldWrap = A.wrap, oldStatus = A.showStatus;
+    int oldWrap = A.wrap, oldStatus = A.showStatus, oldBars = A.scrollbars;
     int cleared = Reg_Clear();
 
     Settings_Reset(g_settings, SETTINGS_COUNT);
     Settings_Reset(g_recentSettings, PW_RECENT_MAX);   /* the menu follows as it opens */
     if (A.wrap != oldWrap && !View_SetWrap(A.wrap)) A.wrap = oldWrap;   /* no memory: as shown */
+    if (A.scrollbars != oldBars && !View_SetScrollbars(A.scrollbars)) A.scrollbars = oldBars;
     if (A.showStatus != oldStatus) Layout();
     if (A.taskbarHidden) {   /* still true: keep the crash marker */
         A.taskbarFlag = 1;
@@ -967,6 +971,7 @@ static HMENU BuildMenu(void)
     AppendMenuW(view, MF_STRING, IDM_VIEW_LINENUMS, L"&Line Numbers\tAlt+L");
     AppendMenuW(view, MF_STRING, IDM_VIEW_INVERSE, L"&Inverse Colors\tAlt+I");
     AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"&Status Bar\tAlt+B");
+    AppendMenuW(view, MF_STRING, IDM_VIEW_SCROLLBARS, L"Scroll&bars\tAlt+S");
     AppendMenuW(view, MF_SEPARATOR, 0, NULL);
     AppendMenuW(view, MF_STRING, IDM_VIEW_FULLSCREEN, L"&Full Screen\tAlt+Enter");
 
@@ -1009,6 +1014,7 @@ static void MenuState(void)
     CheckMenuItem(m, IDM_VIEW_WORDWRAP, MF_BYCOMMAND | (A.wrap ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_LINENUMS, MF_BYCOMMAND | (A.lineNums ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_INVERSE, MF_BYCOMMAND | (A.inverse ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_VIEW_SCROLLBARS, MF_BYCOMMAND | (A.scrollbars ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_FULLSCREEN, MF_BYCOMMAND | (A.fullscreen ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_STATUSBAR, MF_BYCOMMAND | (A.showStatus ? MF_CHECKED : MF_UNCHECKED));
 #if PW_DEBUG_TOOLS
@@ -1265,6 +1271,16 @@ static void Command(int id)
         Layout();
         SaveSetting(&A.showStatus);
         break;
+    case IDM_VIEW_SCROLLBARS:
+        /* Saved, in full screen too (as 0.3): hiding them is part of
+         * making the most of the screen. */
+        if (View_SetScrollbars(!A.scrollbars)) {
+            A.scrollbars = !A.scrollbars;
+            SaveSetting(&A.scrollbars);
+        } else {
+            SetMsg(L"Not enough memory to change the scrollbars");
+        }
+        break;
     case IDM_VIEW_FULLSCREEN:
         SetFullScreen(!A.fullscreen);
         break;
@@ -1333,7 +1349,7 @@ static int OnCreate(HWND hwnd)
     hooks.caretMoved = OnCaretMoved;
     hooks.problem = OnProblem;
     hooks.message = SetMsg;
-    if (!View_Create(hwnd, g_hInst, ID_EDIT, &A.doc, &A.hist, A.font, A.wrap, &hooks)) {
+    if (!View_Create(hwnd, g_hInst, ID_EDIT, &A.doc, &A.hist, A.font, A.wrap, A.scrollbars, &hooks)) {
         return 0;
     }
     View_SetLineNumbers(A.lineNums);

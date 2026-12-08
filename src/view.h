@@ -46,7 +46,8 @@ typedef struct PwViewHooks {
 
 /* Create the control as a child of parent with ID ctlId. 1 on success. */
 int  View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
-                 PwHistory *hist, HFONT font, int wrap, const PwViewHooks *hooks);
+                 PwHistory *hist, HFONT font, int wrap, int scrollbars,
+                 const PwViewHooks *hooks);
 void View_Destroy(void);
 HWND View_Hwnd(void);
 void View_Move(int x, int y, int w, int h);
@@ -57,6 +58,12 @@ void View_Reload(int caret);
 
 /* Word wrap on/off: recreates the control (CE can't switch it live). */
 int  View_SetWrap(int wrap);
+
+/* View > Scrollbars: show or hide the document scrollbar and, with word
+ * wrap off, the control's horizontal one (which takes a new control, as
+ * View_SetWrap does). 1 on success; 0 if the control couldn't be remade
+ * (nothing changed). */
+int  View_SetScrollbars(int on);
 
 void View_GetSel(int *start, int *end);
 void View_SetSel(int start, int end);
