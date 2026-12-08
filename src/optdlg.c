@@ -86,6 +86,7 @@ static int Accept(HWND dlg)
     O.o->useTabs = useTabs;
     O.o->tabSize = tabSize;
     O.o->colLimit = colLimit;
+    O.o->hideTaskbar = Checked(dlg, IDC_OPT_HIDETASKBAR);
     return 1;
 }
 
@@ -109,6 +110,8 @@ static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                      BM_SETCHECK, BST_CHECKED, 0);
         SetNumber(dlg, IDC_OPT_TABSIZE, O.o->tabSize);
         SetNumber(dlg, IDC_OPT_COLUMNS, O.o->colLimit);
+        SendMessageW(GetDlgItem(dlg, IDC_OPT_HIDETASKBAR), BM_SETCHECK,
+                     O.o->hideTaskbar ? BST_CHECKED : BST_UNCHECKED, 0);
         SyncTabWidth(dlg);
         SetFocus(GetDlgItem(dlg, O.o->useTabs ? IDC_OPT_TABS : IDC_OPT_SPACES));
         return FALSE;   /* focus set above */

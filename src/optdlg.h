@@ -2,9 +2,9 @@
  * optdlg.h - The Options window (File > Options).
  *
  * A modal dialog (IDD_OPTIONS in palmweaver.rc) over the settings that
- * have no menu item: what the Tab key types, its width, and the reflow
- * column. The caller copies its values in and saves what changed; the
- * dialog only edits the struct. View toggles stay on the View menu.
+ * have no menu item: what the Tab key types, its width, the reflow
+ * column, and whether full screen hides the taskbar. The caller copies
+ * its values in and saves what changed; the dialog only edits the struct. View toggles stay on the View menu.
  *
  * 0.3's Options had tabs (Editor / Display / Storage) for settings 0.4
  * hasn't brought back yet; font, theme and Quick Note storage join this
@@ -20,6 +20,7 @@ typedef struct PwOptions {
     int useTabs;    /* 1 = Tab types a tab, 0 = spaces */
     int tabSize;    /* 1-8: spaces to the next stop this wide */
     int colLimit;   /* 20-200: Reflow wraps here */
+    int hideTaskbar; /* 1 = full screen hides the taskbar too */
 } PwOptions;
 
 #define OPT_CANCEL 0   /* nothing changed */

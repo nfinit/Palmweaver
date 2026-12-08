@@ -44,6 +44,9 @@
 #define MSG_TIMER_ID   1
 #define MSG_TIMEOUT_MS 3000            /* temporary messages clear after this */
 #define MSG_TIMING_MS  15000           /* ...or this, while Show Timing is on */
+#define PWM_CHECKFRONT (WM_USER + 1)   /* full screen: who is in front now? */
+#define PWM_RELAYOUT   (WM_USER + 2)   /* Layout() once the current message is done */
+#define TASKBAR_CLASS  L"HHTaskBar"    /* the H/PC taskbar (V03_LESSONS) */
 
 HINSTANCE g_hInst;
 
@@ -61,6 +64,8 @@ static struct {
     int showStatus;
     int lineNums;
     int inverse;              /* View > Inverse Colors */
+    int hideTaskbar;          /* full screen hides the taskbar (Options) */
+    int taskbarFlag;          /* saved as TaskbarHidden while we hide it */
     int useTabs;              /* Tab types a tab (1) or spaces (0) */
     int tabSize;              /* ... that many columns per stop */
     int colLimit;             /* Reflow wraps here */
@@ -69,6 +74,12 @@ static struct {
     HMENU recentMenu;         /* its popup as built (see RecentMenu) */
     unsigned long recentHash; /* the list the popup shows (RecentHash) */
     int recentShown;          /* 0 until the popup has been filled */
+    int fullscreen;           /* View > Full Screen: never saved (owner) */
+    int fsStatus;             /* Alt+B in full screen: status bar for now */
+    int fsHint;               /* status bar up just for the entry hint */
+    int taskbarHidden;        /* we have the taskbar hidden right now */
+    int fsSized;              /* full screen resized the window (taskbar mode) */
+    RECT normalRect;          /* the window before full screen took it */
     int timing;               /* Debug > Show Timing (always 0 without debug tools) */
     int sliceCmd;             /* IDM_DEBUG_SLICE_* checked */
     int freeze;               /* Debug > Freeze Redraw While Loading */
@@ -88,6 +99,10 @@ static const PwSetting g_settings[] = {
     { L"ShowStatusBar", PW_SET_BOOL, 1, 0, 1, &A.showStatus, NULL, 0, NULL },
     { L"ShowLineNums",  PW_SET_BOOL, 1, 0, 1, &A.lineNums,   NULL, 0, NULL },
     { L"InverseColors", PW_SET_BOOL, 0, 0, 1, &A.inverse,    NULL, 0, NULL },
+    { L"HideTaskbar",   PW_SET_BOOL, 1, 0, 1, &A.hideTaskbar, NULL, 0, NULL },
+    /* Not a preference: set while the taskbar is hidden, so a start after
+     * a crash can bring it back (see FixTaskbar). */
+    { L"TaskbarHidden", PW_SET_BOOL, 0, 0, 1, &A.taskbarFlag, NULL, 0, NULL },
     { L"UseTabs",       PW_SET_BOOL, 1, 0, 1, &A.useTabs,    NULL, 0, NULL },
     { L"TabSize",       PW_SET_INT,  4, 1, 8, &A.tabSize,    NULL, 0, NULL },
     { L"ColumnLimit",   PW_SET_INT, 80, 20, 200, &A.colLimit, NULL, 0, NULL },
@@ -170,7 +185,8 @@ static const KeyBind g_keys[] = {
     { 'W', MOD_A, IDM_VIEW_WORDWRAP },
     { 'L', MOD_A, IDM_VIEW_LINENUMS },
     { 'I', MOD_A, IDM_VIEW_INVERSE },
-    { 'B', MOD_A, IDM_VIEW_STATUSBAR }
+    { 'B', MOD_A, IDM_VIEW_STATUSBAR },
+    { VK_RETURN, MOD_A, IDM_VIEW_FULLSCREEN }
 };
 #define NKEYS ((int)(sizeof(g_keys) / sizeof(g_keys[0])))
 
@@ -193,6 +209,14 @@ static int AppShortcut(UINT msg, WPARAM wp)
     int i, mods = CurrentMods(msg);
     UINT letter;
 
+    /* Esc leaves full screen (and only then means anything). */
+    if (A.fullscreen && wp == VK_ESCAPE && mods == 0) {
+        if (msg == WM_KEYDOWN) {
+            PostMessageW(A.main, WM_COMMAND, IDM_VIEW_FULLSCREEN, 0);
+            return 1;
+        }
+        if (msg == WM_CHAR) return 1;   /* its character: no beep */
+    }
     if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
         for (i = 0; i < NKEYS; i++) {
             if (g_keys[i].vk == (UINT)wp && g_keys[i].mods == mods) {
@@ -366,6 +390,12 @@ static void ClearMsg(void)
     A.msg[0] = 0;
     if (A.main) KillTimer(A.main, MSG_TIMER_ID);
     UpdateStatus();
+    if (A.fsHint) {   /* the full-screen hint is gone: so is its status bar */
+        A.fsHint = 0;
+        /* Posted: this can run inside the view's text-changed hook, which
+         * is no time to resize the control. */
+        if (A.main) PostMessageW(A.main, PWM_RELAYOUT, 0, 0);
+    }
 }
 
 /* ---- documents ------------------------------------------------------- */
@@ -739,9 +769,10 @@ static void ResetSettings(void)
     Settings_Reset(g_settings, SETTINGS_COUNT);
     Settings_Reset(g_recentSettings, PW_RECENT_MAX);   /* the menu follows as it opens */
     if (A.wrap != oldWrap && !View_SetWrap(A.wrap)) A.wrap = oldWrap;   /* no memory: as shown */
-    if (A.showStatus != oldStatus) {
-        if (A.status) ShowWindow(A.status, A.showStatus ? SW_SHOW : SW_HIDE);
-        Layout();
+    if (A.showStatus != oldStatus) Layout();
+    if (A.taskbarHidden) {   /* still true: keep the crash marker */
+        A.taskbarFlag = 1;
+        SaveSetting(&A.taskbarFlag);
     }
     View_SetLineNumbers(A.lineNums);
     View_SetTabSpaces(A.useTabs ? 0 : A.tabSize);
@@ -760,6 +791,7 @@ static void DoOptions(void)
     o.useTabs = A.useTabs;
     o.tabSize = A.tabSize;
     o.colLimit = A.colLimit;
+    o.hideTaskbar = A.hideTaskbar;
     r = Opt_Show(A.main, g_hInst, &o);
     if (r == OPT_RESET) {
         ResetSettings();
@@ -777,6 +809,10 @@ static void DoOptions(void)
     if (o.colLimit != A.colLimit) {
         A.colLimit = o.colLimit;
         SaveSetting(&A.colLimit);
+    }
+    if (o.hideTaskbar != A.hideTaskbar) {
+        A.hideTaskbar = o.hideTaskbar;
+        SaveSetting(&A.hideTaskbar);
     }
     View_SetTabSpaces(A.useTabs ? 0 : A.tabSize);
 }
@@ -907,6 +943,8 @@ static HMENU BuildMenu(void)
     AppendMenuW(view, MF_STRING, IDM_VIEW_LINENUMS, L"&Line Numbers\tAlt+L");
     AppendMenuW(view, MF_STRING, IDM_VIEW_INVERSE, L"&Inverse Colors\tAlt+I");
     AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"&Status Bar\tAlt+B");
+    AppendMenuW(view, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(view, MF_STRING, IDM_VIEW_FULLSCREEN, L"&Full Screen\tAlt+Enter");
 
 #if PW_DEBUG_TOOLS
     /* Development tools; see PW_DEBUG_TOOLS in resource.h. */
@@ -947,6 +985,7 @@ static void MenuState(void)
     CheckMenuItem(m, IDM_VIEW_WORDWRAP, MF_BYCOMMAND | (A.wrap ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_LINENUMS, MF_BYCOMMAND | (A.lineNums ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_INVERSE, MF_BYCOMMAND | (A.inverse ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_VIEW_FULLSCREEN, MF_BYCOMMAND | (A.fullscreen ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_STATUSBAR, MF_BYCOMMAND | (A.showStatus ? MF_CHECKED : MF_UNCHECKED));
 #if PW_DEBUG_TOOLS
     CheckMenuItem(m, IDM_DEBUG_TIMING, MF_BYCOMMAND | (A.timing ? MF_CHECKED : MF_UNCHECKED));
@@ -959,17 +998,30 @@ static void MenuState(void)
 
 /* ---- layout ----------------------------------------------------------- */
 
+/* The window's own visible flag (IsWindowVisible also asks its parents,
+ * which aren't visible yet during WM_CREATE). */
+static int Shown(HWND w)
+{
+    return (GetWindowLongW(w, GWL_STYLE) & WS_VISIBLE) ? 1 : 0;
+}
+
 static void Layout(void)
 {
     RECT rc, sr;
-    int top, sbh = 0, parts[3], i;
+    int top = 0, sbh = 0, parts[3], i;
+    int bar = !A.fullscreen;
+    int status = A.fullscreen ? (A.fsStatus || A.fsHint) : A.showStatus;
 
     if (!A.main) return;
     GetClientRect(A.main, &rc);
-    top = A.cmdbar ? CommandBar_Height(A.cmdbar) : 0;
+    if (A.cmdbar) {
+        if (Shown(A.cmdbar) != bar) ShowWindow(A.cmdbar, bar ? SW_SHOW : SW_HIDE);
+        if (bar) top = CommandBar_Height(A.cmdbar);
+    }
     if (A.status) {
+        if (Shown(A.status) != status) ShowWindow(A.status, status ? SW_SHOW : SW_HIDE);
         SendMessageW(A.status, WM_SIZE, 0, 0);
-        if (A.showStatus) {
+        if (status) {
             GetWindowRect(A.status, &sr);
             sbh = sr.bottom - sr.top;
         }
@@ -986,6 +1038,99 @@ static void Layout(void)
     }
     View_Move(0, top, rc.right, rc.bottom - top - sbh);
     UpdateStatus();
+}
+
+/* ---- full screen ------------------------------------------------------ */
+
+/*
+ * Full screen hides the command bar and the status bar (Alt+B shows the
+ * status bar for now). With HideTaskbar (on by default) the taskbar goes
+ * too, and the window takes the whole screen: there is no other way to
+ * cover it (HWND_TOPMOST isn't enough, V03_LESSONS; 0.3 also made the
+ * window topmost, which kept it above other apps; 0.4 doesn't).
+ *
+ * Hiding the taskbar is a system-wide change, so it is kept small
+ * (V03_LESSONS rule 9): only while Palmweaver is in front (WM_ACTIVATE),
+ * and TaskbarHidden is saved first so that a start after a crash shows it
+ * again (FixTaskbar). Full screen itself is never saved (owner).
+ */
+static void SetTaskbarHidden(int hide)
+{
+    HWND tb;
+
+    hide = hide ? 1 : 0;
+    if (hide == A.taskbarHidden) return;
+    tb = FindWindowW(TASKBAR_CLASS, NULL);
+    if (hide) {
+        if (!tb) return;   /* no taskbar to hide */
+        A.taskbarFlag = 1;
+        SaveSetting(&A.taskbarFlag);   /* before hiding: a crash now is recoverable */
+        ShowWindow(tb, SW_HIDE);
+    } else {
+        if (tb) ShowWindow(tb, SW_SHOW);
+        A.taskbarFlag = 0;
+        SaveSetting(&A.taskbarFlag);
+    }
+    A.taskbarHidden = hide;
+}
+
+/* At start: a previous run hid the taskbar and never showed it again. */
+static void FixTaskbar(void)
+{
+    HWND tb;
+
+    if (!A.taskbarFlag) return;
+    tb = FindWindowW(TASKBAR_CLASS, NULL);
+    if (tb) ShowWindow(tb, SW_SHOW);
+    A.taskbarFlag = 0;
+    SaveSetting(&A.taskbarFlag);
+}
+
+/* Is w ours: the main window, or owned by it (dialogs, message boxes, the
+ * file picker), however deep? */
+static int IsOurs(HWND w)
+{
+    HWND up;
+    int i;
+
+    for (i = 0; w && i < 8; i++) {
+        if (w == A.main) return 1;
+        up = GetWindow(w, GW_OWNER);
+        w = up ? up : GetParent(w);
+    }
+    return 0;
+}
+
+static void SetFullScreen(int on)
+{
+    on = on ? 1 : 0;
+    if (on == A.fullscreen || !A.main) return;
+    A.fullscreen = on;
+    A.fsStatus = 0;
+    if (on) {
+        GetWindowRect(A.main, &A.normalRect);
+        if (A.hideTaskbar) SetTaskbarHidden(1);
+        if (A.taskbarHidden) {
+            A.fsSized = 1;
+            SetWindowPos(A.main, NULL, 0, 0, GetSystemMetrics(SM_CXSCREEN),
+                         GetSystemMetrics(SM_CYSCREEN), SWP_NOZORDER);
+        }
+        /* The menu is gone: say how to come back, in a status bar that
+         * goes again with the message (ClearMsg). */
+        A.fsHint = 1;
+        Layout();
+        SetMsg(L"Full screen: Esc or Alt+Enter to leave");
+    } else {
+        A.fsHint = 0;
+        SetTaskbarHidden(0);   /* maybe already shown (another app was in front) */
+        if (A.fsSized) {
+            A.fsSized = 0;
+            SetWindowPos(A.main, NULL, A.normalRect.left, A.normalRect.top,
+                         A.normalRect.right - A.normalRect.left,
+                         A.normalRect.bottom - A.normalRect.top, SWP_NOZORDER);
+        }
+        Layout();
+    }
 }
 
 /* ---- commands --------------------------------------------------------- */
@@ -1061,10 +1206,18 @@ static void Command(int id)
         SaveSetting(&A.inverse);
         break;
     case IDM_VIEW_STATUSBAR:
+        if (A.fullscreen) {   /* for now only: the saved choice is kept */
+            A.fsStatus = !(A.fsStatus || A.fsHint);
+            A.fsHint = 0;
+            Layout();
+            break;
+        }
         A.showStatus = !A.showStatus;
-        if (A.status) ShowWindow(A.status, A.showStatus ? SW_SHOW : SW_HIDE);
         Layout();
         SaveSetting(&A.showStatus);
+        break;
+    case IDM_VIEW_FULLSCREEN:
+        SetFullScreen(!A.fullscreen);
         break;
 
 #if PW_DEBUG_TOOLS
@@ -1159,6 +1312,24 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         View_Focus();
         return 0;
 
+    case WM_ACTIVATE:
+        /* Full screen: the taskbar is hidden only while we're in front.
+         * Which window took over is checked once it has (a posted
+         * message), so our own dialogs don't bring it back. */
+        if (A.fullscreen && A.hideTaskbar) {
+            if (LOWORD(wp) == WA_INACTIVE) PostMessageW(hwnd, PWM_CHECKFRONT, 0, 0);
+            else if (A.fsSized) SetTaskbarHidden(1);
+        }
+        break;
+
+    case PWM_RELAYOUT:
+        Layout();
+        return 0;
+
+    case PWM_CHECKFRONT:
+        if (A.fullscreen && !IsOurs(GetForegroundWindow())) SetTaskbarHidden(0);
+        return 0;
+
     case WM_TIMER:
         if (wp == MSG_TIMER_ID) {
             ClearMsg();
@@ -1196,6 +1367,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_DESTROY:
         KillTimer(hwnd, MSG_TIMER_ID);
+        SetTaskbarHidden(0);
         Find_Close();
         View_Destroy();
         if (A.cmdbar) CommandBar_Destroy(A.cmdbar);
@@ -1225,6 +1397,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         PwSettingsStore store;
         Reg_GetStore(&store);
         Settings_Load(g_settings, SETTINGS_COUNT, &store);
+        FixTaskbar();
         if (A.lastDir[0]) FilePickerSetLastDir(A.lastDir);
         LoadRecent();
     }
