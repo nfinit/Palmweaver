@@ -1569,8 +1569,9 @@ static void GuideAfterEdit(void)
     /* The edited rows now, not just later: the EDIT drew them over the
      * stripe, and the posted pass waits while keys are queued
      * (GuideDue): a flicker per key, gone while one was held (owner,
-     * 620LX, 0.4.0.54). */
-    StripeRows(lo, top);
+     * 620LX, 0.4.0.54). The row above too: the EDIT redraws it as well
+     * (holding Backspace on row 2 left row 1 bare, 0.4.0.55). */
+    StripeRows(lo > 0 ? lo - 1 : 0, top);
     if (V.wrap || (int)Ctl(EM_GETLINECOUNT, 0, 0) != V.guideRows) top = GUIDE_ROW_MAX;
     else top++;
     RequestGuide(lo > 0 ? lo - 1 : 0, top);
