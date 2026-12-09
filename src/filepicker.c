@@ -187,6 +187,22 @@ static int FontHeight(void)
     return h < 8 ? 8 : h;
 }
 
+/* Width in pixels of text in the picker's font. */
+static int TextWidth(const wchar_t *text)
+{
+    SIZE sz;
+    HDC dc = GetDC(NULL);
+    HFONT old = NULL;
+    int w = 8 * lstrlenW(text);
+
+    if (!dc) return w;
+    if (g_pickerFont) old = (HFONT)SelectObject(dc, g_pickerFont);
+    if (GetTextExtentPoint32W(dc, text, lstrlenW(text), &sz)) w = sz.cx;
+    if (old) SelectObject(dc, old);
+    ReleaseDC(NULL, dc);
+    return w;
+}
+
 static void ShowPathTooLong(void)
 {
     MessageBoxW(g_hwndPicker,
@@ -955,7 +971,7 @@ static void OnNewFolder(void)
      * Options; Enter and Esc in the name box do the same. */
     {
         RECT r;
-        int fh = FontHeight(), rh = fh + 6, labW = 3 * fh, editW = 10 * fh;
+        int fh = FontHeight(), rh = fh + 6, labW = TextWidth(L"Name:") + 2, editW = 10 * fh;
         r.left = 0; r.top = 0;
         r.right = 7 + labW + 4 + editW + 7;
         r.bottom = 7 + rh + 7;
@@ -1354,43 +1370,71 @@ int FilePicker(HWND hwndOwner, wchar_t *filePath, int maxPath,
     g_pickerFont = MakePickerFont();
     {
         RECT r;
+        const wchar_t *d;
         int fh = FontHeight();
-        int rh = fh + 6, bh = fh + 8, bw = 5 * fh;
-        int listH = 5 * fh + 4;
-        int nameLabW = 4 * fh, typeLabW = 2 * fh + 4, filterW = 12 * fh;
-        int cw = 7 + nameLabW + 3 + 11 * fh + 7 + typeLabW + 3 + filterW + 7;
-        int yList = 7 + rh + 4;
-        int yName = yList + listH + 4;
-        int yBtn = yName + rh + 7;
-        int ch = yBtn + bh + 7;
-        int xName = 7 + nameLabW + 3;
-        int xFilter = cw - 7 - filterW;
-        int xTypeLab = xFilter - 3 - typeLabW;
-        int lab = (rh - fh) / 2;
+        int rh = fh + 6, bh = fh + 8, ih, w;
+        int nameLabW = TextWidth(L"File name:") + 2;
+        int typeLabW = TextWidth(L"Type:") + 2;
+        int bw = TextWidth(L"Open"), nfW = TextWidth(L"New Folder...") + 2 * fh;
+        int filterW = TextWidth(L"All Files (*.*)");
+        int cw, ch, listH, yList, yName, yBtn, xName, xFilter, xTypeLab, lab;
+
+        /* Labels, buttons and the type box measured, not guessed */
+        if (TextWidth(L"Save") > bw) bw = TextWidth(L"Save");
+        bw += 3 * fh;
+        if (bw < 4 * fh) bw = 4 * fh;
+        for (d = filter; d && *d; ) {          /* "Desc\0*.ext\0...\0\0" */
+            w = TextWidth(d);
+            if (w > filterW) filterW = w;
+            while (*d) d++;
+            d++;
+            if (!*d) break;
+            while (*d) d++;
+            d++;
+        }
+        filterW += GetSystemMetrics(SM_CXVSCROLL) + 10;
+
+        /* Made first, then placed: the list's row height comes from the
+         * list itself once it has the font. */
+        g_hwndPicker = CreateWindowExW(0,
+            L"PalmweaverFilePicker", title ? title : L"Select File",
+            WS_POPUP | WS_CAPTION | WS_SYSMENU,
+            0, 0, 100, 100, hwndOwner, NULL, g_hInst, NULL);
+        g_hwndList = CreateWindowW(L"LISTBOX", NULL,
+            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+            0, 0, 10, 10, g_hwndPicker, (HMENU)101, g_hInst, NULL);
+        SetFont(g_hwndList);
+        g_pfnListProc = (WNDPROC)SetWindowLong(g_hwndList, GWL_WNDPROC, (LONG)PickerListProc);
+        ih = (int)SendMessageW(g_hwndList, LB_GETITEMHEIGHT, 0, 0);
+        if (ih <= 0 || ih > 4 * fh) ih = fh;
+
+        /* Rows a line plus 6 px, the list five rows (no partial row, no
+         * gap: LBS_NOINTEGRALHEIGHT), 7-px margins, 4 between related rows,
+         * 7 before the buttons. Name and type share a row: two rows would
+         * pass the 214-px work area on a 240-row screen. */
+        listH = 5 * ih + 2;
+        yList = 7 + rh + 4;
+        yName = yList + listH + 4;
+        yBtn = yName + rh + 7;
+        ch = yBtn + bh + 7;
+        cw = 7 + nameLabW + 3 + 10 * fh + 7 + typeLabW + 3 + filterW + 7;
+        xName = 7 + nameLabW + 3;
+        xFilter = cw - 7 - filterW;
+        xTypeLab = xFilter - 3 - typeLabW;
+        lab = (rh - fh) / 2;
 
         r.left = 0; r.top = 0; r.right = cw; r.bottom = ch;
         AdjustWindowRectEx(&r, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, 0);
-
         /* Centred, as the H/PC's own Open and Save As are */
         CentreOn(hwndOwner, r.right - r.left, r.bottom - r.top, &x, &y);
-        g_hwndPicker = CreateWindowExW(0,
-            L"PalmweaverFilePicker", title ? title : L"Select File",
-            WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU,
-            x, y, r.right - r.left, r.bottom - r.top,
-            hwndOwner, NULL, g_hInst, NULL);
+        MoveWindow(g_hwndPicker, x, y, r.right - r.left, r.bottom - r.top, FALSE);
+        MoveWindow(g_hwndList, 7, yList, cw - 14, listH, FALSE);
 
         /* Path display */
         g_hwndPath = CreateWindowW(L"EDIT", g_pickerDir,
             WS_CHILD | WS_VISIBLE | WS_BORDER | ES_READONLY | ES_AUTOHSCROLL,
             7, 7, cw - 14, rh, g_hwndPicker, NULL, g_hInst, NULL);
         SetFont(g_hwndPath);
-
-        /* File listbox */
-        g_hwndList = CreateWindowW(L"LISTBOX", NULL,
-            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | LBS_NOTIFY,
-            7, yList, cw - 14, listH, g_hwndPicker, (HMENU)101, g_hInst, NULL);
-        SetFont(g_hwndList);
-        g_pfnListProc = (WNDPROC)SetWindowLong(g_hwndList, GWL_WNDPROC, (LONG)PickerListProc);
 
         /* Filename edit */
         SetFont(CreateWindowW(L"STATIC", L"File name:", WS_CHILD | WS_VISIBLE,
@@ -1414,7 +1458,7 @@ int FilePicker(HWND hwndOwner, wchar_t *filePath, int maxPath,
         /* Buttons: no Cancel (Esc and the X cancel, as in the .rc dialogs) */
         g_hwndNewFolder = CreateWindowW(L"BUTTON", L"New Folder...",
             WS_CHILD | (saveMode ? WS_VISIBLE : 0),
-            7, yBtn, bw + fh, bh, g_hwndPicker, (HMENU)IDC_NEWFOLDER, g_hInst, NULL);
+            7, yBtn, nfW, bh, g_hwndPicker, (HMENU)IDC_NEWFOLDER, g_hInst, NULL);
         SetFont(g_hwndNewFolder);
         g_hwndOK = CreateWindowW(L"BUTTON", saveMode ? L"Save" : L"Open",
             WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
@@ -1422,6 +1466,7 @@ int FilePicker(HWND hwndOwner, wchar_t *filePath, int maxPath,
         SetFont(g_hwndOK);
         g_pfnBtnProc = (WNDPROC)SetWindowLong(g_hwndOK, GWL_WNDPROC, (LONG)PickerBtnProc);
         SetWindowLong(g_hwndNewFolder, GWL_WNDPROC, (LONG)PickerBtnProc);
+        ShowWindow(g_hwndPicker, SW_SHOW);
     }
 
     PopulateFileList();
