@@ -42,6 +42,7 @@ typedef struct {
 /* Static: ~20 KB of paths is too much for a CE stack frame. */
 static struct {
     MergeArgs *a;
+    HWND owner;                             /* the window that opened it */
     int nVols;
     wchar_t vols[QM_VOLS][MAX_PATH];        /* "" for device memory, else the card */
     wchar_t ids[QM_VOLS][QNOTE_ID_CAP];     /* cards' marker IDs ("" none) */
@@ -453,13 +454,22 @@ static void CenterOnOwner(HWND dlg)
     RECT o, d;
     int w, h, x, y;
 
-    GetWindowRect(GetWindow(dlg, GW_OWNER), &o);
+    /* The owner we were given, not GetWindow(GW_OWNER): on x86em that
+     * gave no window, so the dialog was centred far off the CE screen
+     * (owner, 0.4.0.90: open but invisible, the editor beeping). */
+    if (!GetWindowRect(M.owner, &o)) {
+        o.left = o.top = 0;
+        o.right = GetSystemMetrics(SM_CXSCREEN);
+        o.bottom = GetSystemMetrics(SM_CYSCREEN);
+    }
     GetWindowRect(dlg, &d);
     w = d.right - d.left;
     h = d.bottom - d.top;
     x = o.left + (o.right - o.left - w) / 2;
     y = o.top + (o.bottom - o.top - h) / 2;
-    if (x < 0) x = 0;
+    if (x > GetSystemMetrics(SM_CXSCREEN) - w) x = GetSystemMetrics(SM_CXSCREEN) - w;
+    if (y > GetSystemMetrics(SM_CYSCREEN) - h) y = GetSystemMetrics(SM_CYSCREEN) - h;
+    if (x < 0) x = 0;   /* then the top left, caption included, on screen */
     if (y < 0) y = 0;
     MoveWindow(dlg, x, y, w, h, FALSE);
 }
@@ -572,6 +582,7 @@ int Merge_Show(HWND owner, HINSTANCE inst, MergeArgs *a)
     int r = 0;
 
     M.a = a;
+    M.owner = owner;
     a->prefer = 0;
     a->card[0] = 0;
     if (!Scan()) {

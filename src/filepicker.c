@@ -691,6 +691,25 @@ static void OnOK(void)
     n = lstrlenW(p);
     while (n > 0 && p[n - 1] == L' ') p[--n] = 0;
 
+    /* "/" is no part of a CE name: take it as the "\\" that was meant
+     * (owner: "test/test.md" tried to save a file of that name). */
+    for (q = p; *q; q++) {
+        if (*q == L'/') *q = L'\\';
+    }
+    /* Characters no file name may hold (WIG 95 wording, shortened) */
+    for (q = p; *q; q++) {
+        if (*q == L':' || *q == L'*' || *q == L'?' || *q == L'"' ||
+                *q == L'<' || *q == L'>' || *q == L'|') {
+            wchar_t title[64];
+
+            if (!GetWindowTextW(g_hwndPicker, title, 64)) Pw_StrCopy(title, 64, L"Palmweaver");
+            MessageBoxW(g_hwndPicker, L"A file name cannot contain any of these characters:\n"
+                        L": * ? \" < > |", title, MB_OK | MB_ICONEXCLAMATION);
+            SetFocus(g_hwndFilename);
+            return;
+        }
+    }
+
     if (!*p) {
         sel = (int)SendMessageW(g_hwndList, LB_GETCURSEL, 0, 0);
         kind = sel >= 0 ? ItemKind(sel) : PK_HERE;
