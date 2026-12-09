@@ -459,7 +459,7 @@ static void ShowPlan(HWND dlg)
     if (dest < 0) {
         Add(L"\r\nThe notes path is too long to use on this volume.");
     } else if (s.moves + s.joins == 0) {
-        Add(L"\r\nThere are no notes to move or merge.");
+        Add(L"\r\nNo notes to move or merge.");
     } else {
         if (s.moves) {
             Add(L"\r\nTo move: ");
@@ -543,11 +543,11 @@ int Merge_Show(HWND owner, HINSTANCE inst, MergeArgs *a)
     a->prefer = 0;
     a->card[0] = 0;
     if (!Scan()) {
-        MessageBoxW(owner, L"There is not enough memory to list the notes. "
+        MessageBoxW(owner, L"Not enough memory to list the notes. "
                            L"Close other programs, and then try again.", APP_NAME,
                     MB_OK | MB_ICONERROR);
     } else if (M.nNotes == 0) {
-        MessageBoxW(owner, L"There are no Quick Notes to merge.", APP_NAME, MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(owner, L"No Quick Notes to merge.", APP_NAME, MB_OK | MB_ICONINFORMATION);
     } else if (BusyNote()) {
         MessageBoxW(owner, L"A Quick Note is open in this window. Open another file or "
                            L"create a new one, and then try again.",

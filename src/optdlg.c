@@ -255,8 +255,9 @@ static int TakePlace(HWND dlg)
         HWND box = GetDlgItem(dlg, IDC_OPT_QNPATH);
 
         ShowPage(dlg, PageOf(IDC_OPT_QNPATH));
-        MessageBoxW(dlg, L"Note path must name a folder, like \\My Documents\\Notes. "
-                         L"Folder names can't hold : * ? \" < > | or end with a dot.",
+        MessageBoxW(dlg, L"The note path must name a folder, such as \\My Documents\\Notes. "
+                         L"A folder name cannot contain any of the following characters: "
+                         L": * ? \" < > |, and cannot end with a period.",
                     L"Options", MB_OK | MB_ICONEXCLAMATION);
         SetFocus(box);
         SendMessageW(box, EM_SETSEL, 0, -1);
@@ -297,7 +298,7 @@ static int ReadNumber(HWND dlg, int id, int lo, int hi, const wchar_t *what, int
 
     GetWindowTextW(box, t, NUM_CHARS);
     if (Pw_ParseInt(t, lo, hi, out) == PW_OK) return 1;
-    wsprintfW(m, L"%s must be a number from %d to %d.", what, lo, hi);
+    wsprintfW(m, L"Type a %s from %d to %d.", what, lo, hi);
     ShowPage(dlg, PageOf(id));   /* the box may be on another page */
     MessageBoxW(dlg, m, L"Options", MB_OK | MB_ICONEXCLAMATION);
     SetFocus(box);
@@ -311,8 +312,8 @@ static int Accept(HWND dlg)
     int useTabs = !Checked(dlg, IDC_OPT_SPACES);
     int tabSize, colLimit, i;
 
-    if (!ReadNumber(dlg, IDC_OPT_TABSIZE, 1, 8, L"Tab width", &tabSize)) return 0;
-    if (!ReadNumber(dlg, IDC_OPT_COLUMNS, 20, 200, L"Reflow width", &colLimit)) return 0;
+    if (!ReadNumber(dlg, IDC_OPT_TABSIZE, 1, 8, L"tab width", &tabSize)) return 0;
+    if (!ReadNumber(dlg, IDC_OPT_COLUMNS, 20, 200, L"reflow width", &colLimit)) return 0;
     if (!TakePlace(dlg)) return 0;
     O.o->useTabs = useTabs;
     O.o->tabSize = tabSize;
@@ -337,7 +338,7 @@ static int ConfirmReset(HWND dlg)
         L"This includes Word Wrap, Line Numbers, Inverse Colors, the "
         L"theme, the status bar, the last folder used and Recent Files, "
         L"as well as these options.",
-        L"Reset All", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+        L"Reset All", MB_YESNO | MB_ICONEXCLAMATION | MB_DEFBUTTON2) == IDYES;
 }
 
 static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)

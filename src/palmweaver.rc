@@ -96,7 +96,7 @@ BEGIN
     /* Always shown */
     DEFPUSHBUTTON   "OK", IDOK, 194, 4, 46, 13, WS_GROUP
     PUSHBUTTON      "Cancel", IDCANCEL, 194, 19, 46, 13
-    PUSHBUTTON      "Reset All...", IDC_OPT_RESET, 194, 34, 46, 13
+    PUSHBUTTON      "Reset All", IDC_OPT_RESET, 194, 34, 46, 13
     CONTROL         "", IDC_OPT_PAGES, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS | WS_GROUP, 4, 4, 186, 101
 END
 

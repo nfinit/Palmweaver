@@ -421,7 +421,8 @@ static void OnProblem(int what)
     if (what == VIEW_PROBLEM_HISTDROP) {
         SetMsg(L"Undo history cleared: that edit was too large to undo");
     } else {
-        MessageBoxW(A.main, L"Not enough memory to complete that edit.",
+        MessageBoxW(A.main, L"Not enough memory to complete this edit. Save your work, "
+                            L"close other programs, and then try again.",
                     APP_NAME, MB_OK | MB_ICONERROR);
     }
 }
@@ -803,7 +804,7 @@ static int PromptSave(void)
     Pw_StrCopy(q, MAX_PATH + 48, L"Save changes to ");
     Pw_StrAppend(q, MAX_PATH + 48, A.fullPaths && A.path[0] ? A.path : FileName());
     Pw_StrAppend(q, MAX_PATH + 48, L"?");
-    r = MessageBoxW(A.main, q, APP_NAME, MB_YESNOCANCEL | MB_ICONQUESTION);
+    r = MessageBoxW(A.main, q, APP_NAME, MB_YESNOCANCEL | MB_ICONEXCLAMATION);
     if (r == IDCANCEL) return 0;
     if (r == IDYES) return DoSave();
     return 1;
@@ -1060,15 +1061,15 @@ static void UpdateRecentMenu(void)
  */
 static void DoOpenRecent(int i)
 {
-    wchar_t path[MAX_PATH], m[MAX_PATH + 64];
+    wchar_t path[MAX_PATH], m[MAX_PATH + 96];
 
     if (i < 0 || i >= Recent_Count(g_recent, PW_RECENT_MAX)) return;
     Pw_StrCopy(path, MAX_PATH, A.recent[i]);
     if (GetFileAttributesW(path) == 0xFFFFFFFF) {
         DropRecent(path);
-        Pw_StrCopy(m, MAX_PATH + 64, L"Can't find ");
-        Pw_StrAppend(m, MAX_PATH + 64, path);
-        Pw_StrAppend(m, MAX_PATH + 64, L"\n\nIt has been removed from Recent Files.");
+        Pw_StrCopy(m, MAX_PATH + 96, L"Palmweaver cannot find the file:\n");
+        Pw_StrAppend(m, MAX_PATH + 96, path);
+        Pw_StrAppend(m, MAX_PATH + 96, L"\n\nIt has been removed from Recent Files.");
         MessageBoxW(A.main, m, APP_NAME, MB_OK | MB_ICONEXCLAMATION);
         return;
     }
@@ -1146,13 +1147,14 @@ static void QuickNoteSaid(const QnPlace *q)
 static void QuickNoteHere(void)
 {
     static QnPlace q;   /* ~1.6 KB: not on the stack */
-    wchar_t m[MAX_PATH + 48];
+    wchar_t m[MAX_PATH + 96];
     int len;
 
     LoadQnSettings();
     if (!Qn_Locate(A.qnCard, A.qnPath, &q)) {
-        Pw_StrCopy(m, MAX_PATH + 48, L"Quick Note can't make its folder:\n");
-        Pw_StrAppend(m, MAX_PATH + 48, q.folder);
+        Pw_StrCopy(m, MAX_PATH + 96, L"Could not create Quick Note folder at:\n");
+        Pw_StrAppend(m, MAX_PATH + 96, q.folder);
+        Pw_StrAppend(m, MAX_PATH + 96, L"\n\nThe volume may be full or write-protected.");
         MessageBoxW(A.main, m, APP_NAME, MB_OK | MB_ICONERROR);
         return;
     }
@@ -1656,24 +1658,27 @@ static void DoOpen(void)
 }
 
 /* Save to path in the current encoding (asking first if ANSI would lose
- * characters). 1 on success. */
+ * characters: UTF-8 instead, or confirm the '?'s). 1 on success. */
 static int SaveTo(const wchar_t *path)
 {
-    wchar_t q[160], temp[MAX_PATH], n[16], took[TOOK_CHARS];
-    int enc = A.encoding, lost, st, r;
+    wchar_t q[160], temp[MAX_PATH], took[TOOK_CHARS];
+    int enc = A.encoding, st, r;
     DWORD t0;
 
     if (enc == PW_ENC_ACP) {
-        lost = Text_CountUnencodable(&A.doc, PW_ENC_ACP);
-        if (lost != 0) {
-            Pw_FormatInt(lost, n, 16);
-            Pw_StrCopy(q, 160, n);
-            Pw_StrAppend(q, 160, L" character(s) can't be saved in this file's ANSI "
-                                 L"encoding.\n\nSave as UTF-8 instead?\n"
-                                 L"(No saves as ANSI; they become '?'.)");
-            r = MessageBoxW(A.main, q, APP_NAME, MB_YESNOCANCEL | MB_ICONQUESTION);
+        if (Text_CountUnencodable(&A.doc, PW_ENC_ACP) != 0) {
+            r = MessageBoxW(A.main, L"Some characters in this file cannot be saved with "
+                                    L"ANSI encoding. Save as UTF-8 instead?",
+                            APP_NAME, MB_YESNOCANCEL | MB_ICONEXCLAMATION);
             if (r == IDCANCEL) return 0;
-            if (r == IDYES) enc = PW_ENC_UTF8BOM;
+            if (r == IDYES) {
+                enc = PW_ENC_UTF8BOM;
+            } else if (MessageBoxW(A.main, L"Non-ANSI characters in this file will be saved "
+                                           L"as question marks. Continue?",
+                                   APP_NAME, MB_YESNO | MB_ICONEXCLAMATION | MB_DEFBUTTON2)
+                       != IDYES) {
+                return 0;
+            }
         }
     }
 
