@@ -18,6 +18,7 @@
  * is ever needed, define it in the source with a comment (as 0.3 did).
  */
 #undef WM_MENUSELECT   /* 0.4.0.33 didn't build (2026-12-07) */
+#undef ZeroMemory      /* 0.4.0.94 didn't link (2026-12-09): copy a static zero */
 
 /* CE WinMain takes LPWSTR; desktop headers declare the LPSTR form. */
 #define WinMain PwCeWinMain

@@ -153,10 +153,11 @@ static void CentreOn(HWND owner, int w, int h, int *x, int *y)
  * controls, made once per picker; NULL leaves the system font. */
 static HFONT MakePickerFont(void)
 {
+    static const LOGFONTW zero;   /* no ZeroMemory on CE */
     LOGFONTW lf;
     HDC dc = GetDC(NULL);
 
-    ZeroMemory(&lf, sizeof(lf));
+    lf = zero;
     lf.lfHeight = dc ? -(PW_DLG_FONT * GetDeviceCaps(dc, LOGPIXELSY) / 72) : -12;
     if (dc) ReleaseDC(NULL, dc);
     lf.lfWeight = FW_NORMAL;
