@@ -39,7 +39,12 @@ DWORD File_LastReadMs(void);
 int File_SaveSafe(const wchar_t *path, const PwDoc *doc, int encoding,
                   int newline, wchar_t *tempOut, int tempChars);
 
-/* A sentence describing a FILE_ERR_* code. */
-const wchar_t *File_ErrorText(int code);
+/* An open or save error's first line, ending in a colon: the file's path
+ * goes after it. saving: 1 when File_SaveSafe gave the code. */
+const wchar_t *File_ErrorText(int code, int saving);
+
+/* What may help, after the path; NULL for nothing to add. For
+ * FILE_ERR_RENAME it ends "Your text is in:" for the temp file's path. */
+const wchar_t *File_ErrorHint(int code);
 
 #endif /* FILEIO_H */

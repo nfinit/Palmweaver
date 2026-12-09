@@ -230,6 +230,7 @@ static int  LineHeight(void);
 static int  LineTextWidth(const wchar_t *text);
 static void PaintLine(HDC dc);
 static int  Shown(HWND w);
+static void FileError(int st, int saving, const wchar_t *path, const wchar_t *temp);
 static void ClearMsg(void);
 static int  DoSave(void);
 static void Layout(void);
@@ -878,7 +879,7 @@ static int OpenPath(const wchar_t *path)
     tLoad = GetTickCount() - t0;
     if (st != FILE_OK) {
         SetMsg(NULL);
-        MessageBoxW(A.main, File_ErrorText(st), APP_NAME, MB_OK | MB_ICONERROR);
+        FileError(st, 0, path, NULL);
         return 0;   /* the document is unchanged */
     }
     Pw_StrCopy(A.path, MAX_PATH, path);
@@ -1045,7 +1046,7 @@ static void UpdateRecentMenu(void)
     if (A.recentShown && h == A.recentHash) return;
     for (i = 0; i < 16 && RemoveMenu(m, 0, MF_BYPOSITION); i++) {}
     count = Recent_Count(g_recent, PW_RECENT_MAX);
-    if (count == 0) AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"(none)");
+    if (count == 0) AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"(Empty)");
     for (i = 0; i < count; i++) {
         if (Recent_Label(A.recent[i], i + 1, A.fullPaths, label, PW_RECENT_LABEL_CAP) > 0) {
             AppendMenuW(m, MF_STRING, IDM_FILE_RECENT + i, label);
@@ -1128,7 +1129,7 @@ static void QuickNoteSaid(const QnPlace *q)
 {
     const wchar_t *why = L"";
 
-    if (q->result == QNOTE_MISSING) why = L" (card not in)";
+    if (q->result == QNOTE_MISSING) why = L" (card not inserted)";
     else if (q->result == QNOTE_UNSURE) why = L" (several cards have notes)";
     else if (q->result == QNOTE_ADOPT) {
         why = q->adoptId[0] ? L" (card remembered)" : L" (card not marked)";
@@ -1657,11 +1658,32 @@ static void DoOpen(void)
     if (OpenPath(file)) AddRecent(file);
 }
 
+/* An open or save error naming the file: what went wrong, the path, then
+ * what may help (for FILE_ERR_RENAME, then the temp file holding the text). */
+static void FileError(int st, int saving, const wchar_t *path, const wchar_t *temp)
+{
+    static wchar_t m[2 * MAX_PATH + 320];   /* two paths and the longest hint */
+    const wchar_t *hint = File_ErrorHint(st);
+
+    Pw_StrCopy(m, 2 * MAX_PATH + 320, File_ErrorText(st, saving));
+    Pw_StrAppend(m, 2 * MAX_PATH + 320, L"\n");
+    Pw_StrAppend(m, 2 * MAX_PATH + 320, path);
+    if (hint) {
+        Pw_StrAppend(m, 2 * MAX_PATH + 320, L"\n\n");
+        Pw_StrAppend(m, 2 * MAX_PATH + 320, hint);
+    }
+    if (st == FILE_ERR_RENAME && temp && temp[0]) {
+        Pw_StrAppend(m, 2 * MAX_PATH + 320, L"\n");
+        Pw_StrAppend(m, 2 * MAX_PATH + 320, temp);
+    }
+    MessageBoxW(A.main, m, APP_NAME, MB_OK | MB_ICONERROR);
+}
+
 /* Save to path in the current encoding (asking first if ANSI would lose
  * characters: UTF-8 instead, or confirm the '?'s). 1 on success. */
 static int SaveTo(const wchar_t *path)
 {
-    wchar_t q[160], temp[MAX_PATH], took[TOOK_CHARS];
+    wchar_t temp[MAX_PATH], took[TOOK_CHARS];
     int enc = A.encoding, st, r;
     DWORD t0;
 
@@ -1688,12 +1710,7 @@ static int SaveTo(const wchar_t *path)
     Took(GetTickCount() - t0, took);
     if (st != FILE_OK) {
         SetMsg(NULL);
-        Pw_StrCopy(q, 160, File_ErrorText(st));
-        if (st == FILE_ERR_RENAME) {
-            Pw_StrAppend(q, 160, L"\n");
-            Pw_StrAppend(q, 160, temp);
-        }
-        MessageBoxW(A.main, q, APP_NAME, MB_OK | MB_ICONERROR);
+        FileError(st, 1, path, temp);
         return 0;
     }
     /* "Saved: \path (0.3 s)"; "Saved as UTF-8: ..." if ANSI couldn't hold
@@ -1763,7 +1780,7 @@ static HMENU BuildMenu(void)
     AppendMenuW(file, MF_STRING, IDM_FILE_NEW, L"&New\tCtrl+N");
     AppendMenuW(file, MF_STRING, IDM_FILE_OPEN, L"&Open...\tCtrl+O");
     /* at RECENT_MENU_POS; filled as the menu opens (UpdateRecentMenu) */
-    AppendMenuW(recent, MF_STRING | MF_GRAYED, 0, L"(none)");
+    AppendMenuW(recent, MF_STRING | MF_GRAYED, 0, L"(Empty)");
     AppendMenuW(file, MF_POPUP, (UINT)recent, L"&Recent Files");
     AppendMenuW(file, MF_STRING, IDM_FILE_QUICKNOTE, L"&Quick Note\tCtrl+Q");
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
@@ -1800,7 +1817,7 @@ static HMENU BuildMenu(void)
     AppendMenuW(view, MF_STRING, IDM_VIEW_LINENUMS, L"&Line Numbers\tAlt+L");
     AppendMenuW(view, MF_STRING, IDM_VIEW_GUIDE, L"&Column Indicator\tAlt+C");
     AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"&Status Bar\tAlt+B");
-    AppendMenuW(view, MF_STRING, IDM_VIEW_SCROLLBARS, L"Scroll&bars\tAlt+S");
+    AppendMenuW(view, MF_STRING, IDM_VIEW_SCROLLBARS, L"Scroll &Bars\tAlt+S");
     AppendMenuW(view, MF_SEPARATOR, 0, NULL);   /* then how it looks (0.3's groups) */
     if (A.colorScreen) {   /* 0.3: themes on colour screens only */
         AppendMenuW(theme, MF_STRING, IDM_VIEW_THEME0, L"&Default");
@@ -1830,8 +1847,8 @@ static HMENU BuildMenu(void)
     AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_M, L"Slice Size &Medium (8K)");
     AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_S, L"Slice Size &Small (4K)");
     AppendMenuW(debug, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(debug, MF_STRING, IDM_DEBUG_VOLUMES, L"List &Volumes...");
-    AppendMenuW(debug, MF_STRING, IDM_DEBUG_GEOMETRY, L"Window &Geometry...");
+    AppendMenuW(debug, MF_STRING, IDM_DEBUG_VOLUMES, L"List &Volumes");
+    AppendMenuW(debug, MF_STRING, IDM_DEBUG_GEOMETRY, L"Window &Geometry");
 #endif
 
     /* Tools: one-off actions and their dialogs (owner, 2026-12-08).
@@ -1843,9 +1860,9 @@ static HMENU BuildMenu(void)
     AppendMenuW(tools, MF_SEPARATOR, 0, NULL);
     AppendMenuW(tools, MF_STRING, IDM_TOOLS_QNMERGE, L"&Merge Quick Notes...");
     AppendMenuW(tools, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(tools, MF_STRING, IDM_FILE_OPTIONS, L"&Options...");
+    AppendMenuW(tools, MF_STRING, IDM_FILE_OPTIONS, L"&Options");
 
-    AppendMenuW(help, MF_STRING, IDM_HELP_ABOUT, L"&About Palmweaver...");
+    AppendMenuW(help, MF_STRING, IDM_HELP_ABOUT, L"&About Palmweaver");
 
     A.recentMenu = recent;
     A.recentShown = 0;
@@ -2017,7 +2034,7 @@ static void SayFont(int r)
     wchar_t m[MSG_CHARS], n[12];
 
     if (r == FONT_FAILED) {
-        SetMsg(L"Could not make that font; the old one stays");
+        SetMsg(L"Could not create that font");
         return;
     }
     Pw_StrCopy(m, MSG_CHARS, r == FONT_FALLBACK ? L"Saved font not installed; using " : L"Font: ");
@@ -2462,6 +2479,7 @@ static BOOL CALLBACK AboutProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         MoveWindow(dlg, o.left + ((o.right - o.left) - (d.right - d.left)) / 2,
                    o.top + ((o.bottom - o.top) - (d.bottom - d.top)) / 2,
                    d.right - d.left, d.bottom - d.top, FALSE);
+        SetDlgItemTextW(dlg, IDC_ABOUT_COPYRIGHT, L"Copyright \x00A9 2026 NFINIT systems");
         SetDlgItemTextW(dlg, IDC_ABOUT_VERSION, PALMWEAVER_VERSION);
         SetDlgItemTextW(dlg, IDC_ABOUT_BUILD, ABOUT_CPU ABOUT_DEBUG);
         lf = zero;

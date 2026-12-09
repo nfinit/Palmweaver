@@ -13,32 +13,32 @@
 IDI_PALMWEAVER ICON "palmweaver.ico"
 
 /* Find: closes when it searches; Find Next (Ctrl+3) repeats. */
-IDD_FIND DIALOG 0, 0, 200, 36
+IDD_FIND DIALOG 0, 0, 218, 36
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Find"
 FONT 8, "Tahoma"
 BEGIN
-    LTEXT           "Find:", -1, 4, 6, 22, 8
-    EDITTEXT        IDC_FIND_TEXT, 28, 4, 116, 12, ES_AUTOHSCROLL
-    AUTOCHECKBOX    "Match case", IDC_MATCHCASE, 28, 21, 70, 10
-    DEFPUSHBUTTON   "Find", IDOK, 150, 4, 46, 13
-    PUSHBUTTON      "Cancel", IDCANCEL, 150, 19, 46, 13
+    LTEXT           "Fi&nd what:", -1, 4, 6, 40, 8
+    EDITTEXT        IDC_FIND_TEXT, 46, 4, 116, 12, ES_AUTOHSCROLL
+    AUTOCHECKBOX    "Match &case", IDC_MATCHCASE, 46, 21, 70, 10
+    DEFPUSHBUTTON   "Find", IDOK, 168, 4, 46, 13
+    PUSHBUTTON      "Cancel", IDCANCEL, 168, 19, 46, 13
 END
 
 /* Replace: stays open (modeless) while you step through the matches. */
-IDD_REPLACE DIALOG 0, 0, 216, 50
+IDD_REPLACE DIALOG 0, 0, 236, 50
 STYLE WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Replace"
 FONT 8, "Tahoma"
 BEGIN
-    LTEXT           "Find:", -1, 4, 6, 30, 8
-    EDITTEXT        IDC_FIND_TEXT, 36, 4, 116, 12, ES_AUTOHSCROLL
-    LTEXT           "Replace:", -1, 4, 21, 30, 8
-    EDITTEXT        IDC_REPLACE_TEXT, 36, 19, 116, 12, ES_AUTOHSCROLL
-    AUTOCHECKBOX    "Match case", IDC_MATCHCASE, 36, 36, 70, 10
-    DEFPUSHBUTTON   "Find Next", IDOK, 158, 4, 54, 13
-    PUSHBUTTON      "Replace", IDC_REPLACE, 158, 19, 54, 13
-    PUSHBUTTON      "Replace All", IDC_REPLACEALL, 158, 34, 54, 13
+    LTEXT           "Fi&nd what:", -1, 4, 6, 50, 8
+    EDITTEXT        IDC_FIND_TEXT, 56, 4, 116, 12, ES_AUTOHSCROLL
+    LTEXT           "Re&place with:", -1, 4, 21, 50, 8
+    EDITTEXT        IDC_REPLACE_TEXT, 56, 19, 116, 12, ES_AUTOHSCROLL
+    AUTOCHECKBOX    "Match &case", IDC_MATCHCASE, 56, 36, 70, 10
+    DEFPUSHBUTTON   "&Find Next", IDOK, 178, 4, 54, 13
+    PUSHBUTTON      "&Replace", IDC_REPLACE, 178, 19, 54, 13
+    PUSHBUTTON      "Replace &All", IDC_REPLACEALL, 178, 34, 54, 13
 END
 
 /* Go to Line: the label gets the range ("Line (1-12841):") at run time. */
@@ -47,7 +47,7 @@ STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Go to Line"
 FONT 8, "Tahoma"
 BEGIN
-    LTEXT           "Line:", IDC_LINE_LABEL, 4, 6, 88, 8
+    LTEXT           "&Line:", IDC_LINE_LABEL, 4, 6, 88, 8
     EDITTEXT        IDC_LINE, 4, 18, 88, 12, ES_NUMBER | ES_AUTOHSCROLL
     DEFPUSHBUTTON   "Go", IDOK, 98, 4, 48, 13
     PUSHBUTTON      "Cancel", IDCANCEL, 98, 19, 48, 13
@@ -65,38 +65,38 @@ CAPTION "Options"
 FONT 8, "Tahoma"
 BEGIN
     /* Editor */
-    LTEXT           "Indent:", IDC_OPT_EDLABEL1, 10, 23, 52, 8
-    AUTORADIOBUTTON "Tabs", IDC_OPT_TABS, 64, 22, 34, 10, WS_GROUP | WS_TABSTOP
-    AUTORADIOBUTTON "Spaces", IDC_OPT_SPACES, 100, 22, 40, 10
-    LTEXT           "Tab width:", IDC_OPT_EDLABEL2, 10, 39, 52, 8
+    LTEXT           "&Indent:", IDC_OPT_EDLABEL1, 10, 23, 52, 8
+    AUTORADIOBUTTON "&Tabs", IDC_OPT_TABS, 64, 22, 34, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&Spaces", IDC_OPT_SPACES, 100, 22, 40, 10
+    LTEXT           "Tab &width:", IDC_OPT_EDLABEL2, 10, 39, 52, 8
     EDITTEXT        IDC_OPT_TABSIZE, 64, 37, 20, 12, ES_NUMBER | ES_AUTOHSCROLL | WS_GROUP
     LTEXT           "columns (1-8)", IDC_OPT_EDLABEL3, 88, 39, 60, 8
-    LTEXT           "Reflow width:", IDC_OPT_EDLABEL4, 10, 55, 52, 8
+    LTEXT           "&Reflow width:", IDC_OPT_EDLABEL4, 10, 55, 52, 8
     EDITTEXT        IDC_OPT_COLUMNS, 64, 53, 20, 12, ES_NUMBER | ES_AUTOHSCROLL
     LTEXT           "columns (20-200)", IDC_OPT_EDLABEL5, 88, 55, 64, 8
-    LTEXT           "Line endings:", IDC_OPT_EDLABEL6, 10, 71, 52, 8
-    AUTORADIOBUTTON "Auto", IDC_OPT_NLAUTO, 64, 70, 30, 10, WS_GROUP | WS_TABSTOP
-    AUTORADIOBUTTON "CRLF", IDC_OPT_NLCRLF, 96, 70, 30, 10
-    AUTORADIOBUTTON "LF", IDC_OPT_NLLF, 128, 70, 22, 10
+    LTEXT           "Line &endings:", IDC_OPT_EDLABEL6, 10, 71, 52, 8
+    AUTORADIOBUTTON "A&uto", IDC_OPT_NLAUTO, 64, 70, 30, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&CRLF", IDC_OPT_NLCRLF, 96, 70, 30, 10
+    AUTORADIOBUTTON "&LF", IDC_OPT_NLLF, 128, 70, 22, 10
     /* Display */
-    LTEXT           "Font:", IDC_OPT_DSLABEL1, 10, 23, 52, 8
+    LTEXT           "&Font:", IDC_OPT_DSLABEL1, 10, 23, 52, 8
     COMBOBOX        IDC_OPT_FONTFACE, 64, 21, 84, 80, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP | WS_GROUP
     COMBOBOX        IDC_OPT_FONTSIZE, 152, 21, 32, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    AUTOCHECKBOX    "Fixed-width fonts only", IDC_OPT_FIXEDONLY, 64, 37, 110, 10, WS_GROUP | WS_TABSTOP
-    AUTOCHECKBOX    "Hide taskbar in full screen", IDC_OPT_HIDETASKBAR, 10, 53, 140, 10, WS_GROUP | WS_TABSTOP
-    AUTOCHECKBOX    "Text status line in full screen", IDC_OPT_TEXTSTATUS, 10, 66, 140, 10, WS_GROUP | WS_TABSTOP
-    AUTOCHECKBOX    "Reverse video", IDC_OPT_LINEREVERSE, 20, 79, 130, 10, WS_GROUP | WS_TABSTOP
-    AUTOCHECKBOX    "Show full file paths", IDC_OPT_FULLPATHS, 10, 92, 140, 10, WS_GROUP | WS_TABSTOP
+    AUTOCHECKBOX    "Fi&xed-width fonts only", IDC_OPT_FIXEDONLY, 64, 37, 110, 10, WS_GROUP | WS_TABSTOP
+    AUTOCHECKBOX    "&Hide taskbar in full screen", IDC_OPT_HIDETASKBAR, 10, 53, 140, 10, WS_GROUP | WS_TABSTOP
+    AUTOCHECKBOX    "Text status &line in full screen", IDC_OPT_TEXTSTATUS, 10, 66, 140, 10, WS_GROUP | WS_TABSTOP
+    AUTOCHECKBOX    "Re&verse video", IDC_OPT_LINEREVERSE, 20, 79, 130, 10, WS_GROUP | WS_TABSTOP
+    AUTOCHECKBOX    "Sh&ow full file paths", IDC_OPT_FULLPATHS, 10, 92, 140, 10, WS_GROUP | WS_TABSTOP
     /* Quick Note */
-    LTEXT           "Preferred volume:", IDC_OPT_QNLABEL1, 10, 23, 62, 8
+    LTEXT           "&Preferred volume:", IDC_OPT_QNLABEL1, 10, 23, 62, 8
     COMBOBOX        IDC_OPT_QNPLACE, 74, 21, 110, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP
-    LTEXT           "Note path:", IDC_OPT_QNLABEL2, 10, 39, 62, 8
+    LTEXT           "&Note path:", IDC_OPT_QNLABEL2, 10, 39, 62, 8
     EDITTEXT        IDC_OPT_QNPATH, 74, 37, 110, 12, ES_AUTOHSCROLL | WS_GROUP
     LTEXT           "", IDC_OPT_QNFOLDER, 10, 54, 174, 8
     /* Always shown */
     DEFPUSHBUTTON   "OK", IDOK, 194, 4, 46, 13, WS_GROUP
     PUSHBUTTON      "Cancel", IDCANCEL, 194, 19, 46, 13
-    PUSHBUTTON      "Reset All", IDC_OPT_RESET, 194, 34, 46, 13
+    PUSHBUTTON      "Reset &All", IDC_OPT_RESET, 194, 34, 46, 13
     CONTROL         "", IDC_OPT_PAGES, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS | WS_GROUP, 4, 4, 186, 101
 END
 
@@ -115,7 +115,8 @@ BEGIN
 END
 
 /* About Palmweaver, as 2089's About 2048 (device-proven layout): the icon
- * and name (made bold in main.c), the copyright, a line on what it is,
+ * and name (made bold in main.c), the copyright (set in main.c, below the
+ * OK button so it can run wide), a line on what it is,
  * then the version, build, home, credits and licence. */
 IDD_ABOUT DIALOG 0, 0, 210, 98
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
@@ -124,7 +125,7 @@ FONT 8, "Tahoma"
 BEGIN
     ICON            IDI_PALMWEAVER, -1, 6, 6, 21, 20
     LTEXT           "Palmweaver", IDC_ABOUT_TITLE, 34, 5, 110, 12
-    LTEXT           "(C) NFINIT systems 2026", -1, 34, 18, 110, 8
+    LTEXT           "", IDC_ABOUT_COPYRIGHT, 34, 20, 170, 8
     DEFPUSHBUTTON   "OK", IDOK, 154, 6, 50, 14
     LTEXT           "A generalist text editor for Windows CE",
                     -1, 6, 33, 198, 16

@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.76"
+#define PALMWEAVER_VERSION      L"0.4.0.77"
 
 /*
  * Debug menu (timing readout, slice sizes, redraw freeze): development
@@ -145,6 +145,7 @@
 #define IDC_ABOUT_TITLE         1190   /* the name, set in bold */
 #define IDC_ABOUT_VERSION       1191
 #define IDC_ABOUT_BUILD         1192   /* the processor, and "debug tools" */
+#define IDC_ABOUT_COPYRIGHT     1193   /* set in code: the (C) sign as \x00A9 */
 
 /* Merge Quick Notes (mergedlg.c). */
 #define IDC_QM_INTO             1200   /* Merge into: */

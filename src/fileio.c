@@ -96,19 +96,36 @@ int File_SaveSafe(const wchar_t *path, const PwDoc *doc, int encoding,
     return FILE_OK;
 }
 
-const wchar_t *File_ErrorText(int code)
+const wchar_t *File_ErrorText(int code, int saving)
 {
     switch (code) {
-    case FILE_OK:          return L"OK.";
-    case FILE_ERR_OPEN:    return L"The file could not be opened.";
-    case FILE_ERR_TOOBIG:  return L"The file is too large to open on this device (2 MB at most).";
-    case FILE_ERR_NOMEM:   return L"There is not enough memory to open the file.";
-    case FILE_ERR_READ:    return L"The file could not be read.";
-    case FILE_ERR_PATH:    return L"The file name is too long to save safely.";
-    case FILE_ERR_CREATE:  return L"The file could not be saved: a temporary file could not be created there. The original is unchanged.";
-    case FILE_ERR_WRITE:   return L"The file could not be saved (is the storage full?). The original is unchanged.";
-    case FILE_ERR_REPLACE: return L"The file could not be replaced (is it read-only or in use?). The original is unchanged.";
-    case FILE_ERR_RENAME:  return L"The old file was removed but the new one could not be renamed into place. Your text is in the temporary file:";
+    case FILE_ERR_OPEN:    return L"Could not open the file:";
+    case FILE_ERR_TOOBIG:  return L"The file is too large to open:";
+    case FILE_ERR_NOMEM:   return saving ? L"Not enough memory to save the file:"
+                                         : L"Not enough memory to open the file:";
+    case FILE_ERR_READ:    return L"Could not read the file:";
+    case FILE_ERR_PATH:    return L"The file name is too long to save:";
+    case FILE_ERR_CREATE:
+    case FILE_ERR_WRITE:   return L"Could not save the file:";
+    case FILE_ERR_REPLACE: return L"Could not replace the file:";
+    case FILE_ERR_RENAME:  return L"Could not finish saving the file:";
     }
-    return L"Unknown error.";
+    return L"Could not open or save the file:";
+}
+
+const wchar_t *File_ErrorHint(int code)
+{
+    switch (code) {
+    case FILE_ERR_OPEN:    return L"It may be in use, or it may have been moved or deleted.";
+    case FILE_ERR_TOOBIG:  return L"Palmweaver can open files of up to 2 MB.";
+    case FILE_ERR_NOMEM:   return L"Close other programs, and then try again.";
+    case FILE_ERR_PATH:    return L"Choose a shorter name or folder.";
+    case FILE_ERR_CREATE:  return L"A temporary file could not be created in its folder. The volume "
+                                  L"may be full or write-protected. The original file is unchanged.";
+    case FILE_ERR_WRITE:   return L"The volume may be full. The original file is unchanged.";
+    case FILE_ERR_REPLACE: return L"It may be read-only or in use. The original file is unchanged.";
+    case FILE_ERR_RENAME:  return L"The original was removed, but the new copy could not be renamed "
+                                  L"into place. Your text is in:";
+    }
+    return NULL;
 }

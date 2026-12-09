@@ -356,7 +356,7 @@ void Find_ShowReplace(void)
     dlg = CreateDialogParamW(F.inst, MAKEINTRESOURCEW(IDD_REPLACE), F.owner,
                              (DLGPROC)ReplaceProc, 0);
     if (!dlg) {
-        Say(L"Could not open Replace");
+        Say(L"Could not open the Replace dialog box");
         return;
     }
     F.replace = dlg;
@@ -405,7 +405,7 @@ static BOOL CALLBACK GoToProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     switch (msg) {
     case WM_INITDIALOG:
         CenterOnOwner(dlg);
-        wsprintfW(t, L"Line (1-%d):", lines);
+        wsprintfW(t, L"&Line (1-%d):", lines);
         SetWindowTextW(GetDlgItem(dlg, IDC_LINE_LABEL), t);
         View_GetSel(&s, &e);
         wsprintfW(t, L"%d", Doc_LineFromPos(F.doc, e) + 1);

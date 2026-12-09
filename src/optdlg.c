@@ -237,7 +237,7 @@ static void FillPlaces(HWND dlg)
     for (i = 0; i < O.o->nCards && i < OPT_MAX_CARDS; i++) {
         if (O.o->cards[i] && O.o->cards[i][0]) AddPlace(box, O.o->cards[i], i);
     }
-    if (O.o->qnPlace == OPT_QN_MISSING) AddPlace(box, L"Preferred card (not in)", OPT_QN_MISSING);
+    if (O.o->qnPlace == OPT_QN_MISSING) AddPlace(box, L"Preferred card (not inserted)", OPT_QN_MISSING);
     if (SendMessageW(box, CB_GETCURSEL, 0, 0) == CB_ERR) SendMessageW(box, CB_SETCURSEL, 0, 0);
     ShowQnFolder(dlg);
 }
