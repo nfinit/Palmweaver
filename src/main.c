@@ -889,7 +889,11 @@ static void DoNew(void)
     Doc_Replace(&A.doc, 0, Doc_Length(&A.doc), NULL, 0);   /* no allocation */
     Hist_Clear(&A.hist, 1);
     A.path[0] = 0;
-    A.encoding = PW_ENC_UTF16LE;   /* decision 2026-11-27 */
+    /* ANSI, as Pocket Word writes .txt (one byte per character in the
+     * code page; owner's sample, 2026-12-09). UTF-16 (2026-11-27) showed
+     * a box between letters there. The save prompt offers UTF-8 for
+     * characters the code page can't hold. */
+    A.encoding = PW_ENC_ACP;
     A.newline = NewFileNewline();
     ClearMsg();
     View_Reload(0);
@@ -1243,7 +1247,7 @@ static void QuickNoteHere(void)
         Doc_Replace(&A.doc, 0, Doc_Length(&A.doc), NULL, 0);   /* no allocation */
         Hist_Clear(&A.hist, 1);
         Pw_StrCopy(A.path, MAX_PATH, q.path);
-        A.encoding = PW_ENC_UTF16LE;   /* as File > New */
+        A.encoding = PW_ENC_ACP;   /* as File > New */
         A.newline = NewFileNewline();
         TitleChanged();
     }
@@ -3025,7 +3029,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     }
     A.sliceCmd = IDM_DEBUG_SLICE_S;  /* = VIEW_TARGET_WRAP */
     A.freeze = 1;                    /* = the view's default */
-    A.encoding = PW_ENC_UTF16LE;
+    A.encoding = PW_ENC_ACP;   /* as File > New */
     A.newline = NewFileNewline();
     A.lastDirty = -1;
     if (Doc_Init(&A.doc) != PW_OK) return 1;

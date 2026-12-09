@@ -236,7 +236,7 @@ static int Join(const QMergeNote *n, int count, int dest, const wchar_t *target,
         st = LoadNote(&n[k], &mine, &info, bad);
         hasMine = (st == FILE_OK);
     }
-    keep.encoding = PW_ENC_UTF16LE;   /* as a new Quick Note */
+    keep.encoding = PW_ENC_ACP;   /* as a new Quick Note */
     keep.newline = PW_NL_CRLF;
     for (k = 0; k < count && st == FILE_OK; k++) {
         st = LoadNote(&n[k], &part, &info, bad);
