@@ -1474,13 +1474,14 @@ static void ResetSettings(void)
  * marker. 0 (told why, nothing changed) if the card can't take one. */
 static int PreferVolume(const wchar_t *card)
 {
-    wchar_t id[QNOTE_ID_CAP], m[MAX_PATH + 96];
+    wchar_t id[QNOTE_ID_CAP], m[MAX_PATH + 160];
 
     if (card && !Qn_MarkCard(card, id)) {
-        Pw_StrCopy(m, MAX_PATH + 96, L"Quick Note can't use the card \"");
-        Pw_StrAppend(m, MAX_PATH + 96, card);
-        Pw_StrAppend(m, MAX_PATH + 96, L"\". Is it out, full or write-protected?\n\n"
-                                      L"Quick Note's settings were not changed.");
+        Pw_StrCopy(m, MAX_PATH + 160, L"Quick Note cannot use the card \"");
+        Pw_StrAppend(m, MAX_PATH + 160, card);
+        Pw_StrAppend(m, MAX_PATH + 160, L"\". Make sure it is inserted and is not "
+                                       L"full or write-protected.\n\n"
+                                       L"Quick Note settings were not changed.");
         MessageBoxW(A.main, m, APP_NAME, MB_OK | MB_ICONEXCLAMATION);
         return 0;
     }
@@ -1519,7 +1520,8 @@ static void DoMergeNotes(void)
     const wchar_t *card;
 
     if (!A.quickNote && FindQuickNote(A.main)) {
-        MessageBoxW(A.main, L"Close the Quick Note window first, then merge.",
+        MessageBoxW(A.main, L"Quick Notes cannot be merged while the Quick Note "
+                           L"window is open. Close it, and then try again.",
                     APP_NAME, MB_OK | MB_ICONEXCLAMATION);
         return;
     }

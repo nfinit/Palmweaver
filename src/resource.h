@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.74"
+#define PALMWEAVER_VERSION      L"0.4.0.75"
 
 /*
  * Debug menu (timing readout, slice sizes, redraw freeze): development
@@ -149,7 +149,7 @@
 /* Merge Quick Notes (mergedlg.c). */
 #define IDC_QM_INTO             1200   /* Merge into: */
 #define IDC_QM_SUMMARY          1201   /* what it will do */
-#define IDC_QM_PREFER           1202   /* Make it the Preferred volume */
+#define IDC_QM_PREFER           1202   /* Mark as preferred volume */
 
 /* Debug menu (PW_DEBUG_TOOLS builds only). */
 #define IDM_DEBUG_TIMING        501

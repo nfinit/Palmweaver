@@ -8,6 +8,8 @@
  * deleted; a day found in several is joined, saved safely, then the
  * others are deleted. Each day is finished before the next, so an error
  * stops the merge with every earlier day done and that day unchanged.
+ * Text follows the Windows guidelines (1999): whole sentences, no
+ * contractions, the problem, then what may help.
  */
 #include <windows.h>
 #include "pwutil.h"
@@ -25,6 +27,12 @@
 #define QM_FIRST    64                                /* notes room at first; doubles */
 #define QM_TEXT     (3 * MAX_PATH + 160)              /* the summary and the outcome */
 #define APP_NAME    L"Palmweaver"
+#define QM_ERR_COPY 100                               /* beside FILE_ERR_*: a copy failed */
+
+/* How a merge ended. */
+#define QM_CLEAN    0                                 /* every day done */
+#define QM_LEFT     1                                 /* done, some originals still there */
+#define QM_STOPPED  2                                 /* an error stopped it */
 
 typedef struct {
     int vol;                   /* 0: device memory; 1..: cards */
@@ -182,7 +190,8 @@ static int BusyNote(void)
 /* ---- merging --------------------------------------------------------- */
 
 /* Join notes n[0..count) (one day, oldest first) into target. FILE_OK
- * or a FILE_ERR_*; *bad names the file it stopped at. */
+ * or a FILE_ERR_*; bad names the file it stopped at (the folder for a
+ * path too long, the temp file for FILE_ERR_RENAME). */
 static int Join(const QMergeNote *n, int count, int dest, const wchar_t *target,
                 wchar_t *bad)
 {
@@ -203,6 +212,7 @@ static int Join(const QMergeNote *n, int count, int dest, const wchar_t *target,
     for (k = 0; k < count && st == FILE_OK; k++) {
         if (!NotePath(&n[k], path)) {
             st = FILE_ERR_PATH;
+            Pw_StrCopy(bad, MAX_PATH, M.folders[n[k].folder].path);
             break;
         }
         st = File_Load(path, &part, &info);
@@ -228,8 +238,10 @@ static int Join(const QMergeNote *n, int count, int dest, const wchar_t *target,
         if (enc == PW_ENC_ACP && Text_CountUnencodable(&all, PW_ENC_ACP) != 0) {
             enc = PW_ENC_UTF8BOM;   /* a part's characters ANSI can't hold */
         }
-        st = File_SaveSafe(target, &all, enc, keep.newline, NULL, 0);
-        if (st != FILE_OK) Pw_StrCopy(bad, MAX_PATH, target);
+        st = File_SaveSafe(target, &all, enc, keep.newline, path, MAX_PATH);
+        if (st != FILE_OK) Pw_StrCopy(bad, MAX_PATH, st == FILE_ERR_RENAME ? path : target);
+    } else if (st == FILE_ERR_NOMEM) {
+        Pw_StrCopy(bad, MAX_PATH, target);
     }
     Doc_Free(&part);
     Doc_Free(&all);
@@ -249,24 +261,85 @@ static void AddInt(int v)
     Add(n);
 }
 
-/* Merge into volume v; the outcome into g_text. 1 if it finished. */
+/* Why a merge stopped, ahead of the path it stopped at. */
+static const wchar_t *StopText(int st)
+{
+    switch (st) {
+    case FILE_ERR_TOOBIG:
+        return L"Merging stopped because this note is larger than 2 MB:";
+    case FILE_ERR_NOMEM:
+        return L"Merging stopped because there is not enough memory to merge the notes for this day:";
+    case FILE_ERR_PATH:
+        return L"Merging stopped because the path of a note in this folder is too long:";
+    case QM_ERR_COPY:
+        return L"Merging stopped because this note could not be copied:";
+    case FILE_ERR_CREATE:
+    case FILE_ERR_WRITE:
+    case FILE_ERR_REPLACE:
+        return L"Merging stopped because this note could not be saved:";
+    case FILE_ERR_RENAME:
+        return L"Merging stopped because the merged note could not be renamed. Its text is in:";
+    default:   /* FILE_ERR_OPEN, FILE_ERR_READ */
+        return L"Merging stopped because this note could not be read:";
+    }
+}
+
+/* What may help, after the path; NULL for nothing to add. */
+static const wchar_t *StopHint(int st)
+{
+    switch (st) {
+    case FILE_ERR_NOMEM:
+        return L"Close other programs, and then try again.";
+    case QM_ERR_COPY:
+    case FILE_ERR_CREATE:
+    case FILE_ERR_WRITE:
+        return L"The volume may be full or write-protected.";
+    case FILE_ERR_REPLACE:
+        return L"The note may be read-only or in use.";
+    }
+    return NULL;
+}
+
+/* "Moved: ..." and "Merged: ..." lines into g_text (none for a zero). */
+static void AddCounts(int moved, int mergedNotes, int mergedDays)
+{
+    if (moved) {
+        Add(L"Moved: ");
+        AddInt(moved);
+        Add(moved == 1 ? L" note" : L" notes");
+    }
+    if (mergedDays) {
+        if (moved) Add(L"\n");
+        Add(L"Merged: ");
+        AddInt(mergedNotes);
+        Add(L" notes from ");
+        AddInt(mergedDays);
+        Add(mergedDays == 1 ? L" day" : L" days");
+    }
+}
+
+/* Merge into volume v; the outcome into g_text. A QM_* code. */
 static int Merge(HWND dlg, int v)
 {
     static wchar_t target[MAX_PATH], src[MAX_PATH], bad[MAX_PATH];
     const wchar_t *card = v ? M.vols[v] : NULL;
     int dest = M.destOf[v], i, k, end, st = FILE_OK;
-    int moved = 0, joinedDays = 0, joinedNotes = 0, undeleted = 0, days = 0, done = 0;
+    int moved = 0, joinedDays = 0, joinedNotes = 0, undeleted = 0, days = 0;
     HWND say = GetDlgItem(dlg, IDC_QM_SUMMARY);
     QMergeSummary s;
 
     g_text[0] = 0;
     bad[0] = 0;
     QMerge_Summarize(M.notes, M.nNotes, dest, &s);
-    if (dest < 0 || !Qn_MakeFolder(card, M.folders[dest].path)) {
-        Add(L"The notes folder couldn't be made:\n");
-        Add(dest < 0 ? L"(path too long)" : M.folders[dest].path);
-        Add(L"\n\nNothing was changed.");
-        return 0;
+    if (dest < 0) {
+        Add(L"The notes path is too long to use on this volume. No notes were changed.");
+        return QM_STOPPED;
+    }
+    if (!Qn_MakeFolder(card, M.folders[dest].path)) {
+        Add(L"The notes folder could not be created:\n");
+        Add(M.folders[dest].path);
+        Add(L"\n\nThe volume may be full or write-protected. No notes were changed.");
+        return QM_STOPPED;
     }
     for (i = 0; i < M.nNotes; i = end) {
         end = QMerge_DayEnd(M.notes, M.nNotes, i);
@@ -274,25 +347,28 @@ static int Merge(HWND dlg, int v)
         days++;
         if ((days & 7) == 1) {   /* now and then: the screen is slow */
             g_text[0] = 0;
-            Add(L"Merging... day ");
+            Add(L"Merging day ");
             AddInt(days);
             Add(L" of ");
             AddInt(s.moves + s.joins);
+            Add(L"...");
             SetWindowTextW(say, g_text);
             UpdateWindow(say);
         }
         if (QNote_FileName(M.folders[dest].path, M.notes[i].year, M.notes[i].month,
                            M.notes[i].day, target, MAX_PATH) != PW_OK) {
             st = FILE_ERR_PATH;
+            Pw_StrCopy(bad, MAX_PATH, M.folders[dest].path);
             break;
         }
         if (end - i == 1) {   /* one note: copied, then the original goes */
             if (!NotePath(&M.notes[i], src)) {
                 st = FILE_ERR_PATH;
+                Pw_StrCopy(bad, MAX_PATH, M.folders[M.notes[i].folder].path);
                 break;
             }
             if (!CopyFileW(src, target, TRUE)) {   /* never over a file */
-                st = FILE_ERR_CREATE;
+                st = QM_ERR_COPY;
                 Pw_StrCopy(bad, MAX_PATH, src);
                 break;
             }
@@ -309,34 +385,32 @@ static int Merge(HWND dlg, int v)
             joinedNotes += end - i;
         }
     }
-    done = (st == FILE_OK);
-
     g_text[0] = 0;
-    Add(done ? L"Merged into " : L"Partly merged into ");
-    Add(M.folders[dest].path);
-    Add(L":\n");
-    AddInt(moved);
-    Add(moved == 1 ? L" note moved, " : L" notes moved, ");
-    AddInt(joinedDays);
-    Add(joinedDays == 1 ? L" day joined (" : L" days joined (");
-    AddInt(joinedNotes);
-    Add(L" notes).");
-    if (undeleted) {
-        Add(L"\n\n");
-        AddInt(undeleted);
-        Add(undeleted == 1 ? L" original couldn't be deleted; it is still there."
-                           : L" originals couldn't be deleted; they are still there.");
+    if (moved == 0 && joinedDays == 0) {
+        Add(L"No notes were moved or merged.");
+    } else {
+        AddCounts(moved, joinedNotes, joinedDays);
     }
-    if (!done) {
-        Add(L"\n\nStopped: ");
-        Add(File_ErrorText(st));
+    if (undeleted) {
+        Add(L"\n");
+        AddInt(undeleted);
+        Add(undeleted == 1 ? L" original was copied but could not be deleted."
+                           : L" originals were copied but could not be deleted.");
+    }
+    if (st != FILE_OK) {
+        Add(L"\n\n");
+        Add(StopText(st));
         if (bad[0]) {
             Add(L"\n");
             Add(bad);
         }
-        Add(L"\nThat day's notes are unchanged.");
+        if (StopHint(st)) {
+            Add(L"\n");
+            Add(StopHint(st));
+        }
+        return QM_STOPPED;
     }
-    return done;
+    return undeleted ? QM_LEFT : QM_CLEAN;
 }
 
 /* ---- the dialog ------------------------------------------------------ */
@@ -377,22 +451,29 @@ static void ShowPlan(HWND dlg)
         if (i < M.nNotes) folders++;
     }
     g_text[0] = 0;
-    Add(L"Found ");
+    Add(L"Found: ");
     AddInt(s.notes);
     Add(s.notes == 1 ? L" note in " : L" notes in ");
     AddInt(folders);
-    Add(folders == 1 ? L" folder.\r\n" : L" folders.\r\n");
-    Add(L"Into ");
-    Add(dest >= 0 ? M.folders[dest].path : L"(path too long)");
-    Add(L":\r\n");
-    AddInt(s.moves);
-    Add(L" to move, ");
-    AddInt(s.joins);
-    Add(s.joins == 1 ? L" day to join (" : L" days to join (");
-    AddInt(s.joined);
-    Add(L" notes), ");
-    AddInt(s.inPlace);
-    Add(L" there already.");
+    Add(folders == 1 ? L" folder" : L" folders");
+    if (dest < 0) {
+        Add(L"\r\nThe notes path is too long to use on this volume.");
+    } else if (s.moves + s.joins == 0) {
+        Add(L"\r\nThere are no notes to move or merge.");
+    } else {
+        if (s.moves) {
+            Add(L"\r\nTo move: ");
+            AddInt(s.moves);
+            Add(s.moves == 1 ? L" note" : L" notes");
+        }
+        if (s.joins) {
+            Add(L"\r\nTo merge: ");
+            AddInt(s.joined);
+            Add(L" notes from ");
+            AddInt(s.joins);
+            Add(s.joins == 1 ? L" day" : L" days");
+        }
+    }
     SetDlgItemTextW(dlg, IDC_QM_SUMMARY, g_text);
 
     work = dest >= 0 && s.moves + s.joins > 0;
@@ -407,7 +488,7 @@ static BOOL CALLBACK MergeProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     HWND box;
     HCURSOR was;
-    int v, done;
+    int v, how;
 
     (void)lp;
     switch (msg) {
@@ -434,11 +515,12 @@ static BOOL CALLBACK MergeProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             EnableWindow(GetDlgItem(dlg, IDOK), FALSE);
             EnableWindow(GetDlgItem(dlg, IDCANCEL), FALSE);
             was = SetCursor(LoadCursor(NULL, IDC_WAIT));
-            done = Merge(dlg, v);
+            how = Merge(dlg, v);
             SetCursor(was);
-            if (!done) M.a->prefer = 0;   /* the user decides again, knowing */
+            if (how == QM_STOPPED) M.a->prefer = 0;   /* the user decides again, knowing */
             MessageBoxW(dlg, g_text, L"Merge Quick Notes",
-                        MB_OK | (done ? MB_ICONINFORMATION : MB_ICONEXCLAMATION));
+                        MB_OK | (how == QM_CLEAN ? MB_ICONINFORMATION :
+                                 how == QM_LEFT  ? MB_ICONEXCLAMATION : MB_ICONERROR));
             EndDialog(dlg, 1);
             return TRUE;
         case IDCANCEL:
@@ -461,19 +543,20 @@ int Merge_Show(HWND owner, HINSTANCE inst, MergeArgs *a)
     a->prefer = 0;
     a->card[0] = 0;
     if (!Scan()) {
-        MessageBoxW(owner, L"Not enough memory to list the notes.", APP_NAME,
+        MessageBoxW(owner, L"There is not enough memory to list the notes. "
+                           L"Close other programs, and then try again.", APP_NAME,
                     MB_OK | MB_ICONERROR);
     } else if (M.nNotes == 0) {
-        MessageBoxW(owner, L"No Quick Notes were found.", APP_NAME, MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(owner, L"There are no Quick Notes to merge.", APP_NAME, MB_OK | MB_ICONINFORMATION);
     } else if (BusyNote()) {
-        MessageBoxW(owner, L"A note is open in this window. Open another file or start "
-                           L"a new one (File > New), then merge.",
+        MessageBoxW(owner, L"A Quick Note is open in this window. Open another file or "
+                           L"create a new one, and then try again.",
                     APP_NAME, MB_OK | MB_ICONEXCLAMATION);
     } else {
         r = (int)DialogBoxParamW(inst, MAKEINTRESOURCEW(IDD_QNMERGE), owner,
                                  (DLGPROC)MergeProc, 0);
         if (r < 0) {
-            MessageBoxW(owner, L"The Merge Quick Notes window couldn't be opened.", APP_NAME,
+            MessageBoxW(owner, L"The Merge Quick Notes dialog box could not be opened.", APP_NAME,
                         MB_OK | MB_ICONERROR);
             r = 0;
         }
