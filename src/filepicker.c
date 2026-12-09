@@ -829,6 +829,23 @@ static void OnOK(void)
 **============================================================================*/
 
 static wchar_t g_newFolderName[MAX_PATH];
+static WNDPROC g_pfnNfEditProc = NULL;
+
+/* The name box takes Enter and Esc itself: with no buttons in the dialog,
+ * CE's dialog manager sends no IDOK or IDCANCEL for them (owner, x86em,
+ * 0.4.0.97). DLGC_WANTALLKEYS has the keys come here either way. */
+static LRESULT CALLBACK NfEditProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    if (msg == WM_GETDLGCODE)
+        return CallWindowProc(g_pfnNfEditProc, hwnd, msg, wParam, lParam) | DLGC_WANTALLKEYS;
+    if (msg == WM_KEYDOWN && (wParam == VK_RETURN || wParam == VK_ESCAPE)) {
+        PostMessageW(GetParent(hwnd), WM_COMMAND, wParam == VK_RETURN ? IDOK : IDCANCEL, 0);
+        return 0;
+    }
+    if (msg == WM_CHAR && (wParam == L'\r' || wParam == 27 || wParam == L'\t'))
+        return 0;   /* no beep, no tab character */
+    return CallWindowProc(g_pfnNfEditProc, hwnd, msg, wParam, lParam);
+}
 
 /* OK (title bar or Enter) takes the name; the X or Esc cancels. */
 static BOOL CALLBACK NewFolderProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -838,6 +855,8 @@ static BOOL CALLBACK NewFolderProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lPa
     case WM_INITDIALOG:
         CentreOn(dlg, g_hwndPicker);
         SendDlgItemMessageW(dlg, IDC_NF_NAME, EM_LIMITTEXT, MAX_PATH - 1, 0);
+        g_pfnNfEditProc = (WNDPROC)SetWindowLong(GetDlgItem(dlg, IDC_NF_NAME),
+                                                 GWL_WNDPROC, (LONG)NfEditProc);
         return TRUE;   /* focus to the name box */
     case WM_COMMAND:
         if (LOWORD(wParam) == IDOK) {
