@@ -1506,8 +1506,8 @@ static void SetNotesPlace(const PwOptions *o, int placeChanged)
         SaveSetting(A.qnPath);
     }
     if (QNote_Folder(card, A.qnPath, folder, MAX_PATH) != PW_OK) return;
-    SetPathMsg(o->qnPlace == OPT_QN_MISSING ? L"Quick Note, until the card is back: "
-                                            : L"Quick Note: notes go to ", folder, L"");
+    SetPathMsg(L"Quick Note: ", folder,
+               o->qnPlace == OPT_QN_MISSING ? L" (card not inserted)" : L"");
 }
 
 /*
@@ -1535,7 +1535,7 @@ static void DoMergeNotes(void)
     if (Merge_Show(A.main, g_hInst, &a) && a.prefer) {
         card = a.card[0] ? a.card : NULL;
         if (PreferVolume(card) && QNote_Folder(card, A.qnPath, folder, MAX_PATH) == PW_OK) {
-            SetPathMsg(L"Quick Note: notes go to ", folder, L"");
+            SetPathMsg(L"Quick Note: ", folder, L"");
         }
     }
     View_Focus();

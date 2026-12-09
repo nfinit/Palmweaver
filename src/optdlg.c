@@ -210,7 +210,7 @@ static void ShowQnFolder(HWND dlg)
         card = name;
     }
     if (TypedPath(dlg, path)) QNote_Folder(card, path, folder, MAX_PATH);   /* "" if too long */
-    Pw_StrCopy(t, QN_TEXT_CHARS, place == OPT_QN_MISSING ? L"Until it is back: " : L"Folder: ");
+    Pw_StrCopy(t, QN_TEXT_CHARS, L"Folder: ");   /* the list says when the card isn't in */
     Pw_StrAppend(t, QN_TEXT_CHARS, folder[0] ? folder : L"(not a usable path)");
     SetWindowTextW(GetDlgItem(dlg, IDC_OPT_QNFOLDER), t);
 }
