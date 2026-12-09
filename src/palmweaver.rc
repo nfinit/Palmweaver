@@ -6,7 +6,9 @@
  * points, resource.h; 8 until 0.4.0.87, as 2089's CE port). Where the only
  * buttons would be OK and Cancel, OK goes in the title bar beside the X
  * (WS_EX_CAPTIONOKBTN), which also cancels, as CE's own dialogs do; Enter
- * still sends IDOK (the default) and Esc IDCANCEL. 0.3 built these windows by hand, believing
+ * still sends IDOK (the default) and Esc IDCANCEL. No dialog has a Cancel
+ * button: on CE the X is Close and Cancel (owner, 0.4.0.88). Dialogs with
+ * an action (Find, Go, Merge, Replace's) keep it in the body. 0.3 built these windows by hand, believing
  * the CE resource compiler couldn't take #include (V03_LESSONS 1.8).
  */
 
@@ -25,7 +27,6 @@ BEGIN
     EDITTEXT        IDC_FIND_TEXT, 46, 4, 116, 12, ES_AUTOHSCROLL
     AUTOCHECKBOX    "Match &case", IDC_MATCHCASE, 46, 21, 70, 10
     DEFPUSHBUTTON   "&Find", IDOK, 168, 4, 46, 13
-    PUSHBUTTON      "Cancel", IDCANCEL, 168, 19, 46, 13
 END
 
 /* Replace: stays open (modeless) while you step through the matches. */
@@ -53,7 +54,6 @@ BEGIN
     LTEXT           "&Line:", IDC_LINE_LABEL, 4, 6, 88, 8
     EDITTEXT        IDC_LINE, 4, 18, 88, 12, ES_NUMBER | ES_AUTOHSCROLL
     DEFPUSHBUTTON   "&Go", IDOK, 98, 4, 48, 13
-    PUSHBUTTON      "Cancel", IDCANCEL, 98, 19, 48, 13
 END
 
 /* Options: settings without a menu item, on three pages (0.3 had tabs
@@ -114,7 +114,6 @@ BEGIN
     AUTOCHECKBOX    "&Mark as preferred volume", IDC_QM_PREFER, 52, 22, 110, 10, WS_GROUP | WS_TABSTOP
     LTEXT           "", IDC_QM_SUMMARY, 6, 38, 156, 32
     DEFPUSHBUTTON   "Merge", IDOK, 168, 6, 46, 13, WS_GROUP
-    PUSHBUTTON      "Cancel", IDCANCEL, 168, 21, 46, 13
 END
 
 /* About Palmweaver, as 2089's About 2048 (device-proven layout): the icon

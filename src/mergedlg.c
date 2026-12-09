@@ -546,7 +546,6 @@ static BOOL CALLBACK MergeProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                           SendMessageW(GetDlgItem(dlg, IDC_QM_PREFER), BM_GETCHECK, 0, 0) == BST_CHECKED;
             Pw_StrCopy(M.a->card, MAX_PATH, M.vols[v]);
             EnableWindow(GetDlgItem(dlg, IDOK), FALSE);
-            EnableWindow(GetDlgItem(dlg, IDCANCEL), FALSE);
             was = SetCursor(LoadCursor(NULL, IDC_WAIT));
             how = Merge(dlg, v);
             SetCursor(was);
