@@ -65,6 +65,7 @@
 #define FIT_CHARS      (MAX_PATH + 4)  /* a path shortened by Pw_FitPath */
 #define PWM_CHECKFRONT (WM_USER + 1)   /* full screen: who is in front now? */
 #define PWM_RELAYOUT   (WM_USER + 2)   /* Layout() once the current message is done */
+#define PWM_PROBLEM    (WM_USER + 3)   /* a view problem's message box, after the edit */
 /* Quick Note windows find each other with these (sent between processes,
  * to windows of APP_CLASS only). Not 0.3's numbers (WM_APP + 0x46/0x47),
  * so a 0.3 window never answers. */
@@ -152,6 +153,7 @@ static struct {
     int msgSelStart;          /* selection when it was shown: moving it */
     int msgSelEnd;            /*   clears the message */
     int lastDirty;            /* -1 = title not set yet */
+    int problems;             /* PROBLEM_* bits posted, box not shown yet */
     wchar_t statusCache[3][64];
 } A;
 
@@ -217,7 +219,8 @@ static wchar_t *g_recent[PW_RECENT_MAX] = {
 };
 
 static const wchar_t g_filter[] =
-    L"Text (*.txt)\0*.txt\0Markdown (*.md)\0*.md\0HTML (*.htm)\0*.htm\0All Files (*.*)\0*.*\0";
+    L"Text Documents (*.txt)\0*.txt\0Markdown Documents (*.md)\0*.md\0"
+    L"HTML Documents (*.htm)\0*.htm\0All Files (*.*)\0*.*\0";
 
 /* ---- forward declarations ------------------------------------------ */
 
@@ -417,14 +420,42 @@ static void OnCaretMoved(void)
     UpdateStatus();
 }
 
+/* "Not enough memory to <what>. Save your work, ..." in a box: an action
+ * that did not happen is worth more than the status bar (it may be
+ * hidden). */
+static void NoMemory(const wchar_t *what)
+{
+    wchar_t m[160];
+
+    Pw_StrCopy(m, 160, L"Not enough memory to ");
+    Pw_StrAppend(m, 160, what);
+    Pw_StrAppend(m, 160, L". Save your work, close other programs, and then try again.");
+    MessageBoxW(A.main, m, APP_NAME, MB_OK | MB_ICONERROR);
+}
+
+#define PROBLEM_HISTDROP 1
+#define PROBLEM_NOMEM    2
+
+/* The view reports these mid-edit, inside the EDIT control's handling:
+ * the box waits for PWM_PROBLEM, and one box per kind however many come. */
 static void OnProblem(int what)
 {
-    if (what == VIEW_PROBLEM_HISTDROP) {
-        SetMsg(L"Undo history cleared (edit too large to undo)");
-    } else {
-        MessageBoxW(A.main, L"Not enough memory to complete this edit. Save your work, "
-                            L"close other programs, and then try again.",
-                    APP_NAME, MB_OK | MB_ICONERROR);
+    int bit = (what == VIEW_PROBLEM_HISTDROP) ? PROBLEM_HISTDROP : PROBLEM_NOMEM;
+
+    if (A.problems & bit) return;
+    A.problems |= bit;
+    PostMessageW(A.main, PWM_PROBLEM, 0, 0);
+}
+
+static void ShowProblems(void)
+{
+    int p = A.problems;
+
+    A.problems = 0;
+    if (p & PROBLEM_NOMEM) NoMemory(L"complete this edit");
+    if (p & PROBLEM_HISTDROP) {
+        MessageBoxW(A.main, L"The undo history was cleared because this edit is too large to undo.",
+                    APP_NAME, MB_OK | MB_ICONEXCLAMATION);
     }
 }
 
@@ -896,7 +927,8 @@ static int OpenPath(const wchar_t *path)
     /* "Opened: \path (1.4 s)"; with something to warn about, the warning
      * takes the path's place: "Opened (1.4 s): mixed line endings (saves
      * as CRLF)", "...: LF line endings (saves as CRLF)", "...: some bytes
-     * are not valid text", or endings then " and invalid bytes". */
+     * are not valid text", or "...: mixed line endings and invalid bytes
+     * (saves as CRLF)". */
     Took(GetTickCount() - t0, took);
     if (!info.mixed && !converted && !info.badBytes && !A.timing) {
         SetPathMsg(L"Opened: ", path, took);
@@ -907,10 +939,11 @@ static int OpenPath(const wchar_t *path)
     if (info.mixed || converted) {
         Pw_StrAppend(m, MSG_CHARS, L": ");
         Pw_StrAppend(m, MSG_CHARS, info.mixed ? L"mixed" : NewlineName(info.newline));
-        Pw_StrAppend(m, MSG_CHARS, L" line endings (saves as ");
+        Pw_StrAppend(m, MSG_CHARS, L" line endings");
+        if (info.badBytes) Pw_StrAppend(m, MSG_CHARS, L" and invalid bytes");
+        Pw_StrAppend(m, MSG_CHARS, L" (saves as ");
         Pw_StrAppend(m, MSG_CHARS, NewlineName(A.newline));
         Pw_StrAppend(m, MSG_CHARS, L")");
-        if (info.badBytes) Pw_StrAppend(m, MSG_CHARS, L" and invalid bytes");
     } else if (info.badBytes) {
         Pw_StrAppend(m, MSG_CHARS, L": some bytes are not valid text");
     }
@@ -1134,7 +1167,7 @@ static void QuickNoteSaid(const QnPlace *q)
     if (q->result == QNOTE_MISSING) why = L" (card not inserted)";
     else if (q->result == QNOTE_UNSURE) why = L" (several cards have notes)";
     else if (q->result == QNOTE_ADOPT) {
-        why = q->adoptId[0] ? L" (card remembered)" : L" (card not marked)";
+        why = q->adoptId[0] ? L" (card chosen automatically)" : L" (card chosen for now)";
     }
     SetPathMsg(L"Quick Note: ", q->path, why);
 }
@@ -1155,7 +1188,7 @@ static void QuickNoteHere(void)
 
     LoadQnSettings();
     if (!Qn_Locate(A.qnCard, A.qnPath, &q)) {
-        Pw_StrCopy(m, MAX_PATH + 96, L"Could not create Quick Note folder at:\n");
+        Pw_StrCopy(m, MAX_PATH + 96, L"Could not create the Quick Note folder:\n");
         Pw_StrAppend(m, MAX_PATH + 96, q.folder);
         Pw_StrAppend(m, MAX_PATH + 96, L"\n\nThe volume may be full or write-protected.");
         MessageBoxW(A.main, m, APP_NAME, MB_OK | MB_ICONERROR);
@@ -1241,7 +1274,7 @@ static int ApplyEdit(int start, int end, const wchar_t *text, int len,
 {
     View_DocWillChange();
     if (Hist_Edit(&A.hist, &A.doc, start, end, text, len, HIST_OTHER, selS, selE) != PW_OK) {
-        SetMsg(L"Not enough memory to complete this edit");
+        NoMemory(L"complete this edit");
         return 0;
     }
     View_DocChanged(caret, caret);
@@ -1350,9 +1383,9 @@ static void DoReflow(void)
         m = Edit_Reflow(text, n, A.colLimit, out, n + 1);
     }
     if (m < 0) {
-        SetMsg(L"Not enough memory to reflow");
+        NoMemory(L"reflow");
     } else if (m == n && SameText(text, out, n)) {
-        SetMsg(L"Already flowed");
+        SetMsg(L"Already reflowed");
     } else {
         ApplyEdit(rs, re, out, m, s, e, rs + m);
     }
@@ -1589,7 +1622,7 @@ static void DoOptions(void)
     if (o.tabSize != A.tabSize) {
         A.tabSize = o.tabSize;
         SaveSetting(&A.tabSize);
-        if (!View_SetTabWidth(A.tabSize)) SetMsg(L"Not enough memory to change the tab width");
+        if (!View_SetTabWidth(A.tabSize)) NoMemory(L"change the tab width");
     }
     if (o.colLimit != A.colLimit) {
         A.colLimit = o.colLimit;
@@ -1674,6 +1707,12 @@ static void FileError(int st, int saving, const wchar_t *path, const wchar_t *te
         Pw_StrAppend(m, 2 * MAX_PATH + 320, L"\n\n");
         Pw_StrAppend(m, 2 * MAX_PATH + 320, hint);
     }
+    /* Only over a file that is there: after Save As to a new name there
+     * is no original to speak of. */
+    if (saving && (st == FILE_ERR_CREATE || st == FILE_ERR_WRITE || st == FILE_ERR_REPLACE) &&
+        GetFileAttributesW(path) != 0xFFFFFFFF) {
+        Pw_StrAppend(m, 2 * MAX_PATH + 320, L" The original file is unchanged.");
+    }
     if (st == FILE_ERR_RENAME && temp && temp[0]) {
         Pw_StrAppend(m, 2 * MAX_PATH + 320, L"\n");
         Pw_StrAppend(m, 2 * MAX_PATH + 320, temp);
@@ -1682,7 +1721,7 @@ static void FileError(int st, int saving, const wchar_t *path, const wchar_t *te
 }
 
 /* Save to path in the current encoding (asking first if ANSI would lose
- * characters: UTF-8 instead, or confirm the '?'s). 1 on success. */
+ * characters: UTF-8 instead, or '?'s). 1 on success. */
 static int SaveTo(const wchar_t *path)
 {
     wchar_t temp[MAX_PATH], took[TOOK_CHARS];
@@ -1691,18 +1730,13 @@ static int SaveTo(const wchar_t *path)
 
     if (enc == PW_ENC_ACP) {
         if (Text_CountUnencodable(&A.doc, PW_ENC_ACP) != 0) {
+            /* One box per condition (WUX 99 p. 244): No's effect is in it. */
             r = MessageBoxW(A.main, L"Some characters in this file cannot be saved with "
-                                    L"ANSI encoding. Save as UTF-8 instead?",
+                                    L"ANSI encoding. Save as UTF-8 instead?\n\n"
+                                    L"(No will save them as question marks)",
                             APP_NAME, MB_YESNOCANCEL | MB_ICONEXCLAMATION);
             if (r == IDCANCEL) return 0;
-            if (r == IDYES) {
-                enc = PW_ENC_UTF8BOM;
-            } else if (MessageBoxW(A.main, L"Non-ANSI characters in this file will be saved "
-                                           L"as question marks. Continue?",
-                                   APP_NAME, MB_YESNO | MB_ICONEXCLAMATION | MB_DEFBUTTON2)
-                       != IDYES) {
-                return 0;
-            }
+            if (r == IDYES) enc = PW_ENC_UTF8BOM;
         }
     }
 
@@ -1818,8 +1852,8 @@ static HMENU BuildMenu(void)
     AppendMenuW(view, MF_STRING, IDM_VIEW_WORDWRAP, L"&Word Wrap\tAlt+W");
     AppendMenuW(view, MF_STRING, IDM_VIEW_LINENUMS, L"&Line Numbers\tAlt+L");
     AppendMenuW(view, MF_STRING, IDM_VIEW_GUIDE, L"&Column Indicator\tAlt+C");
-    AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"&Status Bar\tAlt+B");
-    AppendMenuW(view, MF_STRING, IDM_VIEW_SCROLLBARS, L"Scroll &Bars\tAlt+S");
+    AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"Status &Bar\tAlt+B");
+    AppendMenuW(view, MF_STRING, IDM_VIEW_SCROLLBARS, L"&Scroll Bars\tAlt+S");
     AppendMenuW(view, MF_SEPARATOR, 0, NULL);   /* then how it looks (0.3's groups) */
     if (A.colorScreen) {   /* 0.3: themes on colour screens only */
         AppendMenuW(theme, MF_STRING, IDM_VIEW_THEME0, L"&Default");
@@ -1845,9 +1879,9 @@ static HMENU BuildMenu(void)
     AppendMenuW(debug, MF_STRING, IDM_DEBUG_TIMING, L"Show &Timing");
     AppendMenuW(debug, MF_STRING, IDM_DEBUG_FREEZE, L"&Freeze Redraw While Loading");
     AppendMenuW(debug, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_L, L"Slice Size &Large (16K)");
-    AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_M, L"Slice Size &Medium (8K)");
-    AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_S, L"Slice Size &Small (4K)");
+    AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_L, L"Slice Size &Large (16 KB)");
+    AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_M, L"Slice Size &Medium (8 KB)");
+    AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_S, L"Slice Size &Small (4 KB)");
     AppendMenuW(debug, MF_SEPARATOR, 0, NULL);
     AppendMenuW(debug, MF_STRING, IDM_DEBUG_VOLUMES, L"List &Volumes");
     AppendMenuW(debug, MF_STRING, IDM_DEBUG_GEOMETRY, L"Window &Geometry");
@@ -2437,7 +2471,7 @@ static void ListVolumes(void)
               dirs, dirs == 1 ? L"" : L"s", cards, cards == 1 ? L"" : L"s",
               files, files == 1 ? L"" : L"s");
     Pw_StrAppend(text, VOL_TEXT_CHARS, num);
-    MessageBoxW(A.main, text, L"Volumes", MB_OK);
+    MessageBoxW(A.main, text, L"Volumes", MB_OK | MB_ICONINFORMATION);
 }
 #endif
 
@@ -2563,7 +2597,7 @@ static void ShowGeometry(void)
     wsprintfW(t, L"\nfull %d, sized %d, taskbar hidden %d, line option %d, up %d, hint %d, shown %d",
               A.fullscreen, A.fsSized, A.taskbarHidden, A.textStatus, A.fsStatus, A.fsHint, LineShown());
     Pw_StrAppend(text, VOL_TEXT_CHARS, t);
-    MessageBoxW(A.main, text, L"Window Geometry", MB_OK);
+    MessageBoxW(A.main, text, L"Window Geometry", MB_OK | MB_ICONINFORMATION);
 }
 #endif
 
@@ -2674,7 +2708,7 @@ static void Command(int id)
             A.scrollbars = !A.scrollbars;
             SaveSetting(&A.scrollbars);
         } else {
-            SetMsg(L"Not enough memory to change the scrollbars");
+            NoMemory(L"change the scroll bars");
         }
         break;
     case IDM_VIEW_FULLSCREEN:
@@ -2689,7 +2723,7 @@ static void Command(int id)
         A.timing = !A.timing;
         View_SetTiming(A.timing);
         Layout();   /* the readout gets a wider status part */
-        SetMsg(A.timing ? L"Timing on: slow or editing actions report their ms here"
+        SetMsg(A.timing ? L"Timing on (times shown here)"
                         : L"Timing off");
         break;
 
@@ -2802,6 +2836,10 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case PWM_RELAYOUT:
         Layout();
+        return 0;
+
+    case PWM_PROBLEM:
+        if (A.problems) ShowProblems();
         return 0;
 
     case WM_PAINT: {   /* only the status line is ours to draw */

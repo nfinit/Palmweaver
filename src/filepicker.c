@@ -128,7 +128,8 @@ static void ShowPathTooLong(void)
 }
 
 /* "<path> already exists. Do you want to replace it?" as Windows asks,
- * titled as the picker is (Save As). 1 to go ahead. */
+ * titled as the picker is (Save As); No is the default (owner). 1 to go
+ * ahead. */
 static int ConfirmReplace(HWND owner, const wchar_t *path)
 {
     wchar_t m[MAX_PATH + 48], title[64];
@@ -136,7 +137,7 @@ static int ConfirmReplace(HWND owner, const wchar_t *path)
     if (!GetWindowTextW(g_hwndPicker, title, 64)) Pw_StrCopy(title, 64, L"Save As");
     Pw_StrCopy(m, MAX_PATH + 48, path);
     Pw_StrAppend(m, MAX_PATH + 48, L" already exists.\nDo you want to replace it?");
-    return MessageBoxW(owner, m, title, MB_YESNO | MB_ICONEXCLAMATION) == IDYES;
+    return MessageBoxW(owner, m, title, MB_YESNO | MB_ICONEXCLAMATION | MB_DEFBUTTON2) == IDYES;
 }
 
 /*============================================================================
@@ -657,9 +658,10 @@ static void OnNewFolder(void)
     if (CreateDirectoryW(path, NULL)) {
         PopulateFileList();
     } else {
-        MessageBoxW(g_hwndPicker, L"The folder could not be created. A file or folder "
+        MessageBoxW(g_hwndPicker, L"Could not create the folder. A file or folder "
                                   L"with that name may already exist, or the volume "
-                                  L"may be full.", L"New Folder", MB_OK | MB_ICONERROR);
+                                  L"may be full or write-protected.", L"New Folder",
+                    MB_OK | MB_ICONERROR);
     }
 }
 
@@ -1079,7 +1081,7 @@ int FilePicker(HWND hwndOwner, wchar_t *filePath, int maxPath,
     g_pfnComboProc = (WNDPROC)SetWindowLong(g_hwndFilter, GWL_WNDPROC, (LONG)PickerComboProc);
 
     /* Buttons */
-    g_hwndNewFolder = CreateWindowW(L"BUTTON", L"New Folder",
+    g_hwndNewFolder = CreateWindowW(L"BUTTON", L"New Folder...",
         WS_CHILD | (saveMode ? WS_VISIBLE : 0),
         10, 140, 75, 22, g_hwndPicker, (HMENU)IDC_NEWFOLDER, g_hInst, NULL);
     g_hwndOK = CreateWindowW(L"BUTTON", saveMode ? L"Save" : L"Open",

@@ -43,6 +43,15 @@ static void Say(const wchar_t *text)
     if (F.message) F.message(text);
 }
 
+/* A replace that did not happen: a box, not the status bar (it may be
+ * hidden). Nothing was changed. */
+static void NoMemoryToReplace(void)
+{
+    MessageBoxW(F.replace ? F.replace : F.owner,
+                L"Not enough memory to replace. Save your work, close other programs, "
+                L"and then try again.", L"Replace", MB_OK | MB_ICONERROR);
+}
+
 /* Long searches block for a moment on the SH3: say so first. */
 static void Busy(const wchar_t *text)
 {
@@ -175,7 +184,7 @@ static void ReplaceOne(void)
     }
     View_DocWillChange();
     if (Hist_Edit(F.hist, F.doc, s, e, F.repl, m, HIST_OTHER, s, e) != PW_OK) {
-        Say(L"Not enough memory to replace");   /* nothing was changed */
+        NoMemoryToReplace();
         return;
     }
     View_DocChanged(s + m, s + m);
@@ -203,17 +212,17 @@ static void ReplaceAll(void)
         View_DocChanged(s, s);
     }
     if (st == PW_ENOMEM) {
-        Say(L"Not enough memory to replace");
+        NoMemoryToReplace();
         return;
     }
     if (count == 0) {
-        SayWithText(L"No matches for");
+        SayWithText(L"Not found:");
         return;
     }
     wsprintfW(m, count == 1 ? L"Replaced 1 match" : L"Replaced %d matches", count);
-    /* Too big for the undo budget: made, but history was dropped. Say it
-     * here, or this message would hide the view's warning. */
-    if (!Hist_CanUndo(F.hist)) Pw_StrAppend(m, MSG_LEN, L" (too big to undo)");
+    /* Too big for the undo budget: made, but history was dropped. The
+     * view's box says so too; this keeps it in the status bar's record. */
+    if (!Hist_CanUndo(F.hist)) Pw_StrAppend(m, MSG_LEN, L" (too large to undo)");
     Say(m);
 }
 

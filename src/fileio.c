@@ -117,13 +117,12 @@ const wchar_t *File_ErrorHint(int code)
 {
     switch (code) {
     case FILE_ERR_OPEN:    return L"It may be in use, or it may have been moved or deleted.";
-    case FILE_ERR_TOOBIG:  return L"Palmweaver can open files of up to 2 MB.";
+    case FILE_ERR_TOOBIG:  return L"Palmweaver can open files up to 2 MB.";
     case FILE_ERR_NOMEM:   return L"Close other programs, and then try again.";
     case FILE_ERR_PATH:    return L"Choose a shorter name or folder.";
-    case FILE_ERR_CREATE:  return L"A temporary file could not be created in its folder. The volume "
-                                  L"may be full or write-protected. The original file is unchanged.";
-    case FILE_ERR_WRITE:   return L"The volume may be full. The original file is unchanged.";
-    case FILE_ERR_REPLACE: return L"It may be read-only or in use. The original file is unchanged.";
+    case FILE_ERR_CREATE:  return L"The volume may be full or write-protected.";
+    case FILE_ERR_WRITE:   return L"The volume may be full.";
+    case FILE_ERR_REPLACE: return L"It may be read-only or in use.";
     case FILE_ERR_RENAME:  return L"The original was removed, but the new copy could not be renamed "
                                   L"into place. Your text is in:";
     }

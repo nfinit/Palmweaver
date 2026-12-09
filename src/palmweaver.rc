@@ -21,7 +21,7 @@ BEGIN
     LTEXT           "Fi&nd what:", -1, 4, 6, 40, 8
     EDITTEXT        IDC_FIND_TEXT, 46, 4, 116, 12, ES_AUTOHSCROLL
     AUTOCHECKBOX    "Match &case", IDC_MATCHCASE, 46, 21, 70, 10
-    DEFPUSHBUTTON   "Find", IDOK, 168, 4, 46, 13
+    DEFPUSHBUTTON   "&Find", IDOK, 168, 4, 46, 13
     PUSHBUTTON      "Cancel", IDCANCEL, 168, 19, 46, 13
 END
 
@@ -49,7 +49,7 @@ FONT 8, "Tahoma"
 BEGIN
     LTEXT           "&Line:", IDC_LINE_LABEL, 4, 6, 88, 8
     EDITTEXT        IDC_LINE, 4, 18, 88, 12, ES_NUMBER | ES_AUTOHSCROLL
-    DEFPUSHBUTTON   "Go", IDOK, 98, 4, 48, 13
+    DEFPUSHBUTTON   "&Go", IDOK, 98, 4, 48, 13
     PUSHBUTTON      "Cancel", IDCANCEL, 98, 19, 48, 13
 END
 

@@ -211,7 +211,7 @@ static void ShowQnFolder(HWND dlg)
     }
     if (TypedPath(dlg, path)) QNote_Folder(card, path, folder, MAX_PATH);   /* "" if too long */
     Pw_StrCopy(t, QN_TEXT_CHARS, L"Folder: ");   /* the list says when the card isn't in */
-    Pw_StrAppend(t, QN_TEXT_CHARS, folder[0] ? folder : L"(not a usable path)");
+    Pw_StrAppend(t, QN_TEXT_CHARS, folder[0] ? folder : L"(not a valid path)");
     SetWindowTextW(GetDlgItem(dlg, IDC_OPT_QNFOLDER), t);
 }
 
@@ -255,9 +255,9 @@ static int TakePlace(HWND dlg)
         HWND box = GetDlgItem(dlg, IDC_OPT_QNPATH);
 
         ShowPage(dlg, PageOf(IDC_OPT_QNPATH));
-        MessageBoxW(dlg, L"The note path must name a folder, such as \\My Documents\\Notes. "
-                         L"A folder name cannot contain any of the following characters: "
-                         L": * ? \" < > |, and cannot end with a period.",
+        MessageBoxW(dlg, L"The note path must name a folder, such as \\My Documents\\Notes.\n\n"
+                         L"A folder name cannot end with a period or contain any of the "
+                         L"following characters:\n: * ? \" < > |",
                     L"Options", MB_OK | MB_ICONEXCLAMATION);
         SetFocus(box);
         SendMessageW(box, EM_SETSEL, 0, -1);

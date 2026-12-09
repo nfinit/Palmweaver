@@ -44,7 +44,9 @@ int File_SaveSafe(const wchar_t *path, const PwDoc *doc, int encoding,
 const wchar_t *File_ErrorText(int code, int saving);
 
 /* What may help, after the path; NULL for nothing to add. For
- * FILE_ERR_RENAME it ends "Your text is in:" for the temp file's path. */
+ * FILE_ERR_RENAME it ends "Your text is in:" for the temp file's path.
+ * A save over an existing file adds that the original is unchanged
+ * (FILE_ERR_CREATE, _WRITE, _REPLACE leave it as it was). */
 const wchar_t *File_ErrorHint(int code);
 
 #endif /* FILEIO_H */

@@ -290,6 +290,8 @@ static const wchar_t *StopHint(int st)
     switch (st) {
     case FILE_ERR_NOMEM:
         return L"Close other programs, and then try again.";
+    case FILE_ERR_PATH:
+        return L"Choose a shorter note path in Options.";
     case QM_ERR_COPY:
     case FILE_ERR_CREATE:
     case FILE_ERR_WRITE:
@@ -332,11 +334,11 @@ static int Merge(HWND dlg, int v)
     bad[0] = 0;
     QMerge_Summarize(M.notes, M.nNotes, dest, &s);
     if (dest < 0) {
-        Add(L"The notes path is too long to use on this volume. No notes were changed.");
+        Add(L"The note path is too long to use on this volume. No notes were changed.");
         return QM_STOPPED;
     }
     if (!Qn_MakeFolder(card, M.folders[dest].path)) {
-        Add(L"The notes folder could not be created:\n");
+        Add(L"Could not create the Quick Note folder:\n");
         Add(M.folders[dest].path);
         Add(L"\n\nThe volume may be full or write-protected. No notes were changed.");
         return QM_STOPPED;
@@ -405,7 +407,7 @@ static int Merge(HWND dlg, int v)
             Add(bad);
         }
         if (StopHint(st)) {
-            Add(L"\n");
+            Add(L"\n\n");
             Add(StopHint(st));
         }
         return QM_STOPPED;
@@ -457,7 +459,7 @@ static void ShowPlan(HWND dlg)
     AddInt(folders);
     Add(folders == 1 ? L" folder" : L" folders");
     if (dest < 0) {
-        Add(L"\r\nThe notes path is too long to use on this volume.");
+        Add(L"\r\nThe note path is too long to use on this volume.");
     } else if (s.moves + s.joins == 0) {
         Add(L"\r\nNo notes to move or merge.");
     } else {
@@ -543,7 +545,7 @@ int Merge_Show(HWND owner, HINSTANCE inst, MergeArgs *a)
     a->prefer = 0;
     a->card[0] = 0;
     if (!Scan()) {
-        MessageBoxW(owner, L"Not enough memory to list the notes. "
+        MessageBoxW(owner, L"Not enough memory to list the Quick Notes. "
                            L"Close other programs, and then try again.", APP_NAME,
                     MB_OK | MB_ICONERROR);
     } else if (M.nNotes == 0) {
@@ -556,7 +558,7 @@ int Merge_Show(HWND owner, HINSTANCE inst, MergeArgs *a)
         r = (int)DialogBoxParamW(inst, MAKEINTRESOURCEW(IDD_QNMERGE), owner,
                                  (DLGPROC)MergeProc, 0);
         if (r < 0) {
-            MessageBoxW(owner, L"The Merge Quick Notes dialog box could not be opened.", APP_NAME,
+            MessageBoxW(owner, L"Could not open the Merge Quick Notes dialog box.", APP_NAME,
                         MB_OK | MB_ICONERROR);
             r = 0;
         }
