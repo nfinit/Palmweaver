@@ -8,8 +8,17 @@
  * (WS_EX_CAPTIONOKBTN), which also cancels, as CE's own dialogs do; Enter
  * still sends IDOK (the default) and Esc IDCANCEL. No dialog has a Cancel
  * button: on CE the X is Close and Cancel (owner, 0.4.0.88). Dialogs with
- * an action (Find, Go, Merge, Replace's) keep it in the body. 0.3 built these windows by hand, believing
- * the CE resource compiler couldn't take #include (V03_LESSONS 1.8).
+ * an action (Find, Go, Merge, Replace's) keep it in the body. 0.3 built
+ * these windows by hand, believing the CE resource compiler couldn't take
+ * #include (V03_LESSONS 1.8).
+ *
+ * Spacing (0.4.0.93) follows WUX 99 ch. 14 (pp. 448-452): 7 DLU margins,
+ * 50x14 buttons (54 for Replace's three, one width for the group), 4 DLU
+ * between related controls and between buttons, 7 between unrelated ones,
+ * 3 from a label to its control, check boxes 10 high, labels 8. Text boxes
+ * stay 12 high (WUX: 14), centred on a button's row: 14 looks loose on 240
+ * rows. Options keeps 4 DLU above and below the tabs: in Tahoma 9 it
+ * nearly fills the 214-px work area.
  */
 
 #include <windows.h>
@@ -18,42 +27,42 @@
 IDI_PALMWEAVER ICON "palmweaver.ico"
 
 /* Find: closes when it searches; Find Next (Ctrl+3) repeats. */
-IDD_FIND DIALOG 0, 0, 218, 36
+IDD_FIND DIALOG 0, 0, 240, 41
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Find"
 FONT PW_DLG_FONT, "Tahoma"
 BEGIN
-    LTEXT           "Fi&nd what:", -1, 4, 6, 40, 8
-    EDITTEXT        IDC_FIND_TEXT, 46, 4, 116, 12, ES_AUTOHSCROLL
-    AUTOCHECKBOX    "Match &case", IDC_MATCHCASE, 46, 21, 70, 10
-    DEFPUSHBUTTON   "&Find", IDOK, 168, 4, 46, 13
+    LTEXT           "Fi&nd what:", -1, 7, 10, 50, 8
+    EDITTEXT        IDC_FIND_TEXT, 60, 8, 116, 12, ES_AUTOHSCROLL
+    AUTOCHECKBOX    "Match &case", IDC_MATCHCASE, 60, 24, 70, 10
+    DEFPUSHBUTTON   "&Find", IDOK, 183, 7, 50, 14
 END
 
 /* Replace: stays open (modeless) while you step through the matches. */
-IDD_REPLACE DIALOG 0, 0, 236, 50
+IDD_REPLACE DIALOG 0, 0, 244, 64
 STYLE WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Replace"
 FONT PW_DLG_FONT, "Tahoma"
 BEGIN
-    LTEXT           "Fi&nd what:", -1, 4, 6, 50, 8
-    EDITTEXT        IDC_FIND_TEXT, 56, 4, 116, 12, ES_AUTOHSCROLL
-    LTEXT           "Re&place with:", -1, 4, 21, 50, 8
-    EDITTEXT        IDC_REPLACE_TEXT, 56, 19, 116, 12, ES_AUTOHSCROLL
-    AUTOCHECKBOX    "Match &case", IDC_MATCHCASE, 56, 36, 70, 10
-    DEFPUSHBUTTON   "&Find Next", IDOK, 178, 4, 54, 13
-    PUSHBUTTON      "&Replace", IDC_REPLACE, 178, 19, 54, 13
-    PUSHBUTTON      "Replace &All", IDC_REPLACEALL, 178, 34, 54, 13
+    LTEXT           "Fi&nd what:", -1, 7, 10, 50, 8
+    EDITTEXT        IDC_FIND_TEXT, 60, 8, 116, 12, ES_AUTOHSCROLL
+    LTEXT           "Re&place with:", -1, 7, 28, 50, 8
+    EDITTEXT        IDC_REPLACE_TEXT, 60, 26, 116, 12, ES_AUTOHSCROLL
+    AUTOCHECKBOX    "Match &case", IDC_MATCHCASE, 60, 45, 70, 10
+    DEFPUSHBUTTON   "&Find Next", IDOK, 183, 7, 54, 14
+    PUSHBUTTON      "&Replace", IDC_REPLACE, 183, 25, 54, 14
+    PUSHBUTTON      "Replace &All", IDC_REPLACEALL, 183, 43, 54, 14
 END
 
 /* Go to Line: the label gets the range ("Line (1-12841):") at run time. */
-IDD_GOTO DIALOG 0, 0, 150, 36
+IDD_GOTO DIALOG 0, 0, 159, 39
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Go to Line"
 FONT PW_DLG_FONT, "Tahoma"
 BEGIN
-    LTEXT           "&Line:", IDC_LINE_LABEL, 4, 6, 88, 8
-    EDITTEXT        IDC_LINE, 4, 18, 88, 12, ES_NUMBER | ES_AUTOHSCROLL
-    DEFPUSHBUTTON   "&Go", IDOK, 98, 17, 48, 13   /* on the box's row */
+    LTEXT           "&Line:", IDC_LINE_LABEL, 7, 7, 88, 8
+    EDITTEXT        IDC_LINE, 7, 19, 88, 12, ES_NUMBER | ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "&Go", IDOK, 102, 18, 50, 14   /* on the box's row */
 END
 
 /* Options: settings without a menu item, on three pages (0.3 had tabs
@@ -63,59 +72,59 @@ END
  * in its page's block (resource.h); optdlg.c shows and hides by those.
  * OK and X are in the title bar; Reset All sits at the top right, outside
  * the pages (it resets them all), and asks first, then closes. */
-IDD_OPTIONS DIALOG 0, 0, 244, 109
+IDD_OPTIONS DIALOG 0, 0, 254, 109
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_CAPTIONOKBTN
 CAPTION "Options"
 FONT PW_DLG_FONT, "Tahoma"
 BEGIN
     /* Editor */
-    LTEXT           "&Indent:", IDC_OPT_EDLABEL1, 10, 23, 52, 8
-    AUTORADIOBUTTON "&Tabs", IDC_OPT_TABS, 64, 22, 34, 10, WS_GROUP | WS_TABSTOP
-    AUTORADIOBUTTON "&Spaces", IDC_OPT_SPACES, 100, 22, 40, 10
-    LTEXT           "Tab &width:", IDC_OPT_EDLABEL2, 10, 39, 52, 8
-    EDITTEXT        IDC_OPT_TABSIZE, 64, 37, 20, 12, ES_NUMBER | ES_AUTOHSCROLL | WS_GROUP
-    LTEXT           "columns (1-8)", IDC_OPT_EDLABEL3, 88, 39, 60, 8
-    LTEXT           "&Reflow width:", IDC_OPT_EDLABEL4, 10, 55, 52, 8
-    EDITTEXT        IDC_OPT_COLUMNS, 64, 53, 20, 12, ES_NUMBER | ES_AUTOHSCROLL
-    LTEXT           "columns (20-200)", IDC_OPT_EDLABEL5, 88, 55, 64, 8
-    AUTOCHECKBOX    "Auto-wrap while t&yping", IDC_OPT_AUTOWRAP, 64, 68, 110, 10, WS_GROUP | WS_TABSTOP
-    LTEXT           "Line &endings:", IDC_OPT_EDLABEL6, 10, 85, 52, 8
-    AUTORADIOBUTTON "A&uto", IDC_OPT_NLAUTO, 64, 84, 30, 10, WS_GROUP | WS_TABSTOP
-    AUTORADIOBUTTON "&CRLF", IDC_OPT_NLCRLF, 96, 84, 30, 10
-    AUTORADIOBUTTON "&LF", IDC_OPT_NLLF, 128, 84, 22, 10
+    LTEXT           "&Indent:", IDC_OPT_EDLABEL1, 13, 23, 52, 8
+    AUTORADIOBUTTON "&Tabs", IDC_OPT_TABS, 67, 22, 34, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&Spaces", IDC_OPT_SPACES, 103, 22, 40, 10
+    LTEXT           "Tab &width:", IDC_OPT_EDLABEL2, 13, 39, 52, 8
+    EDITTEXT        IDC_OPT_TABSIZE, 67, 37, 20, 12, ES_NUMBER | ES_AUTOHSCROLL | WS_GROUP
+    LTEXT           "columns (1-8)", IDC_OPT_EDLABEL3, 91, 39, 60, 8
+    LTEXT           "&Reflow width:", IDC_OPT_EDLABEL4, 13, 55, 52, 8
+    EDITTEXT        IDC_OPT_COLUMNS, 67, 53, 20, 12, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT           "columns (20-200)", IDC_OPT_EDLABEL5, 91, 55, 64, 8
+    AUTOCHECKBOX    "Auto-wrap while t&yping", IDC_OPT_AUTOWRAP, 67, 68, 110, 10, WS_GROUP | WS_TABSTOP
+    LTEXT           "Line &endings:", IDC_OPT_EDLABEL6, 13, 85, 52, 8
+    AUTORADIOBUTTON "A&uto", IDC_OPT_NLAUTO, 67, 84, 30, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&CRLF", IDC_OPT_NLCRLF, 99, 84, 30, 10
+    AUTORADIOBUTTON "&LF", IDC_OPT_NLLF, 131, 84, 22, 10
     /* Display */
-    LTEXT           "&Font:", IDC_OPT_DSLABEL1, 10, 23, 24, 8
-    COMBOBOX        IDC_OPT_FONTFACE, 36, 21, 88, 80, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP | WS_GROUP
-    LTEXT           "Si&ze:", IDC_OPT_DSLABEL2, 128, 23, 20, 8
-    COMBOBOX        IDC_OPT_FONTSIZE, 150, 21, 34, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP
-    AUTOCHECKBOX    "Fi&xed-width fonts only", IDC_OPT_FIXEDONLY, 36, 37, 110, 10, WS_GROUP | WS_TABSTOP
-    AUTOCHECKBOX    "&Hide taskbar in full screen", IDC_OPT_HIDETASKBAR, 10, 53, 140, 10, WS_GROUP | WS_TABSTOP
-    AUTOCHECKBOX    "Text status &line in full screen", IDC_OPT_TEXTSTATUS, 10, 66, 140, 10, WS_GROUP | WS_TABSTOP
-    AUTOCHECKBOX    "Re&verse video", IDC_OPT_LINEREVERSE, 20, 79, 130, 10, WS_GROUP | WS_TABSTOP
-    AUTOCHECKBOX    "Sh&ow full file paths", IDC_OPT_FULLPATHS, 10, 92, 140, 10, WS_GROUP | WS_TABSTOP
+    LTEXT           "&Font:", IDC_OPT_DSLABEL1, 13, 23, 24, 8
+    COMBOBOX        IDC_OPT_FONTFACE, 39, 21, 88, 80, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP | WS_GROUP
+    LTEXT           "Si&ze:", IDC_OPT_DSLABEL2, 131, 23, 20, 8
+    COMBOBOX        IDC_OPT_FONTSIZE, 153, 21, 34, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP
+    AUTOCHECKBOX    "Fi&xed-width fonts only", IDC_OPT_FIXEDONLY, 39, 37, 110, 10, WS_GROUP | WS_TABSTOP
+    AUTOCHECKBOX    "&Hide taskbar in full screen", IDC_OPT_HIDETASKBAR, 13, 53, 140, 10, WS_GROUP | WS_TABSTOP
+    AUTOCHECKBOX    "Text status &line in full screen", IDC_OPT_TEXTSTATUS, 13, 66, 140, 10, WS_GROUP | WS_TABSTOP
+    AUTOCHECKBOX    "Re&verse video", IDC_OPT_LINEREVERSE, 23, 79, 130, 10, WS_GROUP | WS_TABSTOP
+    AUTOCHECKBOX    "Sh&ow full file paths", IDC_OPT_FULLPATHS, 13, 92, 140, 10, WS_GROUP | WS_TABSTOP
     /* Quick Note */
-    LTEXT           "&Preferred volume:", IDC_OPT_QNLABEL1, 10, 23, 62, 8
-    COMBOBOX        IDC_OPT_QNPLACE, 74, 21, 110, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP
-    LTEXT           "&Note path:", IDC_OPT_QNLABEL2, 10, 39, 62, 8
-    EDITTEXT        IDC_OPT_QNPATH, 74, 37, 110, 12, ES_AUTOHSCROLL | WS_GROUP
-    LTEXT           "", IDC_OPT_QNFOLDER, 10, 54, 174, 8
+    LTEXT           "&Preferred volume:", IDC_OPT_QNLABEL1, 13, 23, 62, 8
+    COMBOBOX        IDC_OPT_QNPLACE, 77, 21, 110, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP
+    LTEXT           "&Note path:", IDC_OPT_QNLABEL2, 13, 39, 62, 8
+    EDITTEXT        IDC_OPT_QNPATH, 77, 37, 110, 12, ES_AUTOHSCROLL | WS_GROUP
+    LTEXT           "", IDC_OPT_QNFOLDER, 13, 54, 174, 8
     /* Always shown */
-    PUSHBUTTON      "Reset &All", IDC_OPT_RESET, 194, 4, 46, 13, WS_GROUP
-    CONTROL         "", IDC_OPT_PAGES, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS | WS_GROUP, 4, 4, 186, 101
+    PUSHBUTTON      "Reset &All", IDC_OPT_RESET, 197, 4, 50, 14, WS_GROUP
+    CONTROL         "", IDC_OPT_PAGES, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS | WS_GROUP, 7, 4, 186, 101
 END
 
 /* Tools > Merge Quick Notes (mergedlg.c fills it in). */
-IDD_QNMERGE DIALOG 0, 0, 220, 76
+IDD_QNMERGE DIALOG 0, 0, 228, 80
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Merge Quick Notes"
 FONT PW_DLG_FONT, "Tahoma"
 BEGIN
-    LTEXT           "Merge &into:", -1, 6, 8, 44, 8
-    COMBOBOX        IDC_QM_INTO, 52, 6, 110, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP
-    AUTOCHECKBOX    "Mar&k as preferred volume", IDC_QM_PREFER, 52, 22, 110, 10, WS_GROUP | WS_TABSTOP
-    LTEXT           "", IDC_QM_SUMMARY, 6, 38, 156, 32
-    DEFPUSHBUTTON   "&Merge", IDOK, 168, 6, 46, 13, WS_GROUP
+    LTEXT           "Merge &into:", -1, 7, 10, 44, 8
+    COMBOBOX        IDC_QM_INTO, 54, 8, 110, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP
+    AUTOCHECKBOX    "Mar&k as preferred volume", IDC_QM_PREFER, 54, 24, 120, 10, WS_GROUP | WS_TABSTOP
+    LTEXT           "", IDC_QM_SUMMARY, 7, 41, 214, 32
+    DEFPUSHBUTTON   "&Merge", IDOK, 171, 7, 50, 14, WS_GROUP
 END
 
 /* About Palmweaver, as 2089's About 2048 (device-proven layout): the icon
@@ -123,25 +132,25 @@ END
  * what it is, then the version, build, home, credits and licence. OK is in
  * the title bar. 260 wide (was 210) for the credits line (~196 DLU in
  * Tahoma 8 by estimate). */
-IDD_ABOUT DIALOG 0, 0, 260, 98
+IDD_ABOUT DIALOG 0, 0, 262, 102
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_CAPTIONOKBTN
 CAPTION "About Palmweaver"
 FONT PW_DLG_FONT, "Tahoma"
 BEGIN
-    ICON            IDI_PALMWEAVER, -1, 6, 6, 21, 20
-    LTEXT           "Palmweaver", IDC_ABOUT_TITLE, 34, 5, 160, 12
-    LTEXT           "", IDC_ABOUT_COPYRIGHT, 34, 20, 220, 8
+    ICON            IDI_PALMWEAVER, -1, 7, 7, 21, 20
+    LTEXT           "Palmweaver", IDC_ABOUT_TITLE, 35, 6, 160, 12
+    LTEXT           "", IDC_ABOUT_COPYRIGHT, 35, 21, 220, 8
     LTEXT           "A generalist text editor for Windows CE",
-                    -1, 6, 33, 248, 16
-    LTEXT           "Version", -1, 6, 52, 32, 8
-    LTEXT           "", IDC_ABOUT_VERSION, 40, 52, 214, 8
-    LTEXT           "Build", -1, 6, 61, 32, 8
-    LTEXT           "", IDC_ABOUT_BUILD, 40, 61, 214, 8
-    LTEXT           "Home", -1, 6, 70, 32, 8
-    LTEXT           "github.com/nfinit/Palmweaver", -1, 40, 70, 214, 8
-    LTEXT           "Credits", -1, 6, 79, 32, 8
-    LTEXT           "ict@nfinit.systems, Claude Opus 4.5 and 5.5, Gemini 4 Neon", -1, 40, 79, 214, 8
-    LTEXT           "License", -1, 6, 88, 32, 8
-    LTEXT           "MIT", -1, 40, 88, 214, 8
+                    -1, 7, 36, 248, 8
+    LTEXT           "Version", -1, 7, 51, 32, 8
+    LTEXT           "", IDC_ABOUT_VERSION, 41, 51, 214, 8
+    LTEXT           "Build", -1, 7, 60, 32, 8
+    LTEXT           "", IDC_ABOUT_BUILD, 41, 60, 214, 8
+    LTEXT           "Home", -1, 7, 69, 32, 8
+    LTEXT           "github.com/nfinit/Palmweaver", -1, 41, 69, 214, 8
+    LTEXT           "Credits", -1, 7, 78, 32, 8
+    LTEXT           "ict@nfinit.systems, Claude Opus 4.5 and 5.5, Gemini 4 Neon", -1, 41, 78, 214, 8
+    LTEXT           "License", -1, 7, 87, 32, 8
+    LTEXT           "MIT", -1, 41, 87, 214, 8
 END
