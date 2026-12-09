@@ -170,7 +170,7 @@ static void ReplaceOne(void)
     if (e - s != n || !MatchesAt(s)) {
         /* Not on a match: show the next one first (press again to
          * replace it). 0.3's large-file mode replaced unseen; not here. */
-        if (FindAndShow(NextFrom())) Say(L"Found: Replace again to replace it");
+        if (FindAndShow(NextFrom())) Say(L"Found (Replace again to replace it)");
         return;
     }
     View_DocWillChange();
@@ -181,10 +181,10 @@ static void ReplaceOne(void)
     View_DocChanged(s + m, s + m);
     if (Locate(s + m, &pos, &wrapped)) {
         View_Reveal(pos, pos + n, ReplaceTop());
-        Say(wrapped ? L"Replaced; next match (continued from the top)"
-                    : L"Replaced; next match selected");
+        Say(wrapped ? L"Replaced (next match from the top)"
+                    : L"Replaced (next match selected)");
     } else {
-        Say(L"Replaced; no more matches");
+        Say(L"Replaced (no more matches)");
     }
 }
 
@@ -203,7 +203,7 @@ static void ReplaceAll(void)
         View_DocChanged(s, s);
     }
     if (st == PW_ENOMEM) {
-        Say(L"Not enough memory to replace; nothing was changed");
+        Say(L"Not enough memory to replace");
         return;
     }
     if (count == 0) {

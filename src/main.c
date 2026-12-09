@@ -420,7 +420,7 @@ static void OnCaretMoved(void)
 static void OnProblem(int what)
 {
     if (what == VIEW_PROBLEM_HISTDROP) {
-        SetMsg(L"Undo history cleared: that edit was too large to undo");
+        SetMsg(L"Undo history cleared (edit too large to undo)");
     } else {
         MessageBoxW(A.main, L"Not enough memory to complete this edit. Save your work, "
                             L"close other programs, and then try again.",
@@ -894,7 +894,9 @@ static int OpenPath(const wchar_t *path)
     TitleChanged();
 
     /* "Opened: \path (1.4 s)"; with something to warn about, the warning
-     * takes the path's place: "Opened (1.4 s); mixed line endings..." */
+     * takes the path's place: "Opened (1.4 s): mixed line endings (saves
+     * as CRLF)", "...: LF line endings (saves as CRLF)", "...: some bytes
+     * are not valid text", or endings then " and invalid bytes". */
     Took(GetTickCount() - t0, took);
     if (!info.mixed && !converted && !info.badBytes && !A.timing) {
         SetPathMsg(L"Opened: ", path, took);
@@ -902,16 +904,16 @@ static int OpenPath(const wchar_t *path)
     }
     Pw_StrCopy(m, MSG_CHARS, L"Opened");
     Pw_StrAppend(m, MSG_CHARS, took);
-    if (info.mixed) {
-        Pw_StrAppend(m, MSG_CHARS, L"; mixed line endings, will save as ");
+    if (info.mixed || converted) {
+        Pw_StrAppend(m, MSG_CHARS, L": ");
+        Pw_StrAppend(m, MSG_CHARS, info.mixed ? L"mixed" : NewlineName(info.newline));
+        Pw_StrAppend(m, MSG_CHARS, L" line endings (saves as ");
         Pw_StrAppend(m, MSG_CHARS, NewlineName(A.newline));
-    } else if (converted) {   /* "; LF file, will save as CRLF" */
-        Pw_StrAppend(m, MSG_CHARS, L"; ");
-        Pw_StrAppend(m, MSG_CHARS, NewlineName(info.newline));
-        Pw_StrAppend(m, MSG_CHARS, L" file, will save as ");
-        Pw_StrAppend(m, MSG_CHARS, NewlineName(A.newline));
+        Pw_StrAppend(m, MSG_CHARS, L")");
+        if (info.badBytes) Pw_StrAppend(m, MSG_CHARS, L" and invalid bytes");
+    } else if (info.badBytes) {
+        Pw_StrAppend(m, MSG_CHARS, L": some bytes are not valid text");
     }
-    if (info.badBytes) Pw_StrAppend(m, MSG_CHARS, L"; some bytes were not valid text");
     if (A.timing) {
         /* file reads, decoding + line index, the first slice, all */
         wsprintfW(t, L" (file %lu, decode %lu, view %lu; total %lu ms)",
@@ -1239,7 +1241,7 @@ static int ApplyEdit(int start, int end, const wchar_t *text, int len,
 {
     View_DocWillChange();
     if (Hist_Edit(&A.hist, &A.doc, start, end, text, len, HIST_OTHER, selS, selE) != PW_OK) {
-        SetMsg(L"Not enough memory; nothing was changed");
+        SetMsg(L"Not enough memory to complete this edit");
         return 0;
     }
     View_DocChanged(caret, caret);
@@ -1310,7 +1312,7 @@ static void DoCutLine(void)
         CloseClipboard();
     }
     if (!ok) {
-        SetMsg(L"Could not copy the line to the clipboard; nothing was cut");
+        SetMsg(L"Could not copy the line to the Clipboard");
         return;
     }
     ApplyEdit(ls, le, NULL, 0, s, e, ls);
@@ -1348,7 +1350,7 @@ static void DoReflow(void)
         m = Edit_Reflow(text, n, A.colLimit, out, n + 1);
     }
     if (m < 0) {
-        SetMsg(L"Not enough memory to reflow; nothing was changed");
+        SetMsg(L"Not enough memory to reflow");
     } else if (m == n && SameText(text, out, n)) {
         SetMsg(L"Already flowed");
     } else {
@@ -1464,7 +1466,7 @@ static void ResetSettings(void)
     ApplyColors();
     FilePickerSetLastDir(L"");
     SetMsg(cleared ? L"Settings reset to their defaults"
-                   : L"Settings reset, but the registry could not be cleared");
+                   : L"Settings reset (registry not cleared)");
 }
 
 /* Tools > Options: save only what changed. */
@@ -2037,11 +2039,12 @@ static void SayFont(int r)
         SetMsg(L"Could not create that font");
         return;
     }
-    Pw_StrCopy(m, MSG_CHARS, r == FONT_FALLBACK ? L"Saved font not installed; using " : L"Font: ");
+    Pw_StrCopy(m, MSG_CHARS, L"Font: ");
     Pw_StrAppend(m, MSG_CHARS, A.fontFace);
     Pw_StrAppend(m, MSG_CHARS, L", ");
     Pw_FormatInt(A.fontSize, n, 12);
     Pw_StrAppend(m, MSG_CHARS, n);
+    if (r == FONT_FALLBACK) Pw_StrAppend(m, MSG_CHARS, L" (saved font not installed)");
     SetMsg(m);
 }
 
@@ -2367,7 +2370,7 @@ static void SetFullScreen(int on)
          * in a status bar that goes again with the message (ClearMsg). */
         A.fsHint = !A.textStatus;
         Layout();
-        SetMsg(L"Full screen: Esc or Alt+Enter to leave");
+        SetMsg(L"Full screen (Esc or Alt+Enter to exit)");
     } else {
         A.fsHint = 0;
         SetTaskbarHidden(0);   /* maybe already shown (another app was in front) */
