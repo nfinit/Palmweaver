@@ -26,6 +26,7 @@ typedef struct PwOptions {
     int useTabs;    /* 1 = Tab types a tab, 0 = spaces */
     int tabSize;    /* 1-8: tab stops this many columns apart (shown, and typed as spaces) */
     int colLimit;   /* 20-200: Reflow wraps here */
+    int autoWrap;   /* 1 = typing past colLimit wraps the word */
     int hideTaskbar; /* 1 = full screen hides the taskbar too */
     int textStatus; /* 1 = full screen shows a text status line, not the bar */
     int lineReverse; /* 1 = that line in reverse video */

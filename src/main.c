@@ -105,6 +105,7 @@ static struct {
     int fixedOnly;            /* Options lists fixed-width fonts only */
     int inverse;              /* View > Inverse Colors */
     int showGuide;            /* View > Column Indicator (at colLimit) */
+    int autoWrap;             /* Options > Editor: auto-wrap while typing (at colLimit) */
     COLORREF colGuide;        /* its colour as shown (ApplyColors) */
     int theme;                /* View > Theme: 0 = Default (system colours) */
     int themedSel;            /* View > Theme > Themed Selection */
@@ -171,6 +172,7 @@ static const PwSetting g_settings[] = {
     { L"FixedFontsOnly", PW_SET_BOOL, 0, 0, 1, &A.fixedOnly, NULL, 0, NULL },
     { L"InverseColors", PW_SET_BOOL, 0, 0, 1, &A.inverse,    NULL, 0, NULL },
     { L"ShowColumnIndicator", PW_SET_BOOL, 0, 0, 1, &A.showGuide, NULL, 0, NULL },
+    { L"AutoWrapTyping", PW_SET_BOOL, 0, 0, 1, &A.autoWrap, NULL, 0, NULL },   /* 0.3's name and default */
     { L"Theme",         PW_SET_INT,  0, 0, THEME_COUNT - 1, &A.theme, NULL, 0, NULL },
     { L"ThemedSelection", PW_SET_BOOL, 1, 0, 1, &A.themedSel, NULL, 0, NULL },
     /* Not preferences: the system's selection colours, saved before ours
@@ -1433,10 +1435,11 @@ static const COLORREF g_themes[THEME_COUNT][3] = {
     { RGB(255, 255, 255), RGB(0, 0, 128),     RGB(255, 0, 0) },    /* Blue */
 };
 
-/* The column indicator at the reflow width, or none. */
+/* The column indicator and auto-wrap, both at the reflow width, or off. */
 static void ApplyGuide(void)
 {
     View_SetColumnGuide(A.showGuide ? A.colLimit : 0, A.colGuide);
+    View_SetAutoWrap(A.autoWrap ? A.colLimit : 0);
 }
 
 /* The nearest colour the screen shows solid (an 8-bit palette has no
@@ -1613,6 +1616,7 @@ static void DoOptions(void)
     o.useTabs = A.useTabs;
     o.tabSize = A.tabSize;
     o.colLimit = A.colLimit;
+    o.autoWrap = A.autoWrap;
     o.hideTaskbar = A.hideTaskbar;
     o.textStatus = A.textStatus;
     o.lineReverse = A.lineReverse;
@@ -1655,6 +1659,11 @@ static void DoOptions(void)
     if (o.colLimit != A.colLimit) {
         A.colLimit = o.colLimit;
         SaveSetting(&A.colLimit);
+        ApplyGuide();
+    }
+    if (o.autoWrap != A.autoWrap) {
+        A.autoWrap = o.autoWrap;
+        SaveSetting(&A.autoWrap);
         ApplyGuide();
     }
     if (o.fixedOnly != A.fixedOnly) {

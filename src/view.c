@@ -132,6 +132,7 @@ static struct {
     int aveW;         /* the font's average char width, px (MakeEdit) */
     int guideW;       /* px: guideCol characters measured in the font; 0 = unknown */
     int guideCol;     /* column indicator after this column; 0 = off */
+    int wrapCol;      /* auto-wrap while typing past this column; 0 = off */
     COLORREF guideColor;
     HBRUSH guideBrush;   /* the background with the stripe in it, or NULL */
     HBITMAP guideBmp;    /* its pattern (kept while the brush lives) */
@@ -1561,22 +1562,24 @@ static void GuideAfterEdit(void)
 }
 
 /*
- * Auto-wrap, on while the column indicator is (owner, 2026-12-08: it
- * comes from their Vim habit of a line at column 80 and textwidth): a
- * non-blank typed past the indicator's column moves its word to a new
- * line, breaking at the last blank before it (Edit_AutoWrap). 0.3 broke
- * at the caret, mid-word. The break is its own undo step, so Undo right
- * after it takes back only the break.
+ * Auto-wrap while typing (Options > Editor; owner, 2026-12-08: their Vim
+ * habit of textwidth): a non-blank typed past the reflow width moves its
+ * word to a new line, breaking at the last blank before it
+ * (Edit_AutoWrap). 0.3 broke at the caret, mid-word. The break is its own
+ * undo step, so Undo right after it takes back only the break. From
+ * 0.4.0.51 to .89 it came with the column indicator; it is its own option
+ * again, as in 0.3, because a View command shouldn't change the text
+ * (WIG 95 ch. 7, "The View Menu").
  */
 static void AutoWrap(WPARAM ch)
 {
     int s, e, ws, we, caret;
 
-    if (!V.guideCol || V.kind != HIST_TYPING || ch <= 32 || ch == 127) return;
+    if (!V.wrapCol || V.kind != HIST_TYPING || ch <= 32 || ch == 127) return;
     /* Only after the character really went in at the caret. */
     GetDocSel(&s, &e);
     if (s != e || s < 1 || PW_DOC_AT(V.doc, s - 1) != (wchar_t)ch) return;
-    if (!Edit_AutoWrap(V.doc, s, V.guideCol, V.tabChars > 0 ? V.tabChars : 8, &ws, &we)) return;
+    if (!Edit_AutoWrap(V.doc, s, V.wrapCol, V.tabChars > 0 ? V.tabChars : 8, &ws, &we)) return;
 
     Hist_Seal(V.hist);
     Doc_ChangeReset(V.doc);
@@ -1725,6 +1728,11 @@ void View_SetColumnGuide(int col, COLORREF color)
     V.guideColor = color;
     MeasureGuide();
     SyncGuide(1);
+}
+
+void View_SetAutoWrap(int col)
+{
+    V.wrapCol = col < 0 ? 0 : col;
 }
 
 COLORREF View_RuleColor(void)

@@ -345,6 +345,7 @@ static int Accept(HWND dlg)
     O.o->useTabs = useTabs;
     O.o->tabSize = tabSize;
     O.o->colLimit = colLimit;
+    O.o->autoWrap = Checked(dlg, IDC_OPT_AUTOWRAP);
     O.o->hideTaskbar = Checked(dlg, IDC_OPT_HIDETASKBAR);
     O.o->textStatus = Checked(dlg, IDC_OPT_TEXTSTATUS);
     O.o->lineReverse = Checked(dlg, IDC_OPT_LINEREVERSE);
@@ -378,6 +379,8 @@ static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                      BM_SETCHECK, BST_CHECKED, 0);
         SetNumber(dlg, IDC_OPT_TABSIZE, O.o->tabSize);
         SetNumber(dlg, IDC_OPT_COLUMNS, O.o->colLimit);
+        SendMessageW(GetDlgItem(dlg, IDC_OPT_AUTOWRAP), BM_SETCHECK,
+                     O.o->autoWrap ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(GetDlgItem(dlg, IDC_OPT_HIDETASKBAR), BM_SETCHECK,
                      O.o->hideTaskbar ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(GetDlgItem(dlg, IDC_OPT_TEXTSTATUS), BM_SETCHECK,
