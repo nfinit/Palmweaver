@@ -2,8 +2,11 @@
  * Palmweaver - Text Editor for Windows CE
  * filepicker.c - Keyboard-friendly file picker dialog
  *
- * Adapted from SQLite/CE Edit. Carried over from 0.3 (device-proven) with
- * one fix for 0.4: the modal loops re-post WM_QUIT instead of losing it.
+ * Adapted from SQLite/CE Edit. Carried over from 0.3 (device-proven); 0.4
+ * re-posts WM_QUIT from the modal loops, and 0.4.0.84 makes New Folder work
+ * from the keyboard, takes folders and full paths typed in the name box,
+ * keeps the picker open for a missing file or folder, starts Save As in the
+ * document's folder, and tells entries apart by item data, not brackets.
  */
 
 #include <windows.h>
@@ -42,7 +45,14 @@ static WNDPROC g_pfnBtnProc = NULL;
 #define TYPEAHEAD_TIMER_ID 1
 #define TYPEAHEAD_TIMEOUT 800
 #define TYPEAHEAD_MAX 16
-#define PICKER_ITEM_CHARS (MAX_PATH + 2)
+#define PICKER_ITEM_CHARS (MAX_PATH + 2)   /* "[" name "]": name < MAX_PATH */
+
+/* What a list entry is, kept as its item data (a file may be named
+ * "[x].txt", so the text can't tell). */
+#define PK_FILE   0
+#define PK_FOLDER 1
+#define PK_UP     2   /* [..] */
+#define PK_HERE   3   /* [.]: Save As saves here */
 static wchar_t g_typeAhead[TYPEAHEAD_MAX + 1];
 static int g_typeAheadLen = 0;
 
@@ -53,7 +63,9 @@ static wchar_t g_lastDir[MAX_PATH] = L"";
 static void PopulateFilterCombo(const wchar_t *filter);
 static void PopulateFileList(void);
 static void OnItemActivate(void);
+static void OnOK(void);
 static void OnNewFolder(void);
+static void GoUp(void);
 static void TabNext(HWND from);
 static void TabPrev(HWND from);
 
@@ -138,6 +150,60 @@ static int ConfirmReplace(HWND owner, const wchar_t *path)
     Pw_StrCopy(m, MAX_PATH + 48, path);
     Pw_StrAppend(m, MAX_PATH + 48, L" already exists.\nDo you want to replace it?");
     return MessageBoxW(owner, m, title, MB_YESNO | MB_ICONEXCLAMATION | MB_DEFBUTTON2) == IDYES;
+}
+
+/* 1 if path is a folder; the root always is. */
+static int IsFolder(const wchar_t *path)
+{
+    DWORD attr;
+
+    if (lstrcmpW(path, L"\\") == 0) return 1;
+    attr = GetFileAttributesW(path);
+    return attr != 0xFFFFFFFF && (attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/* "Palmweaver cannot find the <what>:\n<path>\n\nCheck the name, and then
+ * try again." titled as the picker is. */
+static void ShowNotFound(const wchar_t *what, const wchar_t *path)
+{
+    wchar_t m[MAX_PATH + 96], title[64];
+
+    if (!GetWindowTextW(g_hwndPicker, title, 64)) Pw_StrCopy(title, 64, L"Palmweaver");
+    Pw_StrCopy(m, MAX_PATH + 96, L"Palmweaver cannot find the ");
+    Pw_StrAppend(m, MAX_PATH + 96, what);
+    Pw_StrAppend(m, MAX_PATH + 96, L":\n");
+    Pw_StrAppend(m, MAX_PATH + 96, path);
+    Pw_StrAppend(m, MAX_PATH + 96, L"\n\nCheck the name, and then try again.");
+    MessageBoxW(g_hwndPicker, m, title, MB_OK | MB_ICONEXCLAMATION);
+}
+
+static int ItemKind(int index)
+{
+    LRESULT k = SendMessageW(g_hwndList, LB_GETITEMDATA, index, 0);
+    return k == LB_ERR ? PK_FILE : (int)k;
+}
+
+static void AddItem(const wchar_t *text, int kind)
+{
+    int i = (int)SendMessageW(g_hwndList, LB_ADDSTRING, 0, (LPARAM)text);
+    if (i >= 0) SendMessageW(g_hwndList, LB_SETITEMDATA, i, kind);
+}
+
+/* A file selected in the list puts its name in the name box. */
+static void SyncName(int index)
+{
+    wchar_t item[PICKER_ITEM_CHARS];
+
+    if (index < 0 || ItemKind(index) != PK_FILE) return;
+    SendMessageW(g_hwndList, LB_GETTEXT, index, (LPARAM)item);
+    SetWindowTextW(g_hwndFilename, item);
+}
+
+/* Shows the folder path (already checked) and lists it. */
+static void GoTo(const wchar_t *path)
+{
+    Pw_StrCopy(g_pickerDir, MAX_PATH, path);
+    PopulateFileList();
 }
 
 /*============================================================================
@@ -389,9 +455,9 @@ static void SortAndAdd(wchar_t *entries, int count, int bracket)
                     !Pw_StrAppend(item, PICKER_ITEM_CHARS, L"]")) {
                 continue;
             }
-            SendMessageW(g_hwndList, LB_ADDSTRING, 0, (LPARAM)item);
+            AddItem(item, PK_FOLDER);
         } else {
-            SendMessageW(g_hwndList, LB_ADDSTRING, 0, (LPARAM)cur);
+            AddItem(cur, PK_FILE);
         }
     }
 }
@@ -415,13 +481,8 @@ static void PopulateFileList(void)
 
     atRoot = (lstrcmpW(g_pickerDir, L"\\") == 0);
 
-    if (g_pickerSaveMode) {
-        SendMessageW(g_hwndList, LB_ADDSTRING, 0, (LPARAM)L"[.]");
-    }
-
-    if (!atRoot) {
-        SendMessageW(g_hwndList, LB_ADDSTRING, 0, (LPARAM)L"[..]");
-    }
+    if (g_pickerSaveMode) AddItem(L"[.]", PK_HERE);
+    if (!atRoot) AddItem(L"[..]", PK_UP);
 
     /* Collect subdirectories */
     count = 0;
@@ -434,7 +495,8 @@ static void PopulateFileList(void)
     if (hFind != INVALID_HANDLE_VALUE) {
         do {
             if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
-                fd.cFileName[0] != L'.') {
+                lstrcmpW(fd.cFileName, L".") != 0 &&
+                lstrcmpW(fd.cFileName, L"..") != 0) {
                 if (!EntryListAdd(&entries, &count, &capacity, fd.cFileName)) {
                     outOfMemory = 1;
                     break;
@@ -489,69 +551,189 @@ static void PopulateFileList(void)
 ** Navigate to selected item (folder) or select file
 **============================================================================*/
 
+static void GoUp(void)
+{
+    wchar_t *p;
+
+    if (lstrcmpW(g_pickerDir, L"\\") == 0) return;
+    p = g_pickerDir + lstrlenW(g_pickerDir) - 1;
+    while (p > g_pickerDir && *p != L'\\') p--;
+    if (p == g_pickerDir) {
+        Pw_StrCopy(g_pickerDir, MAX_PATH, L"\\");
+    } else {
+        *p = 0;
+    }
+    PopulateFileList();
+}
+
 static void OnItemActivate(void)
 {
-    int sel;
+    int sel, kind, n;
     wchar_t item[PICKER_ITEM_CHARS];
     wchar_t newPath[MAX_PATH];
-    wchar_t *p;
 
     sel = (int)SendMessageW(g_hwndList, LB_GETCURSEL, 0, 0);
     if (sel < 0) return;
 
     SendMessageW(g_hwndList, LB_GETTEXT, sel, (LPARAM)item);
+    kind = ItemKind(sel);
 
-    if (item[0] == L'[') {
-        if (lstrcmpW(item, L"[.]") == 0) {
-            SendMessageW(g_hwndPicker, WM_COMMAND, IDOK, 0);
-            return;
-        }
-        if (lstrcmpW(item, L"[..]") == 0) {
-            p = g_pickerDir + lstrlenW(g_pickerDir) - 1;
-            while (p > g_pickerDir && *p != L'\\') p--;
-            if (p == g_pickerDir) {
-                Pw_StrCopy(g_pickerDir, MAX_PATH, L"\\");
-            } else {
-                *p = 0;
-            }
-        } else {
-            /* Enter subdirectory - strip brackets */
-            wchar_t dirName[MAX_PATH];
-            int i = 0;
-            const wchar_t *q = item + 1;
-            while (*q && *q != L']' && i < MAX_PATH - 1) dirName[i++] = *q++;
-            dirName[i] = 0;
-            if (*q != L']') {
-                ShowPathTooLong();
-                return;
-            }
-
-            if (!JoinPathBounded(newPath, MAX_PATH, g_pickerDir, dirName)) {
-                ShowPathTooLong();
-                return;
-            }
-            Pw_StrCopy(g_pickerDir, MAX_PATH, newPath);
-        }
-        PopulateFileList();
-    } else {
-        /* File selected */
-        SetWindowTextW(g_hwndFilename, item);
-
-        if (!JoinPathBounded(g_pickerResult, MAX_PATH, g_pickerDir, item)) {
+    if (kind == PK_HERE) {
+        OnOK();
+        return;
+    }
+    if (kind == PK_UP) {
+        GoUp();
+        return;
+    }
+    if (kind == PK_FOLDER) {
+        /* "[name]": drop the brackets */
+        n = lstrlenW(item);
+        if (n < 2) return;
+        item[n - 1] = 0;
+        if (!JoinPathBounded(newPath, MAX_PATH, g_pickerDir, item + 1)) {
             ShowPathTooLong();
             return;
         }
+        GoTo(newPath);
+        return;
+    }
 
-        if (g_pickerSaveMode) {
-            if (!ConfirmReplace(g_hwndPicker, g_pickerResult)) {
-                SetFocus(g_hwndList);
+    /* File selected */
+    SetWindowTextW(g_hwndFilename, item);
+
+    if (!JoinPathBounded(g_pickerResult, MAX_PATH, g_pickerDir, item)) {
+        ShowPathTooLong();
+        return;
+    }
+
+    if (g_pickerSaveMode) {
+        if (!ConfirmReplace(g_hwndPicker, g_pickerResult)) {
+            SetFocus(g_hwndList);
+            return;
+        }
+    }
+
+    g_pickerOK = 1;
+    PostMessage(g_hwndPicker, WM_CLOSE, 0, 0);
+}
+
+/* OK, Enter in the name box or filter, or [.]. What the name box holds
+ * decides:
+ *  - nothing: open the selected folder or file, else stay;
+ *  - "..", or a folder (relative, or a full path from "\\"): go there;
+ *  - a file: with no extension the filter's (or the default) is added,
+ *    except that Open takes an existing name as typed. Open needs the file
+ *    to exist; Save As needs its folder to, and asks before replacing.
+ * Nothing closes the picker unless a file was chosen. */
+static void OnOK(void)
+{
+    wchar_t name[MAX_PATH], path[MAX_PATH], ext[32];
+    wchar_t *p, *q;
+    int n, sel, kind, hasExt;
+    DWORD attr;
+
+    GetWindowTextW(g_hwndFilename, name, MAX_PATH);
+    /* trim spaces at both ends */
+    p = name;
+    while (*p == L' ') p++;
+    n = lstrlenW(p);
+    while (n > 0 && p[n - 1] == L' ') p[--n] = 0;
+
+    if (!*p) {
+        sel = (int)SendMessageW(g_hwndList, LB_GETCURSEL, 0, 0);
+        kind = sel >= 0 ? ItemKind(sel) : PK_HERE;
+        if (kind != PK_HERE) {
+            OnItemActivate();
+        } else {
+            SetFocus(g_hwndFilename);
+        }
+        return;
+    }
+    if (lstrcmpW(p, L"..") == 0) {
+        SetWindowTextW(g_hwndFilename, L"");
+        GoUp();
+        SetFocus(g_hwndList);
+        return;
+    }
+
+    if (*p == L'\\') n = Pw_StrCopy(path, MAX_PATH, p);
+    else n = JoinPathBounded(path, MAX_PATH, g_pickerDir, p);
+    if (!n) {
+        ShowPathTooLong();
+        SetFocus(g_hwndFilename);
+        return;
+    }
+    n = lstrlenW(path);
+    while (n > 1 && path[n - 1] == L'\\') path[--n] = 0;
+
+    if (IsFolder(path)) {
+        SetWindowTextW(g_hwndFilename, L"");
+        GoTo(path);
+        SetFocus(g_hwndList);
+        return;
+    }
+
+    /* Add the extension if the name has none */
+    attr = GetFileAttributesW(path);
+    hasExt = 0;
+    for (q = path + n; q > path && *q != L'\\'; q--) {
+        if (*q == L'.') { hasExt = 1; break; }
+    }
+    if (!hasExt && !(!g_pickerSaveMode && attr != 0xFFFFFFFF)) {
+        GetCurrentFilterExt(ext, 32);
+        if (!ext[0] && g_pickerDefExt) Pw_StrCopy(ext, 32, g_pickerDefExt);
+        if (!AppendExtBounded(path, MAX_PATH, ext)) {
+            ShowPathTooLong();
+            SetFocus(g_hwndFilename);
+            return;
+        }
+        if (IsFolder(path)) {
+            SetWindowTextW(g_hwndFilename, L"");
+            GoTo(path);
+            SetFocus(g_hwndList);
+            return;
+        }
+        attr = GetFileAttributesW(path);
+    }
+
+    /* The file's folder: "\\x.txt" is in the root */
+    q = path + lstrlenW(path);
+    while (q > path && *q != L'\\') q--;
+
+    if (!g_pickerSaveMode) {
+        if (attr == 0xFFFFFFFF) {
+            ShowNotFound(L"file", path);
+            SetFocus(g_hwndFilename);
+            return;
+        }
+    } else {
+        if (q > path) {
+            *q = 0;
+            n = IsFolder(path);
+            if (!n) ShowNotFound(L"folder", path);
+            *q = L'\\';
+            if (!n) {
+                SetFocus(g_hwndFilename);
                 return;
             }
         }
-
-        g_pickerOK = 1;
-        PostMessage(g_hwndPicker, WM_CLOSE, 0, 0);
+        if (attr != 0xFFFFFFFF && !ConfirmReplace(g_hwndPicker, path)) {
+            SetFocus(g_hwndFilename);
+            return;
+        }
     }
+
+    Pw_StrCopy(g_pickerResult, MAX_PATH, path);
+    /* Remember the file's own folder (it may have been typed) */
+    if (q == path) {
+        Pw_StrCopy(g_pickerDir, MAX_PATH, L"\\");
+    } else {
+        *q = 0;
+        Pw_StrCopy(g_pickerDir, MAX_PATH, path);
+    }
+    g_pickerOK = 1;
+    PostMessage(g_hwndPicker, WM_CLOSE, 0, 0);
 }
 
 /*============================================================================
@@ -562,27 +744,43 @@ static wchar_t g_newFolderName[MAX_PATH];
 static HWND g_hwndNewFolderDlg = NULL;
 static HWND g_hwndNewFolderEdit = NULL;
 static int g_newFolderOK = 0;
+static WNDPROC g_pfnNewFolderEditProc = NULL;
+
+/* No dialog manager here, so the name box does Enter and Esc itself. */
+static LRESULT CALLBACK NewFolderEditProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    if (msg == WM_KEYDOWN && (wParam == VK_RETURN || wParam == VK_ESCAPE)) {
+        SendMessageW(g_hwndNewFolderDlg, WM_COMMAND,
+                     wParam == VK_RETURN ? IDOK : IDCANCEL, 0);
+        return 0;
+    }
+    if (msg == WM_CHAR && (wParam == L'\r' || wParam == 27 || wParam == L'\t'))
+        return 0;
+    return CallWindowProc(g_pfnNewFolderEditProc, hwnd, msg, wParam, lParam);
+}
+
+/* The picker is enabled again before the box goes, so activation returns
+ * to it rather than to another program. */
+static void CloseNewFolder(HWND hwnd, int ok)
+{
+    if (ok) GetWindowTextW(g_hwndNewFolderEdit, g_newFolderName, MAX_PATH);
+    g_newFolderOK = ok;
+    EnableWindow(g_hwndPicker, TRUE);
+    DestroyWindow(hwnd);
+}
 
 static LRESULT CALLBACK NewFolderDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     (void)lParam;
     switch (msg) {
     case WM_COMMAND:
-        if (LOWORD(wParam) == IDOK) {
-            GetWindowTextW(g_hwndNewFolderEdit, g_newFolderName, MAX_PATH);
-            g_newFolderOK = 1;
-            DestroyWindow(hwnd);
-            return 0;
-        }
-        if (LOWORD(wParam) == IDCANCEL) {
-            g_newFolderOK = 0;
-            DestroyWindow(hwnd);
+        if (LOWORD(wParam) == IDOK || LOWORD(wParam) == IDCANCEL) {
+            CloseNewFolder(hwnd, LOWORD(wParam) == IDOK);
             return 0;
         }
         break;
     case WM_CLOSE:
-        g_newFolderOK = 0;
-        DestroyWindow(hwnd);
+        CloseNewFolder(hwnd, 0);
         return 0;
     case WM_DESTROY:
         g_hwndNewFolderDlg = NULL;
@@ -597,7 +795,8 @@ static void OnNewFolder(void)
     WNDCLASSW wc;
     RECT rc;
     MSG msg;
-    wchar_t path[MAX_PATH];
+    wchar_t path[MAX_PATH], item[PICKER_ITEM_CHARS];
+    int i;
 
     if (!classRegistered) {
         wc.style = 0;
@@ -630,6 +829,8 @@ static void OnNewFolder(void)
     g_hwndNewFolderEdit = CreateWindowW(L"EDIT", L"",
         WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
         50, 8, 135, 20, g_hwndNewFolderDlg, NULL, g_hInst, NULL);
+    g_pfnNewFolderEditProc = (WNDPROC)SetWindowLong(g_hwndNewFolderEdit,
+        GWL_WNDPROC, (LONG)NewFolderEditProc);
 
     CreateWindowW(L"BUTTON", L"OK",
         WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
@@ -641,11 +842,14 @@ static void OnNewFolder(void)
 
     SetFocus(g_hwndNewFolderEdit);
 
-    /* Modal loop - don't disable picker, just process messages */
+    /* Modal: the picker is disabled until the dialog closes */
+    EnableWindow(g_hwndPicker, FALSE);
     while (g_hwndNewFolderDlg) {
         if (!PumpOne(&msg)) break;
     }
+    EnableWindow(g_hwndPicker, TRUE);   /* again, if WM_QUIT ended the loop */
     SetForegroundWindow(g_hwndPicker);
+    SetFocus(g_hwndList);
 
     if (!g_newFolderOK || !g_newFolderName[0]) return;
 
@@ -657,6 +861,13 @@ static void OnNewFolder(void)
 
     if (CreateDirectoryW(path, NULL)) {
         PopulateFileList();
+        /* select it, so Enter goes in */
+        item[0] = L'[';
+        if (Pw_StrCopy(item + 1, PICKER_ITEM_CHARS - 1, g_newFolderName) &&
+                Pw_StrAppend(item, PICKER_ITEM_CHARS, L"]")) {
+            i = (int)SendMessageW(g_hwndList, LB_FINDSTRINGEXACT, (WPARAM)-1, (LPARAM)item);
+            if (i >= 0) SendMessageW(g_hwndList, LB_SETCURSEL, i, 0);
+        }
     } else {
         MessageBoxW(g_hwndPicker, L"Could not create the folder. A file or folder "
                                   L"with that name may already exist, or the volume "
@@ -669,45 +880,52 @@ static void OnNewFolder(void)
 ** Type-ahead: jump to first file matching typed prefix
 **============================================================================*/
 
-static int MatchPrefix(const wchar_t *item, const wchar_t *prefix, int prefixLen)
+/* item starts with prefix, ignoring case; a folder's "[" is skipped. */
+static int MatchPrefix(const wchar_t *item, int folder, const wchar_t *prefix, int prefixLen)
 {
     const wchar_t *p = item;
     int i;
-    wchar_t ic, pc;
 
-    if (*p == L'[') p++;
+    if (folder && *p == L'[') p++;
 
     for (i = 0; i < prefixLen && *p; i++, p++) {
-        ic = *p; pc = prefix[i];
-        if (ic >= L'a' && ic <= L'z') ic -= 32;
-        if (pc >= L'a' && pc <= L'z') pc -= 32;
-        if (ic != pc) return 0;
+        if (Pw_FoldCase(*p) != Pw_FoldCase(prefix[i])) return 0;
     }
     return (i == prefixLen);
 }
 
+/* Typing in the list jumps to the next entry starting with what was typed
+ * in the last TYPEAHEAD_TIMEOUT ms. The same letter again moves on to the
+ * next entry starting with it. */
 static void OnTypeAhead(wchar_t ch)
 {
-    int count, i, start;
-    wchar_t item[MAX_PATH];
+    int count, i, sel, start, kind;
+    wchar_t item[PICKER_ITEM_CHARS];
 
-    if (g_typeAheadLen < TYPEAHEAD_MAX) {
-        g_typeAhead[g_typeAheadLen++] = ch;
-        g_typeAhead[g_typeAheadLen] = 0;
+    sel = (int)SendMessageW(g_hwndList, LB_GETCURSEL, 0, 0);
+    if (g_typeAheadLen == 1 && Pw_FoldCase(g_typeAhead[0]) == Pw_FoldCase(ch)) {
+        start = sel + 1;
+    } else {
+        if (g_typeAheadLen < TYPEAHEAD_MAX) {
+            g_typeAhead[g_typeAheadLen++] = ch;
+            g_typeAhead[g_typeAheadLen] = 0;
+        }
+        start = g_typeAheadLen == 1 ? sel + 1 : sel;
     }
+    if (start < 0) start = 0;
 
     KillTimer(g_hwndPicker, TYPEAHEAD_TIMER_ID);
     SetTimer(g_hwndPicker, TYPEAHEAD_TIMER_ID, TYPEAHEAD_TIMEOUT, NULL);
 
     count = (int)SendMessageW(g_hwndList, LB_GETCOUNT, 0, 0);
-    start = (int)SendMessageW(g_hwndList, LB_GETCURSEL, 0, 0);
-    if (start < 0) start = 0;
-
     for (i = 0; i < count; i++) {
         int idx = (start + i) % count;
+        kind = ItemKind(idx);
+        if (kind == PK_UP || kind == PK_HERE) continue;
         SendMessageW(g_hwndList, LB_GETTEXT, idx, (LPARAM)item);
-        if (MatchPrefix(item, g_typeAhead, g_typeAheadLen)) {
+        if (MatchPrefix(item, kind == PK_FOLDER, g_typeAhead, g_typeAheadLen)) {
             SendMessageW(g_hwndList, LB_SETCURSEL, idx, 0);
+            SyncName(idx);
             return;
         }
     }
@@ -717,11 +935,13 @@ static void OnTypeAhead(wchar_t ch)
 ** Tab navigation
 **============================================================================*/
 
+/* List, name box, filter, New Folder (Save As only), OK, Cancel. */
 static void TabNext(HWND from)
 {
     if (from == g_hwndList) SetFocus(g_hwndFilename);
     else if (from == g_hwndFilename) SetFocus(g_hwndFilter);
-    else if (from == g_hwndFilter) SetFocus(g_hwndOK);
+    else if (from == g_hwndFilter) SetFocus(g_pickerSaveMode ? g_hwndNewFolder : g_hwndOK);
+    else if (from == g_hwndNewFolder) SetFocus(g_hwndOK);
     else if (from == g_hwndOK) SetFocus(g_hwndCancel);
     else SetFocus(g_hwndList);
 }
@@ -731,7 +951,8 @@ static void TabPrev(HWND from)
     if (from == g_hwndList) SetFocus(g_hwndCancel);
     else if (from == g_hwndFilename) SetFocus(g_hwndList);
     else if (from == g_hwndFilter) SetFocus(g_hwndFilename);
-    else if (from == g_hwndOK) SetFocus(g_hwndFilter);
+    else if (from == g_hwndNewFolder) SetFocus(g_hwndFilter);
+    else if (from == g_hwndOK) SetFocus(g_pickerSaveMode ? g_hwndNewFolder : g_hwndFilter);
     else SetFocus(g_hwndOK);
 }
 
@@ -826,27 +1047,18 @@ static LRESULT CALLBACK PickerListProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             return 0;
         }
         if (wParam == VK_BACK) {
-            if (lstrcmpW(g_pickerDir, L"\\") != 0) {
-                wchar_t *p = g_pickerDir + lstrlenW(g_pickerDir) - 1;
-                while (p > g_pickerDir && *p != L'\\') p--;
-                if (p == g_pickerDir) {
-                    Pw_StrCopy(g_pickerDir, MAX_PATH, L"\\");
-                } else {
-                    *p = 0;
-                }
-                PopulateFileList();
-            }
+            GoUp();
             return 0;
         }
     }
     if (msg == WM_CHAR) {
-        if ((wParam >= L'A' && wParam <= L'Z') ||
-            (wParam >= L'a' && wParam <= L'z') ||
-            (wParam >= L'0' && wParam <= L'9')) {
+        /* any printable character; a space only inside a search */
+        if ((wParam > L' ' && wParam != 0x7F) ||
+            (wParam == L' ' && g_typeAheadLen > 0)) {
             OnTypeAhead((wchar_t)wParam);
             return 0;
         }
-        if (wParam == L'\r') return 0;
+        if (wParam == L'\r' || wParam == L'\b') return 0;
     }
     return CallWindowProc(g_pfnListProc, hwnd, msg, wParam, lParam);
 }
@@ -863,59 +1075,7 @@ static LRESULT CALLBACK PickerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         WORD notify = HIWORD(wParam);
 
         if (cmd == IDOK) {
-            wchar_t filename[MAX_PATH];
-            GetWindowTextW(g_hwndFilename, filename, MAX_PATH);
-
-            if (filename[0]) {
-                wchar_t *p;
-                wchar_t ext[32];
-                int hasExt = 0;
-
-                if (!JoinPathBounded(g_pickerResult, MAX_PATH, g_pickerDir, filename)) {
-                    ShowPathTooLong();
-                    SetFocus(g_hwndFilename);
-                    return 0;
-                }
-
-                /* Add extension if missing */
-                p = g_pickerResult + lstrlenW(g_pickerResult);
-                while (p > g_pickerResult && *p != L'\\') {
-                    if (*p == L'.') { hasExt = 1; break; }
-                    p--;
-                }
-                if (!hasExt) {
-                    GetCurrentFilterExt(ext, 32);
-                    if (ext[0]) {
-                        if (!AppendExtBounded(g_pickerResult, MAX_PATH, ext)) {
-                            ShowPathTooLong();
-                            SetFocus(g_hwndFilename);
-                            return 0;
-                        }
-                    } else if (g_pickerDefExt && g_pickerDefExt[0]) {
-                        if (!AppendExtBounded(g_pickerResult, MAX_PATH, g_pickerDefExt)) {
-                            ShowPathTooLong();
-                            SetFocus(g_hwndFilename);
-                            return 0;
-                        }
-                    }
-                }
-
-                /* Confirm overwrite in save mode */
-                if (g_pickerSaveMode) {
-                    HANDLE hTest = CreateFileW(g_pickerResult, 0, 0, NULL,
-                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-                    if (hTest != INVALID_HANDLE_VALUE) {
-                        CloseHandle(hTest);
-                        if (!ConfirmReplace(hwnd, g_pickerResult)) {
-                            SetFocus(g_hwndFilename);
-                            return 0;
-                        }
-                    }
-                }
-
-                g_pickerOK = 1;
-            }
-            PostMessage(hwnd, WM_CLOSE, 0, 0);
+            OnOK();
             return 0;
         }
         if (cmd == IDCANCEL) {
@@ -928,14 +1088,7 @@ static LRESULT CALLBACK PickerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             return 0;
         }
         if (cmd == 101 && notify == LBN_SELCHANGE) {
-            int sel = (int)SendMessageW(g_hwndList, LB_GETCURSEL, 0, 0);
-            if (sel >= 0) {
-                wchar_t item[PICKER_ITEM_CHARS];
-                SendMessageW(g_hwndList, LB_GETTEXT, sel, (LPARAM)item);
-                if (item[0] != L'[') {
-                    SetWindowTextW(g_hwndFilename, item);
-                }
-            }
+            SyncName((int)SendMessageW(g_hwndList, LB_GETCURSEL, 0, 0));
             return 0;
         }
         if (cmd == 103 && notify == CBN_SELCHANGE) {
@@ -991,35 +1144,31 @@ int FilePicker(HWND hwndOwner, wchar_t *filePath, int maxPath,
     g_pickerOK = 0;
     g_pickerDone = 0;
 
-    /* Use last directory if available, otherwise default directory, otherwise root */
-    if (g_lastDir[0]) {
-        Pw_StrCopy(g_pickerDir, MAX_PATH, g_lastDir);
-    } else if (initialDir && initialDir[0]) {
-        if (!Pw_StrCopy(g_pickerDir, MAX_PATH, initialDir)) {
-            Pw_StrCopy(g_pickerDir, MAX_PATH, L"\\");
+    /* Start in the given file's folder (Save As), else the last folder
+     * used, else initialDir, else \\My Documents, else the root. A last
+     * folder that's gone is forgotten. */
+    g_pickerDir[0] = 0;
+    if (filePath && filePath[0]) {
+        const wchar_t *fn = filePath, *p;
+        for (p = filePath; *p; p++) {
+            if (*p == L'\\') fn = p + 1;
         }
-    } else {
-        DWORD attr = GetFileAttributesW(g_defaultDir);
-        if (attr != 0xFFFFFFFF && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
-            Pw_StrCopy(g_pickerDir, MAX_PATH, g_defaultDir);
+        if (fn > filePath && Pw_StrCopy(g_pickerDir, MAX_PATH, filePath)) {
+            g_pickerDir[fn - filePath == 1 ? 1 : fn - filePath - 1] = 0;
+            if (!IsFolder(g_pickerDir)) g_pickerDir[0] = 0;
         } else {
-            Pw_StrCopy(g_pickerDir, MAX_PATH, L"\\");
+            g_pickerDir[0] = 0;
         }
     }
-
-    /* Verify directory exists, fall back to default then root */
-    if (lstrcmpW(g_pickerDir, L"\\") != 0 && lstrcmpW(g_pickerDir, g_defaultDir) != 0) {
-        DWORD attr = GetFileAttributesW(g_pickerDir);
-        if (attr == 0xFFFFFFFF || !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
-            g_lastDir[0] = 0;  /* Clear invalid saved directory */
-            /* Try default directory */
-            attr = GetFileAttributesW(g_defaultDir);
-            if (attr != 0xFFFFFFFF && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
-                Pw_StrCopy(g_pickerDir, MAX_PATH, g_defaultDir);
-            } else {
-                Pw_StrCopy(g_pickerDir, MAX_PATH, L"\\");
-            }
-        }
+    if (!g_pickerDir[0] && g_lastDir[0]) {
+        if (IsFolder(g_lastDir)) Pw_StrCopy(g_pickerDir, MAX_PATH, g_lastDir);
+        else g_lastDir[0] = 0;
+    }
+    if (!g_pickerDir[0] && initialDir && initialDir[0] && IsFolder(initialDir)) {
+        Pw_StrCopy(g_pickerDir, MAX_PATH, initialDir);
+    }
+    if (!g_pickerDir[0]) {
+        Pw_StrCopy(g_pickerDir, MAX_PATH, IsFolder(g_defaultDir) ? g_defaultDir : L"\\");
     }
 
     /* Pre-fill filename if provided */
