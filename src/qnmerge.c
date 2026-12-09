@@ -5,6 +5,7 @@
 #include "pwutil.h"
 #include "quicknote.h"
 #include "qnmerge.h"
+#include "search.h"
 
 #define QMERGE_OLD_PATH L"\\Notes"   /* 0.3's, on a card */
 
@@ -131,4 +132,15 @@ int QMerge_VolumePaths(const wchar_t *path, int card, const wchar_t **out)
     if (!Listed(out, n, QNOTE_DEFAULT_PATH)) out[n++] = QNOTE_DEFAULT_PATH;
     if (card && !Listed(out, n, QMERGE_OLD_PATH)) out[n++] = QMERGE_OLD_PATH;
     return n;
+}
+
+int QMerge_Contains(const PwDoc *hay, PwDoc *part)
+{
+    int n = Doc_Length(part), pos;
+    const wchar_t *text;
+
+    if (n == 0) return 1;
+    if (n > Doc_Length(hay)) return 0;
+    text = Doc_ContigPtr(part, 0, n);
+    return text && Search_Find(hay, text, n, 0, PW_FIND_MATCHCASE, &pos, NULL);
 }

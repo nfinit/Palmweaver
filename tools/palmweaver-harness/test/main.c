@@ -60,6 +60,7 @@ void suite_qnmerge_name(void);
 void suite_qnmerge_order(void);
 void suite_qnmerge_separator(void);
 void suite_qnmerge_paths(void);
+void suite_qnmerge_contains(void);
 void suite_cmdline_path(void);
 void suite_cmdline_limits(void);
 void suite_cmdline_switch(void);
@@ -121,6 +122,7 @@ int main(void)
     RUN_SUITE(suite_qnmerge_order);
     RUN_SUITE(suite_qnmerge_separator);
     RUN_SUITE(suite_qnmerge_paths);
+    RUN_SUITE(suite_qnmerge_contains);
     RUN_SUITE(suite_cmdline_path);
     RUN_SUITE(suite_cmdline_limits);
     RUN_SUITE(suite_cmdline_switch);

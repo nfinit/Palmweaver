@@ -6,6 +6,56 @@
 #include "pwutil.h"
 #include "quicknote.h"
 #include "qnmerge.h"
+#include "doc.h"
+
+static void SetDoc(PwDoc *d, const wchar_t *text)
+{
+    Doc_Replace(d, 0, Doc_Length(d), text, (int)lstrlenW(text));
+}
+
+/* A part already in the destination note: left behind by an earlier
+ * merge (its delete failed), so a join skips it instead of doubling it. */
+void suite_qnmerge_contains(void)
+{
+    PwDoc hay, part;
+
+    CHECK_EQ_INT(Doc_Init(&hay), PW_OK);
+    CHECK_EQ_INT(Doc_Init(&part), PW_OK);
+    SetDoc(&hay, L"first note\n\nsecond note\nline two\n\nthird");
+
+    SetDoc(&part, L"second note\nline two\n");
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 1);
+    SetDoc(&part, L"first note");
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 1);
+    SetDoc(&part, L"third");
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 1);
+    SetDoc(&part, L"first note\n\nsecond note\nline two\n\nthird");   /* all of it */
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 1);
+
+    SetDoc(&part, L"Second note");   /* case counts */
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 0);
+    SetDoc(&part, L"second note\nline three");   /* edited since */
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 0);
+    SetDoc(&part, L"first note\n\nsecond note\nline two\n\nthird!");   /* longer */
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 0);
+
+    SetDoc(&part, L"");   /* an empty part adds nothing anyway */
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 1);
+    SetDoc(&hay, L"");
+    SetDoc(&part, L"x");
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 0);
+
+    /* The gap anywhere: text split across it still matches. */
+    SetDoc(&hay, L"abcdef");
+    Doc_Replace(&hay, 3, 3, L"XY", 2);   /* "abcXYdef", gap moved mid-text */
+    SetDoc(&part, L"cXYd");
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 1);
+    Doc_Replace(&part, 2, 2, L"Q", 1);   /* "cXQYd": not in it */
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 0);
+
+    Doc_Free(&part);
+    Doc_Free(&hay);
+}
 
 void suite_qnmerge_name(void)
 {

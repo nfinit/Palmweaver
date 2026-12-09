@@ -189,17 +189,36 @@ static int BusyNote(void)
 
 /* ---- merging --------------------------------------------------------- */
 
+/* Load note nt into d; FILE_OK, or a FILE_ERR_* with bad naming the
+ * file (the folder for a path too long). */
+static int LoadNote(const QMergeNote *nt, PwDoc *d, PwTextInfo *info, wchar_t *bad)
+{
+    static wchar_t path[MAX_PATH];
+    int st;
+
+    if (!NotePath(nt, path)) {
+        Pw_StrCopy(bad, MAX_PATH, M.folders[nt->folder].path);
+        return FILE_ERR_PATH;
+    }
+    st = File_Load(path, d, info);
+    if (st != FILE_OK) Pw_StrCopy(bad, MAX_PATH, path);
+    return st;
+}
+
 /* Join notes n[0..count) (one day, oldest first) into target. FILE_OK
  * or a FILE_ERR_*; bad names the file it stopped at (the folder for a
- * path too long, the temp file for FILE_ERR_RENAME). */
+ * path too long, the temp file for FILE_ERR_RENAME). A part whose text
+ * is already in the destination's own note (left behind by an earlier
+ * merge whose delete failed) is skipped, not added twice; if every
+ * other part is, the destination isn't rewritten. */
 static int Join(const QMergeNote *n, int count, int dest, const wchar_t *target,
                 wchar_t *bad)
 {
-    static wchar_t path[MAX_PATH];
-    PwDoc all, part;
+    static wchar_t temp[MAX_PATH];
+    PwDoc all, part, mine;
     PwTextInfo info, keep;
     const wchar_t *text;
-    int k, len, plen, sep, enc, st = FILE_OK;
+    int k, len, plen, sep, enc, st = FILE_OK, hasMine = 0, added = 0;
 
     bad[0] = 0;
     if (Doc_Init(&all) != PW_OK) return FILE_ERR_NOMEM;
@@ -207,21 +226,27 @@ static int Join(const QMergeNote *n, int count, int dest, const wchar_t *target,
         Doc_Free(&all);
         return FILE_ERR_NOMEM;
     }
+    if (Doc_Init(&mine) != PW_OK) {
+        Doc_Free(&part);
+        Doc_Free(&all);
+        return FILE_ERR_NOMEM;
+    }
+    for (k = 0; k < count && n[k].folder != dest; k++) {}
+    if (k < count) {   /* the destination's own note, to compare against */
+        st = LoadNote(&n[k], &mine, &info, bad);
+        hasMine = (st == FILE_OK);
+    }
     keep.encoding = PW_ENC_UTF16LE;   /* as a new Quick Note */
     keep.newline = PW_NL_CRLF;
     for (k = 0; k < count && st == FILE_OK; k++) {
-        if (!NotePath(&n[k], path)) {
-            st = FILE_ERR_PATH;
-            Pw_StrCopy(bad, MAX_PATH, M.folders[n[k].folder].path);
-            break;
-        }
-        st = File_Load(path, &part, &info);
-        if (st != FILE_OK) {
-            Pw_StrCopy(bad, MAX_PATH, path);
-            break;
-        }
+        st = LoadNote(&n[k], &part, &info, bad);
+        if (st != FILE_OK) break;
         /* Saved as the destination's own note was, else as the oldest. */
         if (k == 0 || n[k].folder == dest) keep = info;
+        if (n[k].folder != dest) {
+            if (hasMine && QMerge_Contains(&mine, &part)) continue;   /* merged before */
+            added++;
+        }
         plen = Doc_Length(&part);
         if (plen == 0) continue;
         len = Doc_Length(&all);
@@ -233,16 +258,17 @@ static int Join(const QMergeNote *n, int count, int dest, const wchar_t *target,
             st = FILE_ERR_NOMEM;
         }
     }
-    if (st == FILE_OK) {
+    if (st == FILE_OK && (added > 0 || !hasMine)) {
         enc = keep.encoding;
         if (enc == PW_ENC_ACP && Text_CountUnencodable(&all, PW_ENC_ACP) != 0) {
             enc = PW_ENC_UTF8BOM;   /* a part's characters ANSI can't hold */
         }
-        st = File_SaveSafe(target, &all, enc, keep.newline, path, MAX_PATH);
-        if (st != FILE_OK) Pw_StrCopy(bad, MAX_PATH, st == FILE_ERR_RENAME ? path : target);
+        st = File_SaveSafe(target, &all, enc, keep.newline, temp, MAX_PATH);
+        if (st != FILE_OK) Pw_StrCopy(bad, MAX_PATH, st == FILE_ERR_RENAME ? temp : target);
     } else if (st == FILE_ERR_NOMEM) {
         Pw_StrCopy(bad, MAX_PATH, target);
     }
+    Doc_Free(&mine);
     Doc_Free(&part);
     Doc_Free(&all);
     return st;

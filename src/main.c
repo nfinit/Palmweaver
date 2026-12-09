@@ -31,6 +31,7 @@
 #include "quicknote.h"
 #include "qnstore.h"
 #include "mergedlg.h"
+#include "qnmerge.h"
 
 /* Constants older CE SDK headers may lack (0.3 and 2089). */
 #ifndef ICON_SMALL
@@ -71,6 +72,7 @@
  * so a 0.3 window never answers. */
 #define PWM_QN_QUERY    (WM_APP + 0x50)   /* "are you the Quick Note window?" */
 #define PWM_QN_ACTIVATE (WM_APP + 0x51)   /* "bring today's note up" */
+#define PWM_NOTE_QUERY  (WM_APP + 0x52)   /* "have you a note open?" (Merge Quick Notes) */
 #define QN_ANSWER       0x514E            /* PWM_QN_QUERY's yes ('QN') */
 #define QN_START_MS     5000              /* a second Ctrl+Q this soon waits for the first */
 #define TASKBAR_CLASS  L"HHTaskBar"    /* the H/PC taskbar (V03_LESSONS) */
@@ -1122,20 +1124,43 @@ static void DoOpenRecent(int i)
  * bar says where the note went. Notes stay out of Recent Files.
  */
 
-/* Our Quick Note window, other than exclude, or NULL. Every window of
- * our class is asked (0.3's walk, device-proven). */
-static HWND FindQuickNote(HWND exclude)
+/* Our window, other than exclude, that answers query with QN_ANSWER, or
+ * NULL. Every window of our class is asked (0.3's walk, device-proven). */
+static HWND FindAsking(HWND exclude, UINT query)
 {
     wchar_t cls[32];
     HWND w = FindWindowW(APP_CLASS, NULL);
 
     while (w) {
-        if (w != exclude && SendMessageW(w, PWM_QN_QUERY, 0, 0) == QN_ANSWER) return w;
+        if (w != exclude && SendMessageW(w, query, 0, 0) == QN_ANSWER) return w;
         do {
             w = GetWindow(w, GW_HWNDNEXT);
         } while (w && (GetClassNameW(w, cls, 32) <= 0 || lstrcmpW(cls, APP_CLASS) != 0));
     }
     return NULL;
+}
+
+/* Our Quick Note window, other than exclude, or NULL. */
+static HWND FindQuickNote(HWND exclude)
+{
+    return FindAsking(exclude, PWM_QN_QUERY);
+}
+
+/* Does this window hold a note? The Quick Note window, or any file
+ * named like one (YYYY-MM-DD.txt), wherever it is: cautious, so a
+ * merge never moves a note from under a window that would save it
+ * back (owner's case: today's note open from device memory when a
+ * card is made the preferred volume). */
+static int HoldsNote(void)
+{
+    const wchar_t *p, *name = A.path;
+    int y, m, d;
+
+    if (A.quickNote) return 1;
+    for (p = A.path; *p; p++) {
+        if (*p == L'\\') name = p + 1;
+    }
+    return QMerge_ParseName(name, &y, &m, &d);
 }
 
 static void ActivateQuickNote(HWND w)
@@ -1546,9 +1571,9 @@ static void SetNotesPlace(const PwOptions *o, int placeChanged)
 }
 
 /*
- * Tools > Merge Quick Notes (mergedlg.c). Not while another window has
- * Quick Note open (it would save over a note being merged), nor while
- * this one has a note open (mergedlg checks). Afterwards the chosen
+ * Tools > Merge Quick Notes (mergedlg.c). Not while another window holds
+ * a note (HoldsNote: it would save a moved note back, or over a merged
+ * one), nor while this one does (mergedlg checks). Afterwards the chosen
  * volume can become the Preferred one, so new notes don't split again.
  */
 static void DoMergeNotes(void)
@@ -1556,11 +1581,13 @@ static void DoMergeNotes(void)
     static MergeArgs a;   /* ~520 bytes of card name: not on the stack */
     wchar_t folder[MAX_PATH];
     const wchar_t *card;
+    HWND w;
 
-    if (!A.quickNote && FindQuickNote(A.main)) {
-        MessageBoxW(A.main, L"Quick Notes cannot be merged while the Quick Note "
-                           L"window is open. Close it, and then try again.",
-                    APP_NAME, MB_OK | MB_ICONEXCLAMATION);
+    w = FindAsking(A.main, PWM_NOTE_QUERY);
+    if (w) {
+        MessageBoxW(A.main, L"A Quick Note is open in another window. Close it, and then "
+                            L"try again.", APP_NAME, MB_OK | MB_ICONEXCLAMATION);
+        SetForegroundWindow(w);   /* the one to close */
         return;
     }
     LoadQnSettings();   /* the other process may have changed them */
@@ -2855,6 +2882,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case PWM_QN_QUERY:
         return A.quickNote ? QN_ANSWER : 0;
+
+    case PWM_NOTE_QUERY:
+        return HoldsNote() ? QN_ANSWER : 0;
 
     case PWM_QN_ACTIVATE:
         if (A.quickNote) {
