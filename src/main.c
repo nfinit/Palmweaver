@@ -2533,9 +2533,11 @@ static BOOL CALLBACK AboutProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     case WM_INITDIALOG:
         GetWindowRect(A.main, &o);
         GetWindowRect(dlg, &d);
-        MoveWindow(dlg, o.left + ((o.right - o.left) - (d.right - d.left)) / 2,
-                   o.top + ((o.bottom - o.top) - (d.bottom - d.top)) / 2,
-                   d.right - d.left, d.bottom - d.top, FALSE);
+        o.left += ((o.right - o.left) - (d.right - d.left)) / 2;
+        o.top += ((o.bottom - o.top) - (d.bottom - d.top)) / 2;
+        if (o.left < 0) o.left = 0;   /* larger than the window: keep the */
+        if (o.top < 0) o.top = 0;     /* caption on the screen */
+        MoveWindow(dlg, o.left, o.top, d.right - d.left, d.bottom - d.top, FALSE);
         SetDlgItemTextW(dlg, IDC_ABOUT_COPYRIGHT, L"Copyright \x00A9 2026 NFINIT systems");
         SetDlgItemTextW(dlg, IDC_ABOUT_VERSION, PALMWEAVER_VERSION);
         SetDlgItemTextW(dlg, IDC_ABOUT_BUILD, ABOUT_CPU ABOUT_DEBUG);

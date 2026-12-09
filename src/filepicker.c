@@ -131,6 +131,18 @@ static int AppendExtBounded(wchar_t *path, int pathChars, const wchar_t *ext)
     return Pw_StrAppend(path, pathChars, ext);
 }
 
+/* x, y to centre a w x h window on owner, top-left kept on screen. */
+static void CentreOn(HWND owner, int w, int h, int *x, int *y)
+{
+    RECT rc;
+
+    GetWindowRect(owner, &rc);
+    *x = rc.left + (rc.right - rc.left - w) / 2;
+    *y = rc.top + (rc.bottom - rc.top - h) / 2;
+    if (*x < 0) *x = 0;
+    if (*y < 0) *y = 0;
+}
+
 static void ShowPathTooLong(void)
 {
     MessageBoxW(g_hwndPicker,
@@ -793,10 +805,9 @@ static void OnNewFolder(void)
 {
     static int classRegistered = 0;
     WNDCLASSW wc;
-    RECT rc;
     MSG msg;
     wchar_t path[MAX_PATH], item[PICKER_ITEM_CHARS];
-    int i;
+    int i, x, y;
 
     if (!classRegistered) {
         wc.style = 0;
@@ -816,10 +827,10 @@ static void OnNewFolder(void)
     g_newFolderName[0] = 0;
     g_newFolderOK = 0;
 
-    GetWindowRect(g_hwndPicker, &rc);
+    CentreOn(g_hwndPicker, 200, 95, &x, &y);
     g_hwndNewFolderDlg = CreateWindowExW(0, L"PalmweaverNewFolder", L"New Folder",
         WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU,
-        rc.left + 30, rc.top + 40, 200, 95,
+        x, y, 200, 95,
         g_hwndPicker, NULL, g_hInst, NULL);
 
     CreateWindowW(L"STATIC", L"Name:",
@@ -1132,8 +1143,7 @@ int FilePicker(HWND hwndOwner, wchar_t *filePath, int maxPath,
     static int classRegistered = 0;
     WNDCLASSW wc;
     MSG msg;
-    RECT rc;
-    int dlgW = 360, dlgH = 195;
+    int dlgW = 360, dlgH = 195, x, y;
     int filterW = 70;
 
     /* Initialize state */
@@ -1198,11 +1208,12 @@ int FilePicker(HWND hwndOwner, wchar_t *filePath, int maxPath,
         classRegistered = 1;
     }
 
-    GetWindowRect(hwndOwner, &rc);
+    /* Centred, as the H/PC's own Open and Save As are */
+    CentreOn(hwndOwner, dlgW, dlgH, &x, &y);
     g_hwndPicker = CreateWindowExW(0,
         L"PalmweaverFilePicker", title ? title : L"Select File",
         WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU,
-        rc.left + 20, rc.top + 10, dlgW, dlgH,
+        x, y, dlgW, dlgH,
         hwndOwner, NULL, g_hInst, NULL);
 
     /* Path display */

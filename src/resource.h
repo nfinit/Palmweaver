@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.86"
+#define PALMWEAVER_VERSION      L"0.4.0.87"
 
 /*
  * Debug menu (timing readout, volumes, window geometry): development
@@ -89,6 +89,17 @@
 #define IDM_TOOLS_QNMERGE       601   /* Tools > Merge Quick Notes */
 
 /* Dialogs (palmweaver.rc) and their controls. */
+/* Dialog font size in points (Tahoma). CE's system font is Tahoma 9
+ * (Microsoft's H/PC design guide); 8 until 0.4.0.87, from 2089. */
+#define PW_DLG_FONT             9
+
+/* OK in the title bar, beside the X (CE; H/PC guide: "If the only buttons
+ * are OK and X/Cancel, place them in the top right corner"). Standard CE
+ * value, for headers that lack it. */
+#ifndef WS_EX_CAPTIONOKBTN
+#define WS_EX_CAPTIONOKBTN      0x80000000L
+#endif
+
 #define IDD_FIND                110
 #define IDD_REPLACE             111
 #define IDD_GOTO                112

@@ -83,14 +83,17 @@ static int ReplaceTop(void)
 static void CenterOnOwner(HWND dlg)
 {
     RECT o, d;
-    int w, h;
+    int w, h, x, y;
 
     GetWindowRect(F.owner, &o);
     GetWindowRect(dlg, &d);
     w = d.right - d.left;
     h = d.bottom - d.top;
-    MoveWindow(dlg, o.left + (o.right - o.left - w) / 2,
-               o.top + (o.bottom - o.top - h) / 2, w, h, FALSE);
+    x = o.left + (o.right - o.left - w) / 2;
+    y = o.top + (o.bottom - o.top - h) / 2;
+    if (x < 0) x = 0;   /* larger than the window: keep the caption on */
+    if (y < 0) y = 0;   /* the screen */
+    MoveWindow(dlg, x, y, w, h, FALSE);
 }
 
 /* Replace sits at the bottom right of the text, left of the scrollbar,
