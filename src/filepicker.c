@@ -244,6 +244,45 @@ static void GetCurrentFilterExt(wchar_t *ext, int maxLen)
     }
 }
 
+/* 1 if ext (no dot) is one of the filter's own ("*.txt" -> txt). */
+static int IsFilterExt(const wchar_t *ext)
+{
+    const wchar_t *p = g_pickerFilter;
+
+    if (!p) return 0;
+    while (*p) {
+        while (*p) p++;   /* the description */
+        p++;
+        if (!*p) break;
+        if (p[0] == L'*' && p[1] == L'.' && lstrcmpiW(p + 2, ext) == 0) return 1;
+        while (*p) p++;
+        p++;
+    }
+    return 0;
+}
+
+/* Save As: choosing a type changes the name's extension to match ("x.txt"
+ * with Markdown becomes "x.md"), when the name has one of the list's own.
+ * All Files, or another extension, leaves the name as typed (owner,
+ * 2026-12-09: the type alone didn't change what was saved). */
+static void ReSuffix(void)
+{
+    wchar_t name[MAX_PATH], ext[32];
+    wchar_t *p, *dot = NULL;
+
+    GetCurrentFilterExt(ext, 32);
+    if (!ext[0]) return;
+    GetWindowTextW(g_hwndFilename, name, MAX_PATH);
+    for (p = name; *p; p++) {
+        if (*p == L'.') dot = p;
+        else if (*p == L'\\') dot = NULL;
+    }
+    if (!dot || lstrcmpiW(dot + 1, ext) == 0 || !IsFilterExt(dot + 1)) return;
+    dot[1] = 0;
+    if (!Pw_StrAppend(name, MAX_PATH, ext)) return;
+    SetWindowTextW(g_hwndFilename, name);
+}
+
 /*============================================================================
 ** Populate filter combobox from filter string
 **============================================================================*/
@@ -665,7 +704,7 @@ static void OnOK(void)
     if (lstrcmpW(p, L"..") == 0) {
         SetWindowTextW(g_hwndFilename, L"");
         GoUp();
-        SetFocus(g_hwndList);
+        SetFocus(g_hwndFilename);   /* keep typing paths */
         return;
     }
 
@@ -679,10 +718,10 @@ static void OnOK(void)
     n = lstrlenW(path);
     while (n > 1 && path[n - 1] == L'\\') path[--n] = 0;
 
-    if (IsFolder(path)) {
+    if (IsFolder(path)) {   /* focus to the name box: keep typing paths (owner) */
         SetWindowTextW(g_hwndFilename, L"");
         GoTo(path);
-        SetFocus(g_hwndList);
+        SetFocus(g_hwndFilename);
         return;
     }
 
@@ -703,7 +742,7 @@ static void OnOK(void)
         if (IsFolder(path)) {
             SetWindowTextW(g_hwndFilename, L"");
             GoTo(path);
-            SetFocus(g_hwndList);
+            SetFocus(g_hwndFilename);
             return;
         }
         attr = GetFileAttributesW(path);
@@ -1109,6 +1148,7 @@ static LRESULT CALLBACK PickerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         }
         if (cmd == 103 && notify == CBN_SELCHANGE) {
             PopulateFileList();
+            if (g_pickerSaveMode) ReSuffix();
             return 0;
         }
         if (cmd == IDC_NEWFOLDER) {

@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.90"
+#define PALMWEAVER_VERSION      L"0.4.0.91"
 
 /*
  * Debug menu (timing readout, volumes, window geometry): development
@@ -84,7 +84,7 @@
 #define IDM_VIEW_FONTDEFAULT    359
 #define IDM_VIEW_THEME0         361   /* Default; 362-364 Green, Amber, Blue */
 #define IDM_VIEW_THEMEDSEL      365
-#define IDM_VIEW_GUIDE          366   /* Column Indicator */
+#define IDM_VIEW_GUIDE          366   /* Reflow Indicator (was Column Indicator) */
 #define IDM_HELP_ABOUT          401
 #define IDM_TOOLS_QNMERGE       601   /* Tools > Merge Quick Notes */
 

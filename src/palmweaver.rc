@@ -53,7 +53,7 @@ FONT PW_DLG_FONT, "Tahoma"
 BEGIN
     LTEXT           "&Line:", IDC_LINE_LABEL, 4, 6, 88, 8
     EDITTEXT        IDC_LINE, 4, 18, 88, 12, ES_NUMBER | ES_AUTOHSCROLL
-    DEFPUSHBUTTON   "&Go", IDOK, 98, 4, 48, 13
+    DEFPUSHBUTTON   "&Go", IDOK, 98, 17, 48, 13   /* on the box's row */
 END
 
 /* Options: settings without a menu item, on three pages (0.3 had tabs

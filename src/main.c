@@ -104,7 +104,7 @@ static struct {
     int fontSize;             /* its cell height in px: one of g_fontSizes */
     int fixedOnly;            /* Options lists fixed-width fonts only */
     int inverse;              /* View > Inverse Colors */
-    int showGuide;            /* View > Column Indicator (at colLimit) */
+    int showGuide;            /* View > Reflow Indicator (at colLimit; "Column Indicator" until 0.4.0.91) */
     int autoWrap;             /* Options > Editor: auto-wrap while typing (at colLimit) */
     COLORREF colGuide;        /* its colour as shown (ApplyColors) */
     int theme;                /* View > Theme: 0 = Default (system colours) */
@@ -311,7 +311,7 @@ static const KeyBind g_keys[] = {
     { 'W', MOD_A, IDM_VIEW_WORDWRAP },
     { 'L', MOD_A, IDM_VIEW_LINENUMS },
     { 'I', MOD_A, IDM_VIEW_INVERSE },
-    { 'C', MOD_A, IDM_VIEW_GUIDE },
+    { 'R', MOD_A, IDM_VIEW_GUIDE },
     { 'B', MOD_A, IDM_VIEW_STATUSBAR },
     { 'S', MOD_A, IDM_VIEW_SCROLLBARS },
     { VK_RETURN, MOD_A, IDM_VIEW_FULLSCREEN }
@@ -1888,7 +1888,8 @@ static HMENU BuildMenu(void)
 
     AppendMenuW(view, MF_STRING, IDM_VIEW_WORDWRAP, L"&Word Wrap\tAlt+W");
     AppendMenuW(view, MF_STRING, IDM_VIEW_LINENUMS, L"&Line Numbers\tAlt+L");
-    AppendMenuW(view, MF_STRING, IDM_VIEW_GUIDE, L"&Column Indicator\tAlt+C");
+    /* "Reflow", so it reads as the Reflow width's line (owner, 2026-12-09) */
+    AppendMenuW(view, MF_STRING, IDM_VIEW_GUIDE, L"&Reflow Indicator\tAlt+R");
     AppendMenuW(view, MF_STRING, IDM_VIEW_STATUSBAR, L"Status &Bar\tAlt+B");
     AppendMenuW(view, MF_STRING, IDM_VIEW_SCROLLBARS, L"&Scroll Bars\tAlt+S");
     AppendMenuW(view, MF_SEPARATOR, 0, NULL);   /* then how it looks (0.3's groups) */
