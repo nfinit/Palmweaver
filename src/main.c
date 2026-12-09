@@ -283,7 +283,6 @@ static const KeyBind g_keys[] = {
     { 'S', MOD_C, IDM_FILE_SAVE },
     { 'W', MOD_C, IDM_FILE_EXIT },        /* Pocket Word's close key */
     { 'Q', MOD_C, IDM_FILE_QUICKNOTE },
-    { 'X', MOD_A, IDM_FILE_EXIT },
     { 'Z', MOD_C, IDM_EDIT_UNDO },
     { 'Y', MOD_C, IDM_EDIT_REDO },
     { 'X', MOD_C, IDM_EDIT_CUT },
@@ -1944,12 +1943,22 @@ static HMENU BuildMenu(void)
 static void MenuState(void)
 {
     HMENU m = A.cmdbar ? CommandBar_GetMenu(A.cmdbar, 0) : NULL;
-    int i;
+    int i, s, e;
 
     UpdateRecentMenu();
     if (!m) return;
     EnableMenuItem(m, IDM_EDIT_UNDO, MF_BYCOMMAND | (Hist_CanUndo(&A.hist) ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(m, IDM_EDIT_REDO, MF_BYCOMMAND | (Hist_CanRedo(&A.hist) ? MF_ENABLED : MF_GRAYED));
+    /* Dimmed when they can't apply (WIG 95 ch. 7; CE's menu guide too):
+     * Cut and Copy without a selection, Paste without text to paste,
+     * Themed Selection on the Default theme (it only applies to the others). */
+    View_GetSel(&s, &e);
+    EnableMenuItem(m, IDM_EDIT_CUT, MF_BYCOMMAND | (s != e ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(m, IDM_EDIT_COPY, MF_BYCOMMAND | (s != e ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(m, IDM_EDIT_PASTE, MF_BYCOMMAND |
+                   (IsClipboardFormatAvailable(CF_UNICODETEXT) || IsClipboardFormatAvailable(CF_TEXT)
+                    ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(m, IDM_VIEW_THEMEDSEL, MF_BYCOMMAND | (A.theme > 0 ? MF_ENABLED : MF_GRAYED));
     CheckMenuItem(m, IDM_FILE_NL_CRLF, MF_BYCOMMAND | (A.newline == PW_NL_CRLF ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_FILE_NL_LF, MF_BYCOMMAND | (A.newline == PW_NL_LF ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_WORDWRAP, MF_BYCOMMAND | (A.wrap ? MF_CHECKED : MF_UNCHECKED));
@@ -1962,7 +1971,9 @@ static void MenuState(void)
     CheckMenuItem(m, IDM_VIEW_THEMEDSEL, MF_BYCOMMAND | (A.themedSel ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_SCROLLBARS, MF_BYCOMMAND | (A.scrollbars ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_FULLSCREEN, MF_BYCOMMAND | (A.fullscreen ? MF_CHECKED : MF_UNCHECKED));
-    CheckMenuItem(m, IDM_VIEW_STATUSBAR, MF_BYCOMMAND | (A.showStatus ? MF_CHECKED : MF_UNCHECKED));
+    /* in full screen the command switches the line there (IDM_VIEW_STATUSBAR) */
+    CheckMenuItem(m, IDM_VIEW_STATUSBAR, MF_BYCOMMAND |
+                  ((A.fullscreen ? (A.fsStatus || A.fsHint) : A.showStatus) ? MF_CHECKED : MF_UNCHECKED));
 #if PW_DEBUG_TOOLS
     CheckMenuItem(m, IDM_DEBUG_TIMING, MF_BYCOMMAND | (A.timing ? MF_CHECKED : MF_UNCHECKED));
 #endif

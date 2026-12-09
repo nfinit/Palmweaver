@@ -533,7 +533,7 @@ static BOOL CALLBACK MergeProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         }
         SendMessageW(box, CB_SETCURSEL, (WPARAM)M.preferred, 0);
         ShowPlan(dlg);
-        SetFocus(IsWindowEnabled(GetDlgItem(dlg, IDOK)) ? GetDlgItem(dlg, IDOK) : box);
+        SetFocus(box);   /* the first control; Enter still merges (default) */
         return FALSE;   /* focus set above */
     case WM_COMMAND:
         switch (LOWORD(wp)) {

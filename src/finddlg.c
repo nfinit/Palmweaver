@@ -254,6 +254,17 @@ static void FillFind(HWND dlg)
     SendMessageW(box, EM_SETSEL, 0, -1);
 }
 
+/* The search buttons, dimmed while "Find what:" is empty. */
+static void EnableSearch(HWND dlg)
+{
+    int on = GetWindowTextLengthW(GetDlgItem(dlg, IDC_FIND_TEXT)) > 0;
+    HWND b;
+
+    EnableWindow(GetDlgItem(dlg, IDOK), on);
+    if ((b = GetDlgItem(dlg, IDC_REPLACE)) != NULL) EnableWindow(b, on);
+    if ((b = GetDlgItem(dlg, IDC_REPLACEALL)) != NULL) EnableWindow(b, on);
+}
+
 /* Read the boxes back. 0 (and focus on the search box) if it is empty. */
 static int ReadFields(HWND dlg, int withReplace)
 {
@@ -274,8 +285,13 @@ static BOOL CALLBACK FindProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     case WM_INITDIALOG:
         CenterOnOwner(dlg);
         FillFind(dlg);
+        EnableSearch(dlg);
         return FALSE;   /* focus set by FillFind */
     case WM_COMMAND:
+        if (LOWORD(wp) == IDC_FIND_TEXT && HIWORD(wp) == EN_CHANGE) {
+            EnableSearch(dlg);
+            return TRUE;
+        }
         if (LOWORD(wp) == IDOK) {
             if (ReadFields(dlg, 0)) EndDialog(dlg, 1);
             return TRUE;
@@ -330,9 +346,13 @@ static BOOL CALLBACK ReplaceProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         FillFind(dlg);
         SendMessageW(GetDlgItem(dlg, IDC_REPLACE_TEXT), EM_LIMITTEXT, FIND_CHARS - 1, 0);
         SetWindowTextW(GetDlgItem(dlg, IDC_REPLACE_TEXT), F.repl);
+        EnableSearch(dlg);
         return FALSE;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
+        case IDC_FIND_TEXT:
+            if (HIWORD(wp) == EN_CHANGE) EnableSearch(dlg);
+            return TRUE;
         case IDOK:   /* Find Next; also Enter */
             if (ReadFields(dlg, 1)) FindAndShow(NextFrom());
             return TRUE;

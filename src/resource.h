@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.88"
+#define PALMWEAVER_VERSION      L"0.4.0.89"
 
 /*
  * Debug menu (timing readout, volumes, window geometry): development
@@ -145,6 +145,7 @@
 #define IDC_OPT_LINEREVERSE     1155   /* ...in reverse video (greyed without it) */
 #define IDC_OPT_FULLPATHS       1156   /* Show full file paths */
 #define IDC_OPT_DSLABEL1        1160
+#define IDC_OPT_DSLABEL2        1161   /* Size: (the font size box) */
 /* Quick Note (1170-1189) */
 #define IDC_OPT_QNPLACE         1170   /* Preferred volume: */
 #define IDC_OPT_QNFOLDER        1171   /* the folder that means */

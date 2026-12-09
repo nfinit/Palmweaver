@@ -973,6 +973,11 @@ static void TabPrev(HWND from)
 
 static LRESULT CALLBACK PickerComboProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
+    /* With the list dropped down, Enter and Esc close the list only */
+    if (msg == WM_KEYDOWN && (wParam == VK_RETURN || wParam == VK_ESCAPE) &&
+            SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0)) {
+        return CallWindowProc(g_pfnComboProc, hwnd, msg, wParam, lParam);
+    }
     if (msg == WM_KEYDOWN) {
         if (wParam == VK_TAB) {
             if (GetKeyState(VK_SHIFT) & 0x8000) TabPrev(hwnd);

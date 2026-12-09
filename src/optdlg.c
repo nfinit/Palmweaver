@@ -41,7 +41,15 @@ static const wchar_t *const g_pageNames[OPT_PAGES] = { L"Editor", L"Display", L"
 static struct {
     HWND owner;
     PwOptions *o;
+    int done;     /* the loop in Opt_Show stops */
+    int result;   /* OPT_OK, OPT_RESET or OPT_CANCEL */
 } O;
+
+static void OptEnd(int result)
+{
+    O.result = result;
+    O.done = 1;
+}
 
 static int Checked(HWND dlg, int id);
 static void ShowPage(HWND dlg, int page);
@@ -157,6 +165,25 @@ static void ShowPage(HWND dlg, int page)
         if (p >= 0) ShowWindow(c, p == page ? SW_SHOW : SW_HIDE);
     }
     SendMessageW(GetDlgItem(dlg, IDC_OPT_PAGES), TCM_SETCURSEL, (WPARAM)page, 0);
+}
+
+/* Ctrl+Tab (dir 1) / Ctrl+Shift+Tab (-1): the next or previous page, with
+ * focus on its first control (WIG 95 ch. 7, tabs). */
+static void NextPage(HWND dlg, int dir)
+{
+    HWND c;
+    int page = (int)SendMessageW(GetDlgItem(dlg, IDC_OPT_PAGES), TCM_GETCURSEL, 0, 0);
+
+    page = (page + dir + OPT_PAGES) % OPT_PAGES;
+    ShowPage(dlg, page);
+    for (c = GetWindow(dlg, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+        if (PageOf(GetDlgCtrlID(c)) == page && IsWindowEnabled(c) &&
+                (GetWindowLong(c, GWL_STYLE) & WS_TABSTOP)) {
+            SetFocus(c);
+            return;
+        }
+    }
+    SetFocus(GetDlgItem(dlg, IDC_OPT_PAGES));
 }
 
 static void AddPages(HWND dlg)
@@ -394,30 +421,63 @@ static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             return TRUE;
         }
         case IDC_OPT_RESET:
-            if (ConfirmReset(dlg)) EndDialog(dlg, OPT_RESET);
+            if (ConfirmReset(dlg)) OptEnd(OPT_RESET);
             return TRUE;
         case IDOK:
-            if (Accept(dlg)) EndDialog(dlg, OPT_OK);
+            if (Accept(dlg)) OptEnd(OPT_OK);
             return TRUE;
         case IDCANCEL:
-            EndDialog(dlg, OPT_CANCEL);
+            OptEnd(OPT_CANCEL);
             return TRUE;
         }
         break;
     case WM_CLOSE:
-        EndDialog(dlg, OPT_CANCEL);
+        OptEnd(OPT_CANCEL);
         return TRUE;
     }
     return FALSE;
 }
 
+/* Modal, with its own loop rather than DialogBox: the dialog manager
+ * would take Ctrl+Tab as Tab, so the loop catches it first. WM_QUIT is
+ * posted again for the main loop. The owner is enabled before the dialog
+ * goes, so activation returns to it. */
 int Opt_Show(HWND owner, HINSTANCE inst, PwOptions *o)
 {
-    int r;
+    HWND dlg;
+    MSG msg;
+    BOOL got;
 
     O.owner = owner;
     O.o = o;
-    r = (int)DialogBoxParamW(inst, MAKEINTRESOURCEW(IDD_OPTIONS), owner, (DLGPROC)OptProc, 0);
+    O.done = 0;
+    O.result = OPT_CANCEL;
+    dlg = CreateDialogParamW(inst, MAKEINTRESOURCEW(IDD_OPTIONS), owner, (DLGPROC)OptProc, 0);
+    if (!dlg) {
+        O.o = NULL;
+        return OPT_CANCEL;   /* couldn't open */
+    }
+    EnableWindow(owner, FALSE);
+    ShowWindow(dlg, SW_SHOW);
+    while (!O.done) {
+        got = GetMessageW(&msg, NULL, 0, 0);
+        if (got == 0) {
+            PostQuitMessage((int)msg.wParam);
+            break;
+        }
+        if (got < 0) break;
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_TAB &&
+                GetKeyState(VK_CONTROL) < 0 && (msg.hwnd == dlg || IsChild(dlg, msg.hwnd))) {
+            NextPage(dlg, GetKeyState(VK_SHIFT) < 0 ? -1 : 1);
+            continue;
+        }
+        if (!IsDialogMessageW(dlg, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    EnableWindow(owner, TRUE);
+    DestroyWindow(dlg);
     O.o = NULL;
-    return (r == OPT_OK || r == OPT_RESET) ? r : OPT_CANCEL;   /* -1: couldn't open */
+    return O.result;
 }
