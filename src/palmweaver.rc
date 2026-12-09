@@ -117,26 +117,27 @@ END
 /* About Palmweaver, as 2089's About 2048 (device-proven layout): the icon
  * and name (made bold in main.c), the copyright (set in main.c, below the
  * OK button so it can run wide), a line on what it is,
- * then the version, build, home, credits and licence. */
-IDD_ABOUT DIALOG 0, 0, 210, 98
+ * then the version, build, home, credits and licence. 260 wide (was 210)
+ * for the credits line (~196 DLU in Tahoma 8 by estimate). */
+IDD_ABOUT DIALOG 0, 0, 260, 98
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "About Palmweaver"
 FONT 8, "Tahoma"
 BEGIN
     ICON            IDI_PALMWEAVER, -1, 6, 6, 21, 20
-    LTEXT           "Palmweaver", IDC_ABOUT_TITLE, 34, 5, 110, 12
-    LTEXT           "", IDC_ABOUT_COPYRIGHT, 34, 20, 170, 8
-    DEFPUSHBUTTON   "OK", IDOK, 154, 6, 50, 14
+    LTEXT           "Palmweaver", IDC_ABOUT_TITLE, 34, 5, 160, 12
+    LTEXT           "", IDC_ABOUT_COPYRIGHT, 34, 20, 220, 8
+    DEFPUSHBUTTON   "OK", IDOK, 204, 6, 50, 14
     LTEXT           "A generalist text editor for Windows CE",
-                    -1, 6, 33, 198, 16
+                    -1, 6, 33, 248, 16
     LTEXT           "Version", -1, 6, 52, 32, 8
-    LTEXT           "", IDC_ABOUT_VERSION, 40, 52, 164, 8
+    LTEXT           "", IDC_ABOUT_VERSION, 40, 52, 214, 8
     LTEXT           "Build", -1, 6, 61, 32, 8
-    LTEXT           "", IDC_ABOUT_BUILD, 40, 61, 164, 8
+    LTEXT           "", IDC_ABOUT_BUILD, 40, 61, 214, 8
     LTEXT           "Home", -1, 6, 70, 32, 8
-    LTEXT           "github.com/nfinit/Palmweaver", -1, 40, 70, 164, 8
+    LTEXT           "github.com/nfinit/Palmweaver", -1, 40, 70, 214, 8
     LTEXT           "Credits", -1, 6, 79, 32, 8
-    LTEXT           "ict@nfinit.systems, Claude Opus 4.5 and 5.5", -1, 40, 79, 164, 8
+    LTEXT           "ict@nfinit.systems, Claude Opus 4.5 and 5.5, Gemini 4 Neon", -1, 40, 79, 214, 8
     LTEXT           "License", -1, 6, 88, 32, 8
-    LTEXT           "MIT", -1, 40, 88, 164, 8
+    LTEXT           "MIT", -1, 40, 88, 214, 8
 END
