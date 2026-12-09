@@ -7,11 +7,12 @@
  * from the keyboard, takes folders and full paths typed in the name box,
  * keeps the picker open for a missing file or folder, starts Save As in the
  * document's folder, and tells entries apart by item data, not brackets.
- * 0.4.0.94 matches the .rc dialogs: Tahoma at PW_DLG_FONT, labels for the
- * name and type, the type list in words ("Text Documents (*.txt)"), no
- * Cancel button (Esc and the X cancel), the default outline on the button
- * that has focus, and New Folder's OK in its title bar. Still a hand-made
- * window (no dialog manager), so the labels have no access keys.
+ * 0.4.0.97 makes it and New Folder .rc dialogs (IDD_PICKER, IDD_NEWFOLDER)
+ * run by the dialog manager, as every other dialog is: Tab order, Enter,
+ * Esc, access keys and the default button are its, and the hand-made
+ * window, its font and layout code and three subclasses are gone. The list
+ * keeps its subclass for type-ahead and Backspace; Enter there opens the
+ * selected entry (IDOK asks where the focus is).
  */
 
 #include <windows.h>
@@ -27,25 +28,19 @@ static const wchar_t *g_defaultDir = L"\\My Documents";
 ** File Picker State
 **============================================================================*/
 
-static HWND g_hwndPicker = NULL;
+static HWND g_hwndPicker = NULL;   /* the dialog, while it is open */
 static HWND g_hwndList = NULL;
 static HWND g_hwndPath = NULL;
 static HWND g_hwndFilename = NULL;
-static HWND g_hwndOK = NULL;
-static HFONT g_pickerFont = NULL;   /* Tahoma, PW_DLG_FONT points; NULL: system */
-static HWND g_hwndNewFolder = NULL;
 static HWND g_hwndFilter = NULL;
+static HWND g_pickerOwner = NULL;
+static const wchar_t *g_pickerTitle = NULL;
 static wchar_t g_pickerDir[MAX_PATH];
 static wchar_t g_pickerResult[MAX_PATH];
 static const wchar_t *g_pickerFilter = NULL;
 static const wchar_t *g_pickerDefExt = NULL;
 static int g_pickerSaveMode = 0;
-static int g_pickerOK = 0;
-static int g_pickerDone = 0;
 static WNDPROC g_pfnListProc = NULL;
-static WNDPROC g_pfnEditProc = NULL;
-static WNDPROC g_pfnComboProc = NULL;
-static WNDPROC g_pfnBtnProc = NULL;
 
 /* Type-ahead buffer */
 #define TYPEAHEAD_TIMER_ID 1
@@ -72,30 +67,6 @@ static void OnItemActivate(void);
 static void OnOK(void);
 static void OnNewFolder(void);
 static void GoUp(void);
-static void TabNext(HWND from);
-static void TabPrev(HWND from);
-
-#define IDC_NEWFOLDER 104
-
-/*============================================================================
-** Modal loop helper
-**============================================================================*/
-
-/* One message for a nested modal loop. Returns 0 when the loop must stop:
- * WM_QUIT arrived (it is posted again so the main loop sees it too) or
- * GetMessage failed. */
-static int PumpOne(MSG *msg)
-{
-    BOOL got = GetMessageW(msg, NULL, 0, 0);
-    if (got == 0) {
-        PostQuitMessage((int)msg->wParam);
-        return 0;
-    }
-    if (got < 0) return 0;
-    TranslateMessage(msg);
-    DispatchMessageW(msg);
-    return 1;
-}
 
 /*============================================================================
 ** Bounded string/path helpers
@@ -137,75 +108,42 @@ static int AppendExtBounded(wchar_t *path, int pathChars, const wchar_t *ext)
     return Pw_StrAppend(path, pathChars, ext);
 }
 
-/* x, y to centre a w x h window on owner, top-left kept on screen. */
-static void CentreOn(HWND owner, int w, int h, int *x, int *y)
+/* Centres dlg on owner, kept on the screen. On the owner it was given, not
+ * GW_OWNER: on x86em that gave no window, and Merge opened off-screen
+ * (0.4.0.92). */
+static void CentreOn(HWND dlg, HWND owner)
 {
-    RECT rc;
+    RECT o, d;
+    int w, h, x, y;
+    int cx = GetSystemMetrics(SM_CXSCREEN), cy = GetSystemMetrics(SM_CYSCREEN);
 
-    GetWindowRect(owner, &rc);
-    *x = rc.left + (rc.right - rc.left - w) / 2;
-    *y = rc.top + (rc.bottom - rc.top - h) / 2;
-    if (*x < 0) *x = 0;
-    if (*y < 0) *y = 0;
+    if (!owner || !GetWindowRect(owner, &o)) {
+        o.left = o.top = 0;
+        o.right = cx;
+        o.bottom = cy;
+    }
+    GetWindowRect(dlg, &d);
+    w = d.right - d.left;
+    h = d.bottom - d.top;
+    x = o.left + (o.right - o.left - w) / 2;
+    y = o.top + (o.bottom - o.top - h) / 2;
+    if (x > cx - w) x = cx - w;
+    if (y > cy - h) y = cy - h;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    MoveWindow(dlg, x, y, w, h, FALSE);
 }
 
-/* The .rc dialogs' font (Tahoma, PW_DLG_FONT points) for the picker's
- * controls, made once per picker; NULL leaves the system font. */
-static HFONT MakePickerFont(void)
+/* Focus to a control the dialog manager's way, so the default button
+ * outline follows (SetFocus alone can leave it on New Folder). */
+static void FocusOn(HWND ctl)
 {
-    static const LOGFONTW zero;   /* no ZeroMemory on CE */
-    LOGFONTW lf;
-    HDC dc = GetDC(NULL);
-
-    lf = zero;
-    lf.lfHeight = dc ? -(PW_DLG_FONT * GetDeviceCaps(dc, LOGPIXELSY) / 72) : -12;
-    if (dc) ReleaseDC(NULL, dc);
-    lf.lfWeight = FW_NORMAL;
-    lf.lfCharSet = DEFAULT_CHARSET;
-    Pw_StrCopy(lf.lfFaceName, LF_FACESIZE, L"Tahoma");
-    return CreateFontIndirectW(&lf);
-}
-
-static void SetFont(HWND hwnd)
-{
-    if (hwnd && g_pickerFont) SendMessageW(hwnd, WM_SETFONT, (WPARAM)g_pickerFont, FALSE);
-}
-
-/* Height in pixels of a line of the picker's text (its rows are sized by it). */
-static int FontHeight(void)
-{
-    TEXTMETRICW tm;
-    HDC dc = GetDC(NULL);
-    HFONT old = NULL;
-    int h = 15;
-
-    if (!dc) return h;
-    if (g_pickerFont) old = (HFONT)SelectObject(dc, g_pickerFont);
-    if (GetTextMetricsW(dc, &tm)) h = tm.tmHeight;
-    if (old) SelectObject(dc, old);
-    ReleaseDC(NULL, dc);
-    return h < 8 ? 8 : h;
-}
-
-/* Width in pixels of text in the picker's font. */
-static int TextWidth(const wchar_t *text)
-{
-    SIZE sz;
-    HDC dc = GetDC(NULL);
-    HFONT old = NULL;
-    int w = 8 * lstrlenW(text);
-
-    if (!dc) return w;
-    if (g_pickerFont) old = (HFONT)SelectObject(dc, g_pickerFont);
-    if (GetTextExtentPoint32W(dc, text, lstrlenW(text), &sz)) w = sz.cx;
-    if (old) SelectObject(dc, old);
-    ReleaseDC(NULL, dc);
-    return w;
+    if (g_hwndPicker) SendMessageW(g_hwndPicker, WM_NEXTDLGCTL, (WPARAM)ctl, TRUE);
 }
 
 static void ShowPathTooLong(void)
 {
-    MessageBoxW(g_hwndPicker,
+    MessageBoxW(g_hwndPicker ? g_hwndPicker : g_pickerOwner,
         L"The path is too long. Choose a shorter name or folder.",
         L"Palmweaver",
         MB_OK | MB_ICONEXCLAMATION);
@@ -742,13 +680,12 @@ static void OnItemActivate(void)
 
     if (g_pickerSaveMode) {
         if (!ConfirmReplace(g_hwndPicker, g_pickerResult)) {
-            SetFocus(g_hwndList);
+            FocusOn(g_hwndList);
             return;
         }
     }
 
-    g_pickerOK = 1;
-    PostMessage(g_hwndPicker, WM_CLOSE, 0, 0);
+    EndDialog(g_hwndPicker, 1);
 }
 
 /* OK, Enter in the name box or filter, or [.]. What the name box holds
@@ -787,7 +724,7 @@ static void OnOK(void)
             if (!GetWindowTextW(g_hwndPicker, title, 64)) Pw_StrCopy(title, 64, L"Palmweaver");
             MessageBoxW(g_hwndPicker, L"A file name cannot contain any of these characters:\n"
                         L": * ? \" < > |", title, MB_OK | MB_ICONEXCLAMATION);
-            SetFocus(g_hwndFilename);
+            FocusOn(g_hwndFilename);
             return;
         }
     }
@@ -798,14 +735,14 @@ static void OnOK(void)
         if (kind != PK_HERE) {
             OnItemActivate();
         } else {
-            SetFocus(g_hwndFilename);
+            FocusOn(g_hwndFilename);
         }
         return;
     }
     if (lstrcmpW(p, L"..") == 0) {
         SetWindowTextW(g_hwndFilename, L"");
         GoUp();
-        SetFocus(g_hwndFilename);   /* keep typing paths */
+        FocusOn(g_hwndFilename);   /* keep typing paths */
         return;
     }
 
@@ -813,7 +750,7 @@ static void OnOK(void)
     else n = JoinPathBounded(path, MAX_PATH, g_pickerDir, p);
     if (!n) {
         ShowPathTooLong();
-        SetFocus(g_hwndFilename);
+        FocusOn(g_hwndFilename);
         return;
     }
     n = lstrlenW(path);
@@ -822,7 +759,7 @@ static void OnOK(void)
     if (IsFolder(path)) {   /* focus to the name box: keep typing paths (owner) */
         SetWindowTextW(g_hwndFilename, L"");
         GoTo(path);
-        SetFocus(g_hwndFilename);
+        FocusOn(g_hwndFilename);
         return;
     }
 
@@ -837,13 +774,13 @@ static void OnOK(void)
         if (!ext[0] && g_pickerDefExt) Pw_StrCopy(ext, 32, g_pickerDefExt);
         if (!AppendExtBounded(path, MAX_PATH, ext)) {
             ShowPathTooLong();
-            SetFocus(g_hwndFilename);
+            FocusOn(g_hwndFilename);
             return;
         }
         if (IsFolder(path)) {
             SetWindowTextW(g_hwndFilename, L"");
             GoTo(path);
-            SetFocus(g_hwndFilename);
+            FocusOn(g_hwndFilename);
             return;
         }
         attr = GetFileAttributesW(path);
@@ -856,7 +793,7 @@ static void OnOK(void)
     if (!g_pickerSaveMode) {
         if (attr == 0xFFFFFFFF) {
             ShowNotFound(L"file", path);
-            SetFocus(g_hwndFilename);
+            FocusOn(g_hwndFilename);
             return;
         }
     } else {
@@ -866,12 +803,12 @@ static void OnOK(void)
             if (!n) ShowNotFound(L"folder", path);
             *q = L'\\';
             if (!n) {
-                SetFocus(g_hwndFilename);
+                FocusOn(g_hwndFilename);
                 return;
             }
         }
         if (attr != 0xFFFFFFFF && !ConfirmReplace(g_hwndPicker, path)) {
-            SetFocus(g_hwndFilename);
+            FocusOn(g_hwndFilename);
             return;
         }
     }
@@ -884,8 +821,7 @@ static void OnOK(void)
         *q = 0;
         Pw_StrCopy(g_pickerDir, MAX_PATH, path);
     }
-    g_pickerOK = 1;
-    PostMessage(g_hwndPicker, WM_CLOSE, 0, 0);
+    EndDialog(g_hwndPicker, 1);
 }
 
 /*============================================================================
@@ -893,121 +829,45 @@ static void OnOK(void)
 **============================================================================*/
 
 static wchar_t g_newFolderName[MAX_PATH];
-static HWND g_hwndNewFolderDlg = NULL;
-static HWND g_hwndNewFolderEdit = NULL;
-static int g_newFolderOK = 0;
-static WNDPROC g_pfnNewFolderEditProc = NULL;
 
-/* No dialog manager here, so the name box does Enter and Esc itself. */
-static LRESULT CALLBACK NewFolderEditProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
-{
-    if (msg == WM_KEYDOWN && (wParam == VK_RETURN || wParam == VK_ESCAPE)) {
-        SendMessageW(g_hwndNewFolderDlg, WM_COMMAND,
-                     wParam == VK_RETURN ? IDOK : IDCANCEL, 0);
-        return 0;
-    }
-    if (msg == WM_CHAR && (wParam == L'\r' || wParam == 27 || wParam == L'\t'))
-        return 0;
-    return CallWindowProc(g_pfnNewFolderEditProc, hwnd, msg, wParam, lParam);
-}
-
-/* The picker is enabled again before the box goes, so activation returns
- * to it rather than to another program. */
-static void CloseNewFolder(HWND hwnd, int ok)
-{
-    if (ok) GetWindowTextW(g_hwndNewFolderEdit, g_newFolderName, MAX_PATH);
-    g_newFolderOK = ok;
-    EnableWindow(g_hwndPicker, TRUE);
-    DestroyWindow(hwnd);
-}
-
-static LRESULT CALLBACK NewFolderDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+/* OK (title bar or Enter) takes the name; the X or Esc cancels. */
+static BOOL CALLBACK NewFolderProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     (void)lParam;
     switch (msg) {
+    case WM_INITDIALOG:
+        CentreOn(dlg, g_hwndPicker);
+        SendDlgItemMessageW(dlg, IDC_NF_NAME, EM_LIMITTEXT, MAX_PATH - 1, 0);
+        return TRUE;   /* focus to the name box */
     case WM_COMMAND:
-        if (LOWORD(wParam) == IDOK || LOWORD(wParam) == IDCANCEL) {
-            CloseNewFolder(hwnd, LOWORD(wParam) == IDOK);
-            return 0;
+        if (LOWORD(wParam) == IDOK) {
+            GetDlgItemTextW(dlg, IDC_NF_NAME, g_newFolderName, MAX_PATH);
+            EndDialog(dlg, 1);
+            return TRUE;
+        }
+        if (LOWORD(wParam) == IDCANCEL) {
+            EndDialog(dlg, 0);
+            return TRUE;
         }
         break;
     case WM_CLOSE:
-        CloseNewFolder(hwnd, 0);
-        return 0;
-    case WM_DESTROY:
-        g_hwndNewFolderDlg = NULL;
-        return 0;
+        EndDialog(dlg, 0);
+        return TRUE;
     }
-    return DefWindowProcW(hwnd, msg, wParam, lParam);
+    return FALSE;
 }
 
 static void OnNewFolder(void)
 {
-    static int classRegistered = 0;
-    WNDCLASSW wc;
-    MSG msg;
     wchar_t path[MAX_PATH], item[PICKER_ITEM_CHARS];
-    int i, x, y;
-
-    if (!classRegistered) {
-        wc.style = 0;
-        wc.lpfnWndProc = NewFolderDlgProc;
-        wc.cbClsExtra = 0;
-        wc.cbWndExtra = 0;
-        wc.hInstance = g_hInst;
-        wc.hIcon = NULL;
-        wc.hCursor = NULL;
-        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
-        wc.lpszMenuName = NULL;
-        wc.lpszClassName = L"PalmweaverNewFolder";
-        RegisterClassW(&wc);
-        classRegistered = 1;
-    }
+    int i, ok;
 
     g_newFolderName[0] = 0;
-    g_newFolderOK = 0;
+    ok = (int)DialogBoxParamW(g_hInst, MAKEINTRESOURCEW(IDD_NEWFOLDER), g_hwndPicker,
+                              (DLGPROC)NewFolderProc, 0);
+    FocusOn(g_hwndList);
 
-    /* OK in the title bar beside the X (which cancels), as About and
-     * Options; Enter and Esc in the name box do the same. */
-    {
-        RECT r;
-        int fh = FontHeight(), rh = fh + 6, labW = TextWidth(L"Name:") + 2, editW = 10 * fh;
-        r.left = 0; r.top = 0;
-        r.right = 7 + labW + 4 + editW + 7;
-        r.bottom = 7 + rh + 7;
-        AdjustWindowRectEx(&r, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE,
-                           WS_EX_CAPTIONOKBTN);
-        CentreOn(g_hwndPicker, r.right - r.left, r.bottom - r.top, &x, &y);
-        g_hwndNewFolderDlg = CreateWindowExW(WS_EX_CAPTIONOKBTN,
-            L"PalmweaverNewFolder", L"New Folder",
-            WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU,
-            x, y, r.right - r.left, r.bottom - r.top,
-            g_hwndPicker, NULL, g_hInst, NULL);
-
-        SetFont(CreateWindowW(L"STATIC", L"Name:",
-            WS_CHILD | WS_VISIBLE,
-            7, 7 + (rh - fh) / 2, labW, fh, g_hwndNewFolderDlg, NULL, g_hInst, NULL));
-
-        g_hwndNewFolderEdit = CreateWindowW(L"EDIT", L"",
-            WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
-            7 + labW + 4, 7, editW, rh, g_hwndNewFolderDlg, NULL, g_hInst, NULL);
-        SetFont(g_hwndNewFolderEdit);
-        g_pfnNewFolderEditProc = (WNDPROC)SetWindowLong(g_hwndNewFolderEdit,
-            GWL_WNDPROC, (LONG)NewFolderEditProc);
-    }
-
-    SetFocus(g_hwndNewFolderEdit);
-
-    /* Modal: the picker is disabled until the dialog closes */
-    EnableWindow(g_hwndPicker, FALSE);
-    while (g_hwndNewFolderDlg) {
-        if (!PumpOne(&msg)) break;
-    }
-    EnableWindow(g_hwndPicker, TRUE);   /* again, if WM_QUIT ended the loop */
-    SetForegroundWindow(g_hwndPicker);
-    SetFocus(g_hwndList);
-
-    if (!g_newFolderOK || !g_newFolderName[0]) return;
+    if (ok != 1 || !g_newFolderName[0]) return;
 
     /* Build full path */
     if (!JoinPathBounded(path, MAX_PATH, g_pickerDir, g_newFolderName)) {
@@ -1088,134 +948,16 @@ static void OnTypeAhead(wchar_t ch)
 }
 
 /*============================================================================
-** Tab navigation
+** The list's own keys
 **============================================================================*/
 
-/* List, name box, filter, New Folder (Save As only), Open/Save. */
-static void TabNext(HWND from)
-{
-    if (from == g_hwndList) SetFocus(g_hwndFilename);
-    else if (from == g_hwndFilename) SetFocus(g_hwndFilter);
-    else if (from == g_hwndFilter) SetFocus(g_pickerSaveMode ? g_hwndNewFolder : g_hwndOK);
-    else if (from == g_hwndNewFolder) SetFocus(g_hwndOK);
-    else SetFocus(g_hwndList);
-}
-
-static void TabPrev(HWND from)
-{
-    if (from == g_hwndList) SetFocus(g_hwndOK);
-    else if (from == g_hwndFilename) SetFocus(g_hwndList);
-    else if (from == g_hwndFilter) SetFocus(g_hwndFilename);
-    else if (from == g_hwndNewFolder) SetFocus(g_hwndFilter);
-    else SetFocus(g_pickerSaveMode ? g_hwndNewFolder : g_hwndFilter);
-}
-
-/*============================================================================
-** Subclass procedures
-**============================================================================*/
-
-static LRESULT CALLBACK PickerComboProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
-{
-    /* With the list dropped down, Enter and Esc close the list only */
-    if (msg == WM_KEYDOWN && (wParam == VK_RETURN || wParam == VK_ESCAPE) &&
-            SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0)) {
-        return CallWindowProc(g_pfnComboProc, hwnd, msg, wParam, lParam);
-    }
-    if (msg == WM_KEYDOWN) {
-        if (wParam == VK_TAB) {
-            if (GetKeyState(VK_SHIFT) & 0x8000) TabPrev(hwnd);
-            else TabNext(hwnd);
-            return 0;
-        }
-        if (wParam == VK_RETURN) {
-            SendMessageW(g_hwndPicker, WM_COMMAND, IDOK, 0);
-            return 0;
-        }
-        if (wParam == VK_ESCAPE) {
-            g_pickerOK = 0;
-            PostMessage(g_hwndPicker, WM_CLOSE, 0, 0);
-            return 0;
-        }
-    }
-    if (msg == WM_CHAR && (wParam == L'\t' || wParam == L'\r'))
-        return 0;
-    return CallWindowProc(g_pfnComboProc, hwnd, msg, wParam, lParam);
-}
-
-static LRESULT CALLBACK PickerEditProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
-{
-    if (msg == WM_KEYDOWN) {
-        if (wParam == VK_TAB) {
-            if (GetKeyState(VK_SHIFT) & 0x8000) TabPrev(hwnd);
-            else TabNext(hwnd);
-            return 0;
-        }
-        if (wParam == VK_RETURN) {
-            SendMessageW(g_hwndPicker, WM_COMMAND, IDOK, 0);
-            return 0;
-        }
-        if (wParam == VK_ESCAPE) {
-            g_pickerOK = 0;
-            PostMessage(g_hwndPicker, WM_CLOSE, 0, 0);
-            return 0;
-        }
-    }
-    if (msg == WM_CHAR && (wParam == L'\t' || wParam == L'\r'))
-        return 0;
-    return CallWindowProc(g_pfnEditProc, hwnd, msg, wParam, lParam);
-}
-
-static LRESULT CALLBACK PickerBtnProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
-{
-    /* Enter presses New Folder while it has focus, so it takes the default
-     * outline then (as the dialog manager would), and gives it back. */
-    if (hwnd == g_hwndNewFolder && (msg == WM_SETFOCUS || msg == WM_KILLFOCUS)) {
-        int has = (msg == WM_SETFOCUS);
-        SendMessageW(g_hwndOK, BM_SETSTYLE, has ? BS_PUSHBUTTON : BS_DEFPUSHBUTTON, TRUE);
-        SendMessageW(hwnd, BM_SETSTYLE, has ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON, TRUE);
-    }
-    if (msg == WM_KEYDOWN) {
-        if (wParam == VK_TAB) {
-            if (GetKeyState(VK_SHIFT) & 0x8000) TabPrev(hwnd);
-            else TabNext(hwnd);
-            return 0;
-        }
-        if (wParam == VK_RETURN) {
-            SendMessageW(g_hwndPicker, WM_COMMAND, GetDlgCtrlID(hwnd), 0);
-            return 0;
-        }
-        if (wParam == VK_ESCAPE) {
-            g_pickerOK = 0;
-            PostMessage(g_hwndPicker, WM_CLOSE, 0, 0);
-            return 0;
-        }
-    }
-    if (msg == WM_CHAR && wParam == L'\r')
-        return 0;
-    return CallWindowProc(g_pfnBtnProc, hwnd, msg, wParam, lParam);
-}
-
+/* Typing goes to type-ahead and Backspace goes up a folder; the dialog
+ * manager has Tab, Enter and Esc before they get here. */
 static LRESULT CALLBACK PickerListProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
-    if (msg == WM_KEYDOWN) {
-        if (wParam == VK_TAB) {
-            if (GetKeyState(VK_SHIFT) & 0x8000) TabPrev(hwnd);
-            else TabNext(hwnd);
-            return 0;
-        }
-        if (wParam == VK_RETURN) {
-            OnItemActivate();
-            return 0;
-        }
-        if (wParam == VK_ESCAPE) {
-            g_pickerOK = 0;
-            PostMessage(g_hwndPicker, WM_CLOSE, 0, 0);
-            return 0;
-        }
-        if (wParam == VK_BACK) {
-            GoUp();
-            return 0;
-        }
+    if (msg == WM_KEYDOWN && wParam == VK_BACK) {
+        GoUp();
+        return 0;
     }
     if (msg == WM_CHAR) {
         /* any printable character; a space only inside a search */
@@ -1230,61 +972,91 @@ static LRESULT CALLBACK PickerListProc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
 }
 
 /*============================================================================
-** Dialog window procedure
+** The dialog
 **============================================================================*/
 
-static LRESULT CALLBACK PickerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+static BOOL CALLBACK PickerProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
 {
+    (void)lParam;
     switch (msg) {
+    case WM_INITDIALOG:
+        g_hwndPicker = dlg;
+        g_hwndList = GetDlgItem(dlg, IDC_PK_LIST);
+        g_hwndPath = GetDlgItem(dlg, IDC_PK_PATH);
+        g_hwndFilename = GetDlgItem(dlg, IDC_PK_NAME);
+        g_hwndFilter = GetDlgItem(dlg, IDC_PK_TYPE);
+        SetWindowTextW(dlg, g_pickerTitle ? g_pickerTitle : L"Select File");
+        SetDlgItemTextW(dlg, IDOK, g_pickerSaveMode ? L"Save" : L"Open");
+        if (!g_pickerSaveMode) {   /* Tab skips it too */
+            ShowWindow(GetDlgItem(dlg, IDC_PK_NEWFOLDER), SW_HIDE);
+            EnableWindow(GetDlgItem(dlg, IDC_PK_NEWFOLDER), FALSE);
+        }
+        SendMessageW(g_hwndFilename, EM_LIMITTEXT, MAX_PATH - 1, 0);
+        SetWindowTextW(g_hwndFilename, g_pickerResult);
+        PopulateFilterCombo(g_pickerFilter);
+        g_pfnListProc = (WNDPROC)SetWindowLong(g_hwndList, GWL_WNDPROC, (LONG)PickerListProc);
+        PopulateFileList();
+        /* Centred, as the H/PC's own Open and Save As are */
+        CentreOn(dlg, g_pickerOwner);
+        SetForegroundWindow(dlg);   /* needed in full screen */
+        SetFocus(g_hwndList);
+        return FALSE;   /* focus set above */
+
     case WM_COMMAND: {
         WORD cmd = LOWORD(wParam);
         WORD notify = HIWORD(wParam);
 
         if (cmd == IDOK) {
-            OnOK();
-            return 0;
+            /* Enter in the list opens what it has selected; anywhere else
+             * (and the button) the name box decides */
+            if (GetFocus() == g_hwndList) OnItemActivate();
+            else OnOK();
+            return TRUE;
         }
         if (cmd == IDCANCEL) {
-            g_pickerOK = 0;
-            PostMessage(hwnd, WM_CLOSE, 0, 0);
-            return 0;
+            EndDialog(dlg, 0);
+            return TRUE;
         }
-        if (cmd == 101 && notify == LBN_DBLCLK) {
+        if (cmd == IDC_PK_LIST && notify == LBN_DBLCLK) {
             OnItemActivate();
-            return 0;
+            return TRUE;
         }
-        if (cmd == 101 && notify == LBN_SELCHANGE) {
+        if (cmd == IDC_PK_LIST && notify == LBN_SELCHANGE) {
             SyncName((int)SendMessageW(g_hwndList, LB_GETCURSEL, 0, 0));
-            return 0;
+            return TRUE;
         }
-        if (cmd == 103 && notify == CBN_SELCHANGE) {
+        if (cmd == IDC_PK_TYPE && notify == CBN_SELCHANGE) {
             PopulateFileList();
             if (g_pickerSaveMode) ReSuffix();
-            return 0;
+            return TRUE;
         }
-        if (cmd == IDC_NEWFOLDER) {
+        if (cmd == IDC_PK_NEWFOLDER && notify == BN_CLICKED) {
             OnNewFolder();
-            return 0;
+            return TRUE;
         }
         break;
     }
     case WM_TIMER:
         if (wParam == TYPEAHEAD_TIMER_ID) {
-            KillTimer(hwnd, TYPEAHEAD_TIMER_ID);
+            KillTimer(dlg, TYPEAHEAD_TIMER_ID);
             g_typeAheadLen = 0;
             g_typeAhead[0] = 0;
-            return 0;
+            return TRUE;
         }
         break;
     case WM_CLOSE:
-        DestroyWindow(hwnd);
-        return 0;
+        EndDialog(dlg, 0);
+        return TRUE;
     case WM_DESTROY:
+        KillTimer(dlg, TYPEAHEAD_TIMER_ID);
+        if (g_pfnListProc) {
+            SetWindowLong(g_hwndList, GWL_WNDPROC, (LONG)g_pfnListProc);
+            g_pfnListProc = NULL;
+        }
         g_hwndPicker = NULL;
-        g_pickerDone = 1;
-        return 0;
+        return TRUE;
     }
-    return DefWindowProcW(hwnd, msg, wParam, lParam);
+    return FALSE;
 }
 
 /*============================================================================
@@ -1296,18 +1068,15 @@ int FilePicker(HWND hwndOwner, wchar_t *filePath, int maxPath,
                const wchar_t *defExt, const wchar_t *initialDir,
                int saveMode)
 {
-    static int classRegistered = 0;
-    WNDCLASSW wc;
-    MSG msg;
-    int x, y;
+    int r;
 
     /* Initialize state */
     g_pickerResult[0] = 0;
     g_pickerFilter = filter;
     g_pickerDefExt = defExt;
     g_pickerSaveMode = saveMode;
-    g_pickerOK = 0;
-    g_pickerDone = 0;
+    g_pickerOwner = hwndOwner;
+    g_pickerTitle = title;
 
     /* Start in the given file's folder (Save As), else the last folder
      * used, else initialDir, else \\My Documents, else the root. A last
@@ -1347,151 +1116,11 @@ int FilePicker(HWND hwndOwner, wchar_t *filePath, int maxPath,
         Pw_StrCopy(g_pickerResult, MAX_PATH, fn);
     }
 
-    /* Register window class once */
-    if (!classRegistered) {
-        wc.style = 0;
-        wc.lpfnWndProc = PickerWndProc;
-        wc.cbClsExtra = 0;
-        wc.cbWndExtra = 0;
-        wc.hInstance = g_hInst;
-        wc.hIcon = NULL;
-        wc.hCursor = NULL;
-        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
-        wc.lpszMenuName = NULL;
-        wc.lpszClassName = L"PalmweaverFilePicker";
-        RegisterClassW(&wc);
-        classRegistered = 1;
-    }
+    r = (int)DialogBoxParamW(g_hInst, MAKEINTRESOURCEW(IDD_PICKER), hwndOwner,
+                             (DLGPROC)PickerProc, 0);
+    g_hwndPicker = NULL;
 
-    /* Sized from the font: rows a line plus 6 px, the list five lines,
-     * 7-px margins, 4 between related rows and 7 before the buttons (the
-     * .rc dialogs' spacing). Name and type on one row: two rows would pass
-     * the 214-px work area on a 240-row screen. */
-    g_pickerFont = MakePickerFont();
-    {
-        RECT r;
-        const wchar_t *d;
-        int fh = FontHeight();
-        int rh = fh + 6, bh = fh + 8, ih, w;
-        int nameLabW = TextWidth(L"File name:") + 2;
-        int typeLabW = TextWidth(L"Type:") + 2;
-        int bw = TextWidth(L"Open"), nfW = TextWidth(L"New Folder...") + 2 * fh;
-        int filterW = TextWidth(L"All Files (*.*)");
-        int cw, ch, listH, yList, yName, yBtn, xName, xFilter, xTypeLab, lab;
-
-        /* Labels, buttons and the type box measured, not guessed */
-        if (TextWidth(L"Save") > bw) bw = TextWidth(L"Save");
-        bw += 3 * fh;
-        if (bw < 4 * fh) bw = 4 * fh;
-        for (d = filter; d && *d; ) {          /* "Desc\0*.ext\0...\0\0" */
-            w = TextWidth(d);
-            if (w > filterW) filterW = w;
-            while (*d) d++;
-            d++;
-            if (!*d) break;
-            while (*d) d++;
-            d++;
-        }
-        filterW += GetSystemMetrics(SM_CXVSCROLL) + 10;
-
-        /* Made first, then placed: the list's row height comes from the
-         * list itself once it has the font. */
-        g_hwndPicker = CreateWindowExW(0,
-            L"PalmweaverFilePicker", title ? title : L"Select File",
-            WS_POPUP | WS_CAPTION | WS_SYSMENU,
-            0, 0, 100, 100, hwndOwner, NULL, g_hInst, NULL);
-        g_hwndList = CreateWindowW(L"LISTBOX", NULL,
-            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
-            0, 0, 10, 10, g_hwndPicker, (HMENU)101, g_hInst, NULL);
-        SetFont(g_hwndList);
-        g_pfnListProc = (WNDPROC)SetWindowLong(g_hwndList, GWL_WNDPROC, (LONG)PickerListProc);
-        ih = (int)SendMessageW(g_hwndList, LB_GETITEMHEIGHT, 0, 0);
-        if (ih <= 0 || ih > 4 * fh) ih = fh;
-
-        /* Rows a line plus 6 px, the list five rows (no partial row, no
-         * gap: LBS_NOINTEGRALHEIGHT), 7-px margins, 4 between related rows,
-         * 7 before the buttons. Name and type share a row: two rows would
-         * pass the 214-px work area on a 240-row screen. */
-        listH = 5 * ih + 2;
-        yList = 7 + rh + 4;
-        yName = yList + listH + 4;
-        yBtn = yName + rh + 7;
-        ch = yBtn + bh + 7;
-        cw = 7 + nameLabW + 3 + 10 * fh + 7 + typeLabW + 3 + filterW + 7;
-        xName = 7 + nameLabW + 3;
-        xFilter = cw - 7 - filterW;
-        xTypeLab = xFilter - 3 - typeLabW;
-        lab = (rh - fh) / 2;
-
-        r.left = 0; r.top = 0; r.right = cw; r.bottom = ch;
-        AdjustWindowRectEx(&r, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, 0);
-        /* Centred, as the H/PC's own Open and Save As are */
-        CentreOn(hwndOwner, r.right - r.left, r.bottom - r.top, &x, &y);
-        MoveWindow(g_hwndPicker, x, y, r.right - r.left, r.bottom - r.top, FALSE);
-        MoveWindow(g_hwndList, 7, yList, cw - 14, listH, FALSE);
-
-        /* Path display */
-        g_hwndPath = CreateWindowW(L"EDIT", g_pickerDir,
-            WS_CHILD | WS_VISIBLE | WS_BORDER | ES_READONLY | ES_AUTOHSCROLL,
-            7, 7, cw - 14, rh, g_hwndPicker, NULL, g_hInst, NULL);
-        SetFont(g_hwndPath);
-
-        /* Filename edit */
-        SetFont(CreateWindowW(L"STATIC", L"File name:", WS_CHILD | WS_VISIBLE,
-            7, yName + lab, nameLabW, fh, g_hwndPicker, NULL, g_hInst, NULL));
-        g_hwndFilename = CreateWindowW(L"EDIT", g_pickerResult,
-            WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
-            xName, yName, xTypeLab - 7 - xName, rh, g_hwndPicker, (HMENU)102, g_hInst, NULL);
-        SetFont(g_hwndFilename);
-        g_pfnEditProc = (WNDPROC)SetWindowLong(g_hwndFilename, GWL_WNDPROC, (LONG)PickerEditProc);
-
-        /* Filter combobox */
-        SetFont(CreateWindowW(L"STATIC", L"Type:", WS_CHILD | WS_VISIBLE,
-            xTypeLab, yName + lab, typeLabW, fh, g_hwndPicker, NULL, g_hInst, NULL));
-        g_hwndFilter = CreateWindowW(L"COMBOBOX", NULL,
-            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | CBS_DROPDOWNLIST,
-            xFilter, yName, filterW, rh + 6 * fh, g_hwndPicker, (HMENU)103, g_hInst, NULL);
-        SetFont(g_hwndFilter);
-        PopulateFilterCombo(filter);
-        g_pfnComboProc = (WNDPROC)SetWindowLong(g_hwndFilter, GWL_WNDPROC, (LONG)PickerComboProc);
-
-        /* Buttons: no Cancel (Esc and the X cancel, as in the .rc dialogs) */
-        g_hwndNewFolder = CreateWindowW(L"BUTTON", L"New Folder...",
-            WS_CHILD | (saveMode ? WS_VISIBLE : 0),
-            7, yBtn, nfW, bh, g_hwndPicker, (HMENU)IDC_NEWFOLDER, g_hInst, NULL);
-        SetFont(g_hwndNewFolder);
-        g_hwndOK = CreateWindowW(L"BUTTON", saveMode ? L"Save" : L"Open",
-            WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-            cw - 7 - bw, yBtn, bw, bh, g_hwndPicker, (HMENU)IDOK, g_hInst, NULL);
-        SetFont(g_hwndOK);
-        g_pfnBtnProc = (WNDPROC)SetWindowLong(g_hwndOK, GWL_WNDPROC, (LONG)PickerBtnProc);
-        SetWindowLong(g_hwndNewFolder, GWL_WNDPROC, (LONG)PickerBtnProc);
-        ShowWindow(g_hwndPicker, SW_SHOW);
-    }
-
-    PopulateFileList();
-
-    /* Bring to front (needed for full-screen mode) */
-    SetForegroundWindow(g_hwndPicker);
-
-    SetFocus(g_hwndList);
-
-    /* Modal loop */
-    EnableWindow(hwndOwner, FALSE);
-
-    while (!g_pickerDone) {
-        if (!PumpOne(&msg)) break;
-    }
-
-    EnableWindow(hwndOwner, TRUE);
-    SetForegroundWindow(hwndOwner);
-    if (g_hwndPicker) DestroyWindow(g_hwndPicker);   /* WM_QUIT ended the loop */
-    if (g_pickerFont) {   /* the window and its controls are gone */
-        DeleteObject(g_pickerFont);
-        g_pickerFont = NULL;
-    }
-
-    if (g_pickerOK && g_pickerResult[0]) {
+    if (r == 1 && g_pickerResult[0]) {
         if (!Pw_StrCopy(filePath, maxPath, g_pickerResult)) {
             ShowPathTooLong();
             return 0;

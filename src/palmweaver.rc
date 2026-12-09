@@ -8,7 +8,7 @@
  * (WS_EX_CAPTIONOKBTN), which also cancels, as CE's own dialogs do; Enter
  * still sends IDOK (the default) and Esc IDCANCEL. No dialog has a Cancel
  * button: on CE the X is Close and Cancel (owner, 0.4.0.88). Dialogs with
- * an action (Find, Go, Merge, Replace's) keep it in the body. 0.3 built
+ * an action (Find, Go, Merge, Replace's, Open/Save) keep it in the body. 0.3 built
  * these windows by hand, believing the CE resource compiler couldn't take
  * #include (V03_LESSONS 1.8).
  *
@@ -125,6 +125,37 @@ BEGIN
     AUTOCHECKBOX    "Mar&k as preferred volume", IDC_QM_PREFER, 54, 24, 120, 10, WS_GROUP | WS_TABSTOP
     LTEXT           "", IDC_QM_SUMMARY, 7, 41, 214, 32
     DEFPUSHBUTTON   "&Merge", IDOK, 171, 7, 50, 14, WS_GROUP
+END
+
+/* Open and Save As (filepicker.c names it, names the button, hides New
+ * Folder for Open, and fills the list and types). 7 DLU at the sides but 4
+ * above, below and between rows, as Options: five rows of the list must
+ * fit over the 214-px work area. The list keeps Enter (folders open) and
+ * takes typing (type-ahead) and Backspace (up a folder). */
+IDD_PICKER DIALOG 0, 0, 312, 100
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Open"
+FONT PW_DLG_FONT, "Tahoma"
+BEGIN
+    EDITTEXT        IDC_PK_PATH, 7, 4, 298, 12, ES_READONLY | ES_AUTOHSCROLL | NOT WS_TABSTOP
+    LISTBOX         IDC_PK_LIST, 7, 20, 298, 42, LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+    LTEXT           "File &name:", -1, 7, 68, 38, 8
+    EDITTEXT        IDC_PK_NAME, 48, 66, 110, 12, ES_AUTOHSCROLL
+    LTEXT           "&Type:", -1, 165, 68, 22, 8
+    COMBOBOX        IDC_PK_TYPE, 190, 66, 115, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      "New &Folder...", IDC_PK_NEWFOLDER, 7, 82, 60, 14
+    DEFPUSHBUTTON   "Open", IDOK, 255, 82, 50, 14
+END
+
+/* File picker > New Folder: OK in the title bar, as About and Options. */
+IDD_NEWFOLDER DIALOG 0, 0, 160, 26
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_CAPTIONOKBTN
+CAPTION "New Folder"
+FONT PW_DLG_FONT, "Tahoma"
+BEGIN
+    LTEXT           "&Name:", -1, 7, 9, 24, 8
+    EDITTEXT        IDC_NF_NAME, 34, 7, 119, 12, ES_AUTOHSCROLL
 END
 
 /* About Palmweaver, as 2089's About 2048 (device-proven layout): the icon

@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.96"
+#define PALMWEAVER_VERSION      L"0.4.0.97"
 
 /*
  * Debug menu (timing readout, volumes, window geometry): development
@@ -106,6 +106,8 @@
 #define IDD_OPTIONS             113
 #define IDD_ABOUT               114
 #define IDD_QNMERGE             115
+#define IDD_PICKER              116   /* Open / Save As (filepicker.c) */
+#define IDD_NEWFOLDER           117
 
 #define IDC_FIND_TEXT           1101
 #define IDC_REPLACE_TEXT        1102
@@ -164,6 +166,14 @@
 #define IDC_QM_INTO             1200   /* Merge into: */
 #define IDC_QM_SUMMARY          1201   /* what it will do */
 #define IDC_QM_PREFER           1202   /* Mark as preferred volume */
+
+/* The file picker and its New Folder (filepicker.c). */
+#define IDC_PK_PATH             1210   /* the folder shown (read-only) */
+#define IDC_PK_LIST             1211
+#define IDC_PK_NAME             1212   /* File name: */
+#define IDC_PK_TYPE             1213   /* Type: */
+#define IDC_PK_NEWFOLDER        1214
+#define IDC_NF_NAME             1220   /* New Folder's Name: */
 
 /* Debug menu (PW_DEBUG_TOOLS builds only). */
 #define IDM_DEBUG_TIMING        501
