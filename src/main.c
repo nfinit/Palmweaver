@@ -148,8 +148,6 @@ static struct {
     int altUsed;              /* an Alt shortcut ran: swallow the Alt release */
     int fsMenu;               /* full screen: command bar shown for a menu */
     int timing;               /* Debug > Show Timing (always 0 without debug tools) */
-    int sliceCmd;             /* IDM_DEBUG_SLICE_* checked */
-    int freeze;               /* Debug > Freeze Redraw While Loading */
     wchar_t msg[MSG_CHARS];   /* temporary status message, "" = none */
     int msgPartW;             /* the status bar's message part, px (Layout) */
     int msgSelStart;          /* selection when it was shown: moving it */
@@ -1908,11 +1906,6 @@ static HMENU BuildMenu(void)
 #if PW_DEBUG_TOOLS
     /* Development tools; see PW_DEBUG_TOOLS in resource.h. */
     AppendMenuW(debug, MF_STRING, IDM_DEBUG_TIMING, L"Show &Timing");
-    AppendMenuW(debug, MF_STRING, IDM_DEBUG_FREEZE, L"&Freeze Redraw While Loading");
-    AppendMenuW(debug, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_L, L"Slice Size &Large (16 KB)");
-    AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_M, L"Slice Size &Medium (8 KB)");
-    AppendMenuW(debug, MF_STRING, IDM_DEBUG_SLICE_S, L"Slice Size &Small (4 KB)");
     AppendMenuW(debug, MF_SEPARATOR, 0, NULL);
     AppendMenuW(debug, MF_STRING, IDM_DEBUG_VOLUMES, L"List &Volumes");
     AppendMenuW(debug, MF_STRING, IDM_DEBUG_GEOMETRY, L"Window &Geometry");
@@ -1972,10 +1965,6 @@ static void MenuState(void)
     CheckMenuItem(m, IDM_VIEW_STATUSBAR, MF_BYCOMMAND | (A.showStatus ? MF_CHECKED : MF_UNCHECKED));
 #if PW_DEBUG_TOOLS
     CheckMenuItem(m, IDM_DEBUG_TIMING, MF_BYCOMMAND | (A.timing ? MF_CHECKED : MF_UNCHECKED));
-    CheckMenuItem(m, IDM_DEBUG_FREEZE, MF_BYCOMMAND | (A.freeze ? MF_CHECKED : MF_UNCHECKED));
-    CheckMenuItem(m, IDM_DEBUG_SLICE_L, MF_BYCOMMAND | (A.sliceCmd == IDM_DEBUG_SLICE_L ? MF_CHECKED : MF_UNCHECKED));
-    CheckMenuItem(m, IDM_DEBUG_SLICE_M, MF_BYCOMMAND | (A.sliceCmd == IDM_DEBUG_SLICE_M ? MF_CHECKED : MF_UNCHECKED));
-    CheckMenuItem(m, IDM_DEBUG_SLICE_S, MF_BYCOMMAND | (A.sliceCmd == IDM_DEBUG_SLICE_S ? MF_CHECKED : MF_UNCHECKED));
 #endif
 }
 
@@ -2758,18 +2747,6 @@ static void Command(int id)
                         : L"Timing off");
         break;
 
-    case IDM_DEBUG_FREEZE:
-        A.freeze = !A.freeze;
-        View_SetFreeze(A.freeze);
-        break;
-
-    case IDM_DEBUG_SLICE_L:
-    case IDM_DEBUG_SLICE_M:
-    case IDM_DEBUG_SLICE_S:
-        A.sliceCmd = id;
-        View_SetSliceSize(id == IDM_DEBUG_SLICE_L ? 16000 : id == IDM_DEBUG_SLICE_M ? 8000 : 4000);
-        break;
-
     case IDM_DEBUG_VOLUMES: ListVolumes(); break;
     case IDM_DEBUG_GEOMETRY: ShowGeometry(); break;
 #endif
@@ -3027,8 +3004,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         if (A.lastDir[0]) FilePickerSetLastDir(A.lastDir);
         LoadRecent();
     }
-    A.sliceCmd = IDM_DEBUG_SLICE_S;  /* = VIEW_TARGET_WRAP */
-    A.freeze = 1;                    /* = the view's default */
     A.encoding = PW_ENC_ACP;   /* as File > New */
     A.newline = NewFileNewline();
     A.lastDirty = -1;

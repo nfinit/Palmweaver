@@ -14,10 +14,10 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.85"
+#define PALMWEAVER_VERSION      L"0.4.0.86"
 
 /*
- * Debug menu (timing readout, slice sizes, redraw freeze): development
+ * Debug menu (timing readout, volumes, window geometry): development
  * tools, compiled in only when PW_DEBUG_TOOLS is 1. By default that
  * follows the build configuration: the Debug configs define DEBUG (SH3,
  * MIPS) or _DEBUG (x86em, from the desktop template), the Release configs
@@ -154,10 +154,6 @@
 
 /* Debug menu (PW_DEBUG_TOOLS builds only). */
 #define IDM_DEBUG_TIMING        501
-#define IDM_DEBUG_FREEZE        502
-#define IDM_DEBUG_SLICE_L       503
-#define IDM_DEBUG_SLICE_M       504
-#define IDM_DEBUG_SLICE_S       505
 #define IDM_DEBUG_VOLUMES       506
 #define IDM_DEBUG_GEOMETRY      507
 

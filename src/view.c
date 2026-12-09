@@ -44,11 +44,12 @@
 #define ES_NOHIDESEL       0x0100L
 #endif
 
-#define VIEW_TARGET_WRAP   4000    /* default control chars per slice, wrap on; */
-                                   /* double with wrap off. 0.4.0.14 on the     */
-                                   /* 620LX: Enter 88 ms at 4K, 200-430 at 16K */
-#define VIEW_WHOLE_MAX     48000   /* largest "whole document in one slice"    */
-#define VIEW_WHOLE_MUL     3       /* ... and at most this many targets        */
+#define VIEW_TARGET_WRAP   4000    /* control chars per slice, wrap on. 0.4.0.14 */
+                                   /* on the 620LX: Enter 88 ms at 4K, 200-430 */
+                                   /* at 16K (Debug menu sizes, gone 0.4.0.86) */
+#define VIEW_TARGET_NOWRAP (2 * VIEW_TARGET_WRAP)   /* wrap off */
+#define VIEW_WHOLE_MAX     (3 * VIEW_TARGET_WRAP)   /* largest "whole document
+                                                       in one slice" */
 /* Share of a new slice placed before its anchor, in eighths: more of it
  * lies ahead in the direction of travel, so reading through a file loads
  * a new slice about half as often as a centred one would (0.4.0.15). */
@@ -161,17 +162,11 @@ static struct {
     DWORD loadSetMs;      /* ... of which WM_SETTEXT */
     DWORD loadPosMs;      /* ... of which placing the caret and scrolling */
     DWORD loadPaintMs;    /* ... of which painting the result */
-    int freeze;           /* WM_SETREDRAW off during loads (Debug menu; on) */
     int loadChars;
     int synced;           /* a control->doc sync happened in this message */
     DWORD tRead, tDiff, tEdit, tView, tApp;   /* ms per phase, this message */
     DWORD tGuide, tErase, tPaint;   /* ms, the last indicator pass (after its
                                      * UpdateWindow), erase, EDIT WM_PAINT */
-
-    /* Slice sizes (Debug > Slice Size), in control chars. */
-    int targetWrap;
-    int targetNoWrap;
-    int wholeMax;
 } V;
 
 static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
@@ -201,16 +196,7 @@ static LRESULT Ctl(UINT msg, WPARAM wp, LPARAM lp)
 
 static int Target(void)
 {
-    return V.wrap ? V.targetWrap : V.targetNoWrap;
-}
-
-/* Slice sizes from the word-wrap target (see View_SetSliceSize). */
-static void SetSizes(int targetWrap)
-{
-    V.targetWrap = targetWrap;
-    V.targetNoWrap = 2 * targetWrap;
-    V.wholeMax = VIEW_WHOLE_MUL * targetWrap;
-    if (V.wholeMax > VIEW_WHOLE_MAX) V.wholeMax = VIEW_WHOLE_MAX;
+    return V.wrap ? VIEW_TARGET_WRAP : VIEW_TARGET_NOWRAP;
 }
 
 static void Problem(int what)
@@ -323,10 +309,11 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
     /*
      * Owner, 0.4.0.15: the text "lurches" a few lines when a slice loads.
      * Likely cause: the control paints the new text from its top before
-     * the scroll below puts it back in place. With freeze on, the control
-     * doesn't paint until the load is done, then repaints once.
+     * the scroll below puts it back in place. So the control doesn't paint
+     * until the load is done, then repaints once (proven on the device; the
+     * Debug menu's toggle went in 0.4.0.86).
      */
-    if (V.freeze) Ctl(WM_SETREDRAW, FALSE, 0);
+    Ctl(WM_SETREDRAW, FALSE, 0);
     t = GetTickCount();
     V.selfEdit++;
     Ctl(WM_SETTEXT, 0, (LPARAM)V.buf);
@@ -361,10 +348,8 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
     }
     V.loadPosMs = GetTickCount() - t;
     t = GetTickCount();
-    if (V.freeze) {
-        Ctl(WM_SETREDRAW, TRUE, 0);
-        InvalidateRect(V.hwnd, NULL, TRUE);
-    }
+    Ctl(WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(V.hwnd, NULL, TRUE);
     UpdateWindow(V.hwnd);   /* paint now, so the timing includes it */
     V.loadPaintMs = GetTickCount() - t;
     V.loads++;
@@ -384,7 +369,7 @@ static void LoadAround(int anchor, int selS, int selE, int row, int moveSel, int
 {
     PwSlice ns;
 
-    Slice_ChooseLead(V.doc, anchor, Target(), lead, V.wholeMax, &ns);
+    Slice_ChooseLead(V.doc, anchor, Target(), lead, VIEW_WHOLE_MAX, &ns);
     if (moveSel && (selS < ns.start || selS > ns.end || selE < ns.start || selE > ns.end)) {
         selS = selE = anchor;
     }
@@ -1239,9 +1224,7 @@ int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
     V.tracking = 0;
     V.trackLine = -1;
     V.timing = 0;
-    V.freeze = 1;
     V.loads = 0;
-    SetSizes(VIEW_TARGET_WRAP);
     if (hooks) V.hooks = *hooks;
 
     V.buf = Pw_AllocChars(VIEW_BUF_MIN);
@@ -1904,22 +1887,6 @@ int View_OnScroll(WPARAM wp, LPARAM lp)
 void View_SetTiming(int on)
 {
     V.timing = on;
-}
-
-void View_SetFreeze(int on)
-{
-    V.freeze = on;
-}
-
-void View_SetSliceSize(int targetWrap)
-{
-    int s, e;
-
-    SetSizes(targetWrap);
-    if (!V.hwnd) return;
-    GetDocSel(&s, &e);
-    Reslice(e, 1, LEAD_CENTRE);
-    NotifyCaret();
 }
 
 void View_Focus(void)

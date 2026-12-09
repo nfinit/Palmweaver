@@ -96,14 +96,6 @@ int  View_OnScroll(WPARAM wp, LPARAM lp);
  * messages, report "EDIT x ms, ours y ms" through hooks.message. */
 void View_SetTiming(int on);
 
-/* Debug menu: slice size in control chars with word wrap on (double with
- * it off; whole documents up to 3x, at most 48000). Default 16000. */
-void View_SetSliceSize(int targetWrap);
-
-/* Debug menu: turn off the control's painting while a slice loads, then
- * repaint once (default on). Off shows each step of the load. */
-void View_SetFreeze(int on);
-
 /* Editor colours: text and background. The gutter's numbers and separator
  * are drawn halfway between the two (the nearest solid colour the screen
  * has, so 8-bit screens don't dither it). Until called, system colours. */
