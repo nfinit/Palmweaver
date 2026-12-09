@@ -218,6 +218,7 @@ static int Join(const QMergeNote *n, int count, int dest, const wchar_t *target,
     PwDoc all, part, mine;
     PwTextInfo info, keep;
     const wchar_t *text;
+    wchar_t c2, c1;   /* the last two characters so far (0 if none) */
     int k, len, plen, sep, enc, st = FILE_OK, hasMine = 0, added = 0;
 
     bad[0] = 0;
@@ -250,8 +251,12 @@ static int Join(const QMergeNote *n, int count, int dest, const wchar_t *target,
         plen = Doc_Length(&part);
         if (plen == 0) continue;
         len = Doc_Length(&all);
-        sep = QMerge_Separator(len, len > 1 ? Doc_CharAt(&all, len - 2) : 0,
-                               len > 0 ? Doc_CharAt(&all, len - 1) : 0);
+        /* locals, not ?: (which makes an int VC6 warns about narrowing) */
+        c2 = 0;
+        c1 = 0;
+        if (len > 1) c2 = Doc_CharAt(&all, len - 2);
+        if (len > 0) c1 = Doc_CharAt(&all, len - 1);
+        sep = QMerge_Separator(len, c2, c1);
         text = Doc_ContigPtr(&part, 0, plen);
         if (!text || Doc_Replace(&all, len, len, L"\n\n", sep) != PW_OK ||
             Doc_Replace(&all, len + sep, len + sep, text, plen) != PW_OK) {
