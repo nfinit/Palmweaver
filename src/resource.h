@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.103"
+#define PALMWEAVER_VERSION      L"0.4.0.104"
 
 /*
  * Debug menu (timing readout, volumes, window geometry): development
@@ -86,7 +86,7 @@
 #define IDM_VIEW_THEMEDSEL      365
 #define IDM_VIEW_GUIDE          366   /* Reflow Indicator (was Column Indicator) */
 #define IDM_HELP_ABOUT          401
-#define IDM_TOOLS_QNMERGE       601   /* Tools > Merge Quick Notes */
+#define IDM_TOOLS_QNMERGE       601   /* Tools > Manage Quick Notes (was Merge) */
 
 /* Dialogs (palmweaver.rc) and their controls. */
 /* Dialog font size in points (Tahoma). CE's system font is Tahoma 9
@@ -105,7 +105,7 @@
 #define IDD_GOTO                112
 #define IDD_OPTIONS             113
 #define IDD_ABOUT               114
-#define IDD_QNMERGE             115
+#define IDD_QNMANAGE            115   /* Tools > Manage Quick Notes (was Merge) */
 #define IDD_PICKER              116   /* Open / Save As (filepicker.c) */
 #define IDD_NEWFOLDER           117
 
@@ -162,10 +162,12 @@
 #define IDC_ABOUT_BUILD         1192   /* the processor, and "debug tools" */
 #define IDC_ABOUT_COPYRIGHT     1193   /* set in code: the (C) sign as \x00A9 */
 
-/* Merge Quick Notes (mergedlg.c). */
-#define IDC_QM_INTO             1200   /* Merge into: */
+/* Manage Quick Notes (mergedlg.c). Its Location page is Options' Quick
+ * Note controls (IDC_OPT_QN*, driven by optdlg.c's Opt_Qn*). */
+#define IDC_QM_INTO             1200   /* Merge page: "Merge into: <volume>" */
 #define IDC_QM_SUMMARY          1201   /* what it will do */
-#define IDC_QM_PREFER           1202   /* Mark as preferred volume */
+#define IDC_QM_MERGE            1203   /* the Merge button */
+#define IDC_QM_PAGES            1204   /* the tab strip (Location / Merge) */
 
 /* The file picker and its New Folder (filepicker.c). */
 #define IDC_PK_PATH             1210   /* the folder shown (read-only) */

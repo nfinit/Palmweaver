@@ -22,6 +22,20 @@
 
 #define OPT_MAX_CARDS 8   /* = QN_MAX_CARDS (qnstore.h) */
 
+/* Where Quick Notes go, as the Quick Note page shows it (Options) and the
+ * Location page of Tools > Manage Quick Notes (mergedlg.c): one set of
+ * controls with the same IDs in both, driven by the Opt_Qn* functions. */
+typedef struct PwQnChoice {
+    int nCards;     /* in: cards to offer (up to OPT_MAX_CARDS) */
+    const wchar_t *cards[OPT_MAX_CARDS];   /* in: their names (root folders) */
+    int place;      /* in/out: a card (index into cards), OPT_QN_DEVICE, or
+                     * OPT_QN_MISSING (the chosen card isn't in; offered
+                     * only when it is the choice coming in) */
+    wchar_t card[MAX_PATH];   /* out: the chosen card's name, when place >= 0 */
+    wchar_t path[MAX_PATH];   /* in/out: the notes path, stored form
+                               * (QNote_NormalizePath); typed "/" or "\\" */
+} PwQnChoice;
+
 typedef struct PwOptions {
     int useTabs;    /* 1 = Tab types a tab, 0 = spaces */
     int tabSize;    /* 1-8: tab stops this many columns apart (shown, and typed as spaces) */
@@ -37,15 +51,7 @@ typedef struct PwOptions {
     int nSizes;
     int fixedOnly;  /* the font list shows fixed-width families only */
     int newlineMode; /* OPT_NL_*: line endings for opened and new files */
-    /* Quick Note: where notes go. */
-    int nCards;     /* in: cards to offer (up to OPT_MAX_CARDS) */
-    const wchar_t *cards[OPT_MAX_CARDS];   /* in: their names (root folders) */
-    int qnPlace;    /* in/out: a card (index into cards), OPT_QN_DEVICE, or
-                     * OPT_QN_MISSING (the chosen card isn't in; offered
-                     * only when it is the choice coming in) */
-    wchar_t qnCard[MAX_PATH];   /* out: the chosen card's name, when qnPlace >= 0 */
-    wchar_t qnPath[MAX_PATH];   /* in/out: the notes path, stored form
-                                 * (QNote_NormalizePath); typed "/" or "\\" */
+    PwQnChoice qn;  /* Quick Note: where notes go */
 } PwOptions;
 
 #define OPT_QN_DEVICE  (-1)   /* device memory */
@@ -64,5 +70,14 @@ typedef struct PwOptions {
 #define OPT_RESET  2   /* Reset All was confirmed: *o is untouched */
 
 int Opt_Show(HWND owner, HINSTANCE inst, PwOptions *o);
+
+/* The Quick Note controls (IDC_OPT_QNPLACE, _QNPATH, _QNFOLDER) in dlg:
+ * Fill shows q; ShowFolder (on CBN_SELCHANGE / EN_CHANGE) the folder they
+ * mean; Take reads them into q, 0 if the path isn't usable (nothing said:
+ * the caller shows that page, then SayBadPath with its title). */
+void Opt_QnFill(HWND dlg, const PwQnChoice *q);
+void Opt_QnShowFolder(HWND dlg);
+int  Opt_QnTake(HWND dlg, PwQnChoice *q);
+void Opt_QnSayBadPath(HWND dlg, const wchar_t *title);
 
 #endif /* OPTDLG_H */

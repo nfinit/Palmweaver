@@ -1560,52 +1560,70 @@ static int PreferVolume(const wchar_t *card)
     return 1;
 }
 
-static void SetNotesPlace(const PwOptions *o, int placeChanged)
+/* Where notes go, as Options or Manage Quick Notes chose it (placeChanged:
+ * the volume, else only the path). 0 if a card couldn't take its marker
+ * (told why; nothing changed). */
+static int SetNotesPlace(const PwQnChoice *q, int placeChanged)
 {
     wchar_t folder[MAX_PATH];
-    const wchar_t *card = (o->qnPlace >= 0) ? o->qnCard : NULL;
+    const wchar_t *card = (q->place >= 0) ? q->card : NULL;
 
     /* MISSING: the choice stays as it was. */
-    if (placeChanged && o->qnPlace != OPT_QN_MISSING && !PreferVolume(card)) return;
-    if (lstrcmpW(o->qnPath, A.qnPath) != 0) {
-        Pw_StrCopy(A.qnPath, MAX_PATH, o->qnPath);
+    if (placeChanged && q->place != OPT_QN_MISSING && !PreferVolume(card)) return 0;
+    if (lstrcmpW(q->path, A.qnPath) != 0) {
+        Pw_StrCopy(A.qnPath, MAX_PATH, q->path);
         SaveSetting(A.qnPath);
     }
-    if (QNote_Folder(card, A.qnPath, folder, MAX_PATH) != PW_OK) return;
+    if (QNote_Folder(card, A.qnPath, folder, MAX_PATH) != PW_OK) return 1;
     SetPathMsg(L"Quick Note: ", folder,
-               o->qnPlace == OPT_QN_MISSING ? L" (card not inserted)" : L"");
+               q->place == OPT_QN_MISSING ? L" (card not inserted)" : L"");
+    return 1;
+}
+
+/* Where notes go now, for Options and Manage Quick Notes: the cards in
+ * (their names point into vols, which must outlive q), the volume and the
+ * path. Nothing chosen yet: what Ctrl+Q would use (a card it would
+ * adopt, else device memory); left as is, nothing is stored. */
+static void QnChoiceNow(PwQnChoice *q, QNoteVolume *vols)
+{
+    int i, n, which, found;
+
+    LoadQnSettings();   /* the other process may have changed them */
+    if (QNote_NormalizePath(A.qnPath, q->path, MAX_PATH) != PW_OK) {
+        Pw_StrCopy(q->path, MAX_PATH, QNOTE_DEFAULT_PATH);   /* as qnstore.c takes it */
+    }
+    n = Qn_ListCards(A.qnPath, vols);
+    found = QNote_Choose(vols, n, A.qnCard, &which);
+    q->nCards = 0;
+    for (i = 0; i < n && i < OPT_MAX_CARDS; i++) q->cards[q->nCards++] = vols[i].name;
+    q->place = (which >= 0 && which < q->nCards) ? which :
+               found == QNOTE_MISSING ? OPT_QN_MISSING : OPT_QN_DEVICE;
+    q->card[0] = 0;
+    if (q->place >= 0) Pw_StrCopy(q->card, MAX_PATH, q->cards[q->place]);
+}
+
+/* Manage Quick Notes' side: another window with a note open (HoldsNote:
+ * it would save a moved note back, or over a merged one); this one's is
+ * checked in mergedlg. */
+static HWND OtherNote(void)
+{
+    return FindAsking(A.main, PWM_NOTE_QUERY);
 }
 
 /*
- * Tools > Merge Quick Notes (mergedlg.c). Not while another window holds
- * a note (HoldsNote: it would save a moved note back, or over a merged
- * one), nor while this one does (mergedlg checks). Afterwards the chosen
- * volume can become the Preferred one, so new notes don't split again.
+ * Tools > Manage Quick Notes (mergedlg.c): where notes go, and merging
+ * every volume's notes there. It saves through SetNotesPlace, as Options.
  */
-static void DoMergeNotes(void)
+static void DoManageNotes(void)
 {
-    static MergeArgs a;   /* ~520 bytes of card name: not on the stack */
-    wchar_t folder[MAX_PATH];
-    const wchar_t *card;
-    HWND w;
+    static ManageArgs a;               /* ~1 KB of names: not on the stack */
+    static QNoteVolume vols[QN_MAX_CARDS];
 
-    w = FindAsking(A.main, PWM_NOTE_QUERY);
-    if (w) {
-        MessageBoxW(A.main, L"A Quick Note is open in another window. Close it, and then "
-                            L"try again.", APP_NAME, MB_OK | MB_ICONEXCLAMATION);
-        SetForegroundWindow(w);   /* the one to close */
-        return;
-    }
-    LoadQnSettings();   /* the other process may have changed them */
-    a.chosen = A.qnCard;
-    a.path = A.qnPath;
+    QnChoiceNow(&a.qn, vols);
     a.busy = A.path;
-    if (Merge_Show(A.main, g_hInst, &a) && a.prefer) {
-        card = a.card[0] ? a.card : NULL;
-        if (PreferVolume(card) && QNote_Folder(card, A.qnPath, folder, MAX_PATH) == PW_OK) {
-            SetPathMsg(L"Quick Note: ", folder, L"");
-        }
-    }
+    a.other = OtherNote;
+    a.save = SetNotesPlace;
+    Manage_Show(A.main, g_hInst, &a);
     View_Focus();
 }
 
@@ -1613,7 +1631,7 @@ static void DoOptions(void)
 {
     PwOptions o;
     QNoteVolume vols[QN_MAX_CARDS];
-    int r, i, n, which, found, qnWas;
+    int r, qnWas;
 
     o.useTabs = A.useTabs;
     o.tabSize = A.tabSize;
@@ -1629,20 +1647,8 @@ static void DoOptions(void)
     o.nSizes = FONT_SIZES;
     o.fixedOnly = A.fixedOnly;
     o.newlineMode = A.newlineMode;
-    LoadQnSettings();
-    if (QNote_NormalizePath(A.qnPath, o.qnPath, MAX_PATH) != PW_OK) {
-        Pw_StrCopy(o.qnPath, MAX_PATH, QNOTE_DEFAULT_PATH);   /* as qnstore.c takes it */
-    }
-    n = Qn_ListCards(A.qnPath, vols);
-    found = QNote_Choose(vols, n, A.qnCard, &which);
-    o.nCards = 0;
-    for (i = 0; i < n && i < OPT_MAX_CARDS; i++) o.cards[o.nCards++] = vols[i].name;
-    /* Nothing chosen yet: what Ctrl+Q would use (a card it would adopt,
-     * else device memory); left as is, nothing is stored. */
-    o.qnPlace = (which >= 0 && which < o.nCards) ? which :
-                found == QNOTE_MISSING ? OPT_QN_MISSING : OPT_QN_DEVICE;
-    qnWas = o.qnPlace;
-    o.qnCard[0] = 0;
+    QnChoiceNow(&o.qn, vols);
+    qnWas = o.qn.place;
     r = Opt_Show(A.main, g_hInst, &o);
     if (r == OPT_RESET) {
         ResetSettings();
@@ -1716,8 +1722,8 @@ static void DoOptions(void)
         UpdateStatus();
     }
     View_SetTabSpaces(A.useTabs ? 0 : A.tabSize);
-    if (o.qnPlace != qnWas || lstrcmpW(o.qnPath, A.qnPath) != 0) {
-        SetNotesPlace(&o, o.qnPlace != qnWas);
+    if (o.qn.place != qnWas || lstrcmpW(o.qn.path, A.qnPath) != 0) {
+        SetNotesPlace(&o.qn, o.qn.place != qnWas);
     }
 }
 
@@ -1929,7 +1935,7 @@ static HMENU BuildMenu(void)
     AppendMenuW(endings, MF_STRING, IDM_FILE_NL_LF, L"&LF (Unix)");
     AppendMenuW(tools, MF_POPUP, (UINT)endings, L"&Line Endings");
     AppendMenuW(tools, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(tools, MF_STRING, IDM_TOOLS_QNMERGE, L"&Merge Quick Notes...");
+    AppendMenuW(tools, MF_STRING, IDM_TOOLS_QNMERGE, L"&Manage Quick Notes...");
     AppendMenuW(tools, MF_SEPARATOR, 0, NULL);
     AppendMenuW(tools, MF_STRING, IDM_FILE_OPTIONS, L"&Options");
 
@@ -2685,7 +2691,7 @@ static void Command(int id)
     case IDM_FILE_SAVE:   DoSave(); break;
     case IDM_FILE_SAVEAS: DoSaveAs(); break;
     case IDM_FILE_OPTIONS: DoOptions(); break;
-    case IDM_TOOLS_QNMERGE: DoMergeNotes(); break;
+    case IDM_TOOLS_QNMERGE: DoManageNotes(); break;
     case IDM_FILE_NL_CRLF: SetNewline(PW_NL_CRLF); break;
     case IDM_FILE_NL_LF:   SetNewline(PW_NL_LF); break;
     case IDM_FILE_EXIT:   SendMessageW(A.main, WM_CLOSE, 0, 0); return;

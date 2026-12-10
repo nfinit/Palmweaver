@@ -199,7 +199,7 @@ static void AddPages(HWND dlg)
     }
 }
 
-/* ---- Quick Note page -------------------------------------------------- */
+/* ---- Quick Note page (shared with Manage Quick Notes: optdlg.h) ------ */
 
 /* The choice shown in the list: a card index, OPT_QN_DEVICE or _MISSING. */
 static int ShownPlace(HWND dlg)
@@ -222,7 +222,7 @@ static int TypedPath(HWND dlg, wchar_t *out)
 }
 
 /* Under the boxes: the folder the volume and path shown mean. */
-static void ShowQnFolder(HWND dlg)
+void Opt_QnShowFolder(HWND dlg)
 {
     static wchar_t t[QN_TEXT_CHARS], name[MAX_PATH], path[MAX_PATH], folder[MAX_PATH];
     HWND box = GetDlgItem(dlg, IDC_OPT_QNPLACE);
@@ -242,61 +242,74 @@ static void ShowQnFolder(HWND dlg)
     SetWindowTextW(GetDlgItem(dlg, IDC_OPT_QNFOLDER), t);
 }
 
-static void AddPlace(HWND box, const wchar_t *text, int place)
+static void AddPlace(HWND box, const wchar_t *text, int place, int chosen)
 {
     int i = (int)SendMessageW(box, CB_ADDSTRING, 0, (LPARAM)text);
 
     if (i == CB_ERR || i == CB_ERRSPACE) return;
     SendMessageW(box, CB_SETITEMDATA, (WPARAM)i, (LPARAM)place);
-    if (place == O.o->qnPlace) SendMessageW(box, CB_SETCURSEL, (WPARAM)i, 0);
+    if (place == chosen) SendMessageW(box, CB_SETCURSEL, (WPARAM)i, 0);
 }
 
 /* Device memory, the cards that are in, and the chosen card if it isn't. */
-static void FillPlaces(HWND dlg)
+void Opt_QnFill(HWND dlg, const PwQnChoice *q)
 {
     HWND box = GetDlgItem(dlg, IDC_OPT_QNPLACE);
     HWND path = GetDlgItem(dlg, IDC_OPT_QNPATH);
     int i;
 
     SendMessageW(path, EM_LIMITTEXT, MAX_PATH - 1, 0);
-    SetWindowTextW(path, O.o->qnPath);   /* before ShowQnFolder reads it */
-    AddPlace(box, L"Device memory", OPT_QN_DEVICE);
-    for (i = 0; i < O.o->nCards && i < OPT_MAX_CARDS; i++) {
-        if (O.o->cards[i] && O.o->cards[i][0]) AddPlace(box, O.o->cards[i], i);
+    SetWindowTextW(path, q->path);   /* before Opt_QnShowFolder reads it */
+    AddPlace(box, L"Device memory", OPT_QN_DEVICE, q->place);
+    for (i = 0; i < q->nCards && i < OPT_MAX_CARDS; i++) {
+        if (q->cards[i] && q->cards[i][0]) AddPlace(box, q->cards[i], i, q->place);
     }
-    if (O.o->qnPlace == OPT_QN_MISSING) AddPlace(box, L"Preferred card (not inserted)", OPT_QN_MISSING);
+    if (q->place == OPT_QN_MISSING) {
+        AddPlace(box, L"Preferred card (not inserted)", OPT_QN_MISSING, q->place);
+    }
     if (SendMessageW(box, CB_GETCURSEL, 0, 0) == CB_ERR) SendMessageW(box, CB_SETCURSEL, 0, 0);
-    ShowQnFolder(dlg);
+    Opt_QnShowFolder(dlg);
 }
 
-/* The choice into O.o: qnPlace, and qnCard for a card (from the list's
- * own copy of its name), and qnPath. 0 if the path isn't usable (said,
- * its box focused) or a card's name is too long (can't be). */
-static int TakePlace(HWND dlg)
+/* The choice into q: place, and card for a card (from the list's own copy
+ * of its name), and path. 0 if the path isn't usable or a card's name is
+ * too long (can't be); nothing is said. */
+int Opt_QnTake(HWND dlg, PwQnChoice *q)
 {
     HWND box = GetDlgItem(dlg, IDC_OPT_QNPLACE);
     int i = (int)SendMessageW(box, CB_GETCURSEL, 0, 0);
     int place = ShownPlace(dlg);
 
-    if (!TypedPath(dlg, O.o->qnPath)) {
-        HWND box = GetDlgItem(dlg, IDC_OPT_QNPATH);
-
-        ShowPage(dlg, PageOf(IDC_OPT_QNPATH));
-        MessageBoxW(dlg, L"The note path must name a folder, such as \\My Documents\\Notes.\n\n"
-                         L"A folder name cannot end with a period or contain any of the "
-                         L"following characters:\n: * ? \" < > |",
-                    L"Options", MB_OK | MB_ICONEXCLAMATION);
-        SetFocus(box);
-        SendMessageW(box, EM_SETSEL, 0, -1);
-        return 0;
-    }
-    O.o->qnCard[0] = 0;
+    if (!TypedPath(dlg, q->path)) return 0;
+    q->card[0] = 0;
     if (place >= 0) {
         if (i == CB_ERR || SendMessageW(box, CB_GETLBTEXTLEN, (WPARAM)i, 0) >= MAX_PATH) return 0;
-        SendMessageW(box, CB_GETLBTEXT, (WPARAM)i, (LPARAM)O.o->qnCard);
+        SendMessageW(box, CB_GETLBTEXT, (WPARAM)i, (LPARAM)q->card);
     }
-    O.o->qnPlace = place;
+    q->place = place;
     return 1;
+}
+
+/* After Opt_QnTake refused the path (its page showing): why, and the box. */
+void Opt_QnSayBadPath(HWND dlg, const wchar_t *title)
+{
+    HWND box = GetDlgItem(dlg, IDC_OPT_QNPATH);
+
+    MessageBoxW(dlg, L"The note path must name a folder, such as \\My Documents\\Notes.\n\n"
+                     L"A folder name cannot end with a period or contain any of the "
+                     L"following characters:\n: * ? \" < > |",
+                title, MB_OK | MB_ICONEXCLAMATION);
+    SetFocus(box);
+    SendMessageW(box, EM_SETSEL, 0, -1);
+}
+
+/* Options' use: the page shown and the reason given when it's refused. */
+static int TakePlace(HWND dlg)
+{
+    if (Opt_QnTake(dlg, &O.o->qn)) return 1;
+    ShowPage(dlg, PageOf(IDC_OPT_QNPATH));
+    Opt_QnSayBadPath(dlg, L"Options");
+    return 0;
 }
 
 static int Checked(HWND dlg, int id)
@@ -394,7 +407,7 @@ static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                                      O.o->newlineMode == OPT_NL_LF ? IDC_OPT_NLLF : IDC_OPT_NLAUTO),
                      BM_SETCHECK, BST_CHECKED, 0);
         FillFonts(dlg);
-        FillPlaces(dlg);
+        Opt_QnFill(dlg, &O.o->qn);
         ShowPage(dlg, 0);
         SetFocus(GetDlgItem(dlg, O.o->useTabs ? IDC_OPT_TABS : IDC_OPT_SPACES));
         return FALSE;   /* focus set above */
@@ -407,10 +420,10 @@ static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     case WM_COMMAND:
         switch (LOWORD(wp)) {
         case IDC_OPT_QNPLACE:
-            if (HIWORD(wp) == CBN_SELCHANGE) ShowQnFolder(dlg);
+            if (HIWORD(wp) == CBN_SELCHANGE) Opt_QnShowFolder(dlg);
             return TRUE;
         case IDC_OPT_QNPATH:
-            if (HIWORD(wp) == EN_CHANGE) ShowQnFolder(dlg);
+            if (HIWORD(wp) == EN_CHANGE) Opt_QnShowFolder(dlg);
             return TRUE;
         case IDC_OPT_TEXTSTATUS:   /* reverse video means nothing without the line */
             EnableWindow(GetDlgItem(dlg, IDC_OPT_LINEREVERSE), Checked(dlg, IDC_OPT_TEXTSTATUS));

@@ -1,6 +1,10 @@
 /*
- * mergedlg.c - Tools > Merge Quick Notes. See mergedlg.h; the rules
- * (which files are notes, the order and the blank line) are qnmerge.c's.
+ * mergedlg.c - Tools > Manage Quick Notes (Merge Quick Notes until
+ * 0.4.0.104; owner: the merge's "Mark as preferred volume" was a second
+ * job it couldn't do alone, as Merge greys out with nothing to move). See
+ * mergedlg.h; the rules (which files are notes, the order and the blank
+ * line) are qnmerge.c's. Two pages, as Options: Location (Options' Quick
+ * Note controls, by optdlg.c's Opt_Qn*) and Merge.
  *
  * Every volume (device memory and each card in now) is looked in at the
  * notes path, 0.4's default and, on a card, 0.3's \Notes. A day found in
@@ -12,6 +16,7 @@
  * contractions, the problem, then what may help.
  */
 #include <windows.h>
+#include <commctrl.h>
 #include "pwutil.h"
 #include "doc.h"
 #include "textio.h"
@@ -41,17 +46,17 @@ typedef struct {
 
 /* Static: ~20 KB of paths is too much for a CE stack frame. */
 static struct {
-    MergeArgs *a;
+    ManageArgs *a;
     HWND owner;                             /* the window that opened it */
+    int done, result;                       /* the loop in Manage_Show stops; 1: merged */
+    int v;                                  /* the volume Merge would go into; -1: none */
     int nVols;
     wchar_t vols[QM_VOLS][MAX_PATH];        /* "" for device memory, else the card */
-    wchar_t ids[QM_VOLS][QNOTE_ID_CAP];     /* cards' marker IDs ("" none) */
     int destOf[QM_VOLS];                    /* each volume's notes-path folder */
     QmFolder folders[QM_FOLDERS];
     int nFolders;
     QMergeNote *notes;
     int nNotes, capNotes;
-    int preferred;                          /* the volume offered first */
 } M;
 
 static wchar_t g_text[QM_TEXT];
@@ -107,8 +112,9 @@ static int ScanFolder(int f)
     return ok;
 }
 
-/* Volumes, their folders and the notes in them. 0 when out of memory. */
-static int Scan(void)
+/* Volumes, their folders and the notes in them, for the notes path path
+ * (stored form). 0 when out of memory. */
+static int Scan(const wchar_t *path)
 {
     QNoteVolume cards[QN_MAX_CARDS];
     const wchar_t *paths[QMERGE_MAX_PATHS];
@@ -118,16 +124,14 @@ static int Scan(void)
     M.nFolders = 0;
     M.nNotes = 0;
     M.vols[0][0] = 0;
-    M.ids[0][0] = 0;
     M.nVols = 1;
     /* As Quick Note takes it: a path that isn't usable means the default. */
-    if (QNote_NormalizePath(M.a->path ? M.a->path : L"", g_path, MAX_PATH) != PW_OK) {
+    if (QNote_NormalizePath(path ? path : L"", g_path, MAX_PATH) != PW_OK) {
         Pw_StrCopy(g_path, MAX_PATH, QNOTE_DEFAULT_PATH);
     }
     nCards = Qn_ListCards(g_path, cards);
     for (i = 0; i < nCards && M.nVols < QM_VOLS; i++) {
         Pw_StrCopy(M.vols[M.nVols], MAX_PATH, cards[i].name);
-        Pw_StrCopy(M.ids[M.nVols], QNOTE_ID_CAP, cards[i].id ? cards[i].id : L"");
         M.nVols++;
     }
     for (v = 0; v < M.nVols; v++) {
@@ -147,12 +151,6 @@ static int Scan(void)
         if (!ScanFolder(i)) return 0;
     }
     QMerge_Sort(M.notes, M.nNotes);
-
-    /* Offer the chosen volume first (a card not in: device memory). */
-    M.preferred = 0;
-    for (v = 1; v < M.nVols; v++) {
-        if (M.ids[v][0] && lstrcmpiW(M.ids[v], M.a->chosen) == 0) M.preferred = v;
-    }
     return 1;
 }
 
@@ -323,7 +321,7 @@ static const wchar_t *StopHint(int st)
     case FILE_ERR_NOMEM:
         return L"Close other programs, and then try again.";
     case FILE_ERR_PATH:
-        return L"Choose a shorter note path in Options.";
+        return L"Choose a shorter note path on the Location page.";
     case QM_ERR_COPY:
     case FILE_ERR_CREATE:
     case FILE_ERR_WRITE:
@@ -474,139 +472,300 @@ static void CenterOnOwner(HWND dlg)
     MoveWindow(dlg, x, y, w, h, FALSE);
 }
 
-static int Chosen(HWND dlg)
-{
-    int v = (int)SendMessageW(GetDlgItem(dlg, IDC_QM_INTO), CB_GETCURSEL, 0, 0);
+/* ---- pages ---------------------------------------------------------- */
 
-    return (v >= 0 && v < M.nVols) ? v : 0;
+#define QM_PAGES 2
+static const wchar_t *const g_pageNames[QM_PAGES] = { L"Location", L"Merge" };
+static const int g_locIds[] = {   /* Options' Quick Note controls */
+    IDC_OPT_QNLABEL1, IDC_OPT_QNPLACE, IDC_OPT_QNLABEL2, IDC_OPT_QNPATH, IDC_OPT_QNFOLDER
+};
+static const int g_mergeIds[] = { IDC_QM_INTO, IDC_QM_SUMMARY, IDC_QM_MERGE };
+#define QM_LOC_IDS   ((int)(sizeof(g_locIds) / sizeof(g_locIds[0])))
+#define QM_MERGE_IDS ((int)(sizeof(g_mergeIds) / sizeof(g_mergeIds[0])))
+
+static PwQnChoice g_q;   /* the Location page as read (~1 KB: not on the stack) */
+
+static void ShowPlan(HWND dlg);
+
+/* Show page's controls, hide the other's, select its tab; the Merge page
+ * is worked out afresh each time it is shown (the Location may differ). */
+static void ShowPage(HWND dlg, int page)
+{
+    int i;
+
+    for (i = 0; i < QM_LOC_IDS; i++) {
+        ShowWindow(GetDlgItem(dlg, g_locIds[i]), page == 0 ? SW_SHOW : SW_HIDE);
+    }
+    for (i = 0; i < QM_MERGE_IDS; i++) {
+        ShowWindow(GetDlgItem(dlg, g_mergeIds[i]), page == 1 ? SW_SHOW : SW_HIDE);
+    }
+    SendMessageW(GetDlgItem(dlg, IDC_QM_PAGES), TCM_SETCURSEL, (WPARAM)page, 0);
+    if (page == 1) ShowPlan(dlg);
 }
 
-/* What merging into the chosen volume does; Merge only when it does
- * something; the Preferred box only when it would change it. */
+/* Ctrl+Tab / Ctrl+Shift+Tab, as Options: the other page, focus on its
+ * first control (the tab strip when Merge is greyed). */
+static void NextPage(HWND dlg, int dir)
+{
+    HWND m;
+    int page = (int)SendMessageW(GetDlgItem(dlg, IDC_QM_PAGES), TCM_GETCURSEL, 0, 0);
+
+    page = (page + dir + QM_PAGES) % QM_PAGES;
+    ShowPage(dlg, page);
+    m = GetDlgItem(dlg, IDC_QM_MERGE);
+    if (page == 0) SetFocus(GetDlgItem(dlg, IDC_OPT_QNPLACE));
+    else SetFocus(IsWindowEnabled(m) ? m : GetDlgItem(dlg, IDC_QM_PAGES));
+}
+
+static void AddPages(HWND dlg)
+{
+    HWND tabs = GetDlgItem(dlg, IDC_QM_PAGES);
+    TCITEMW t;
+    int i;
+
+    for (i = 0; i < QM_PAGES; i++) {
+        t.mask = TCIF_TEXT;   /* only pszText is read */
+        t.pszText = (wchar_t *)g_pageNames[i];
+        SendMessageW(tabs, TCM_INSERTITEMW, (WPARAM)i, (LPARAM)&t);
+    }
+}
+
+/* ---- the Merge page --------------------------------------------------- */
+
+/* The scanned volume the Location page names; -1 if none (a card not in). */
+static int VolumeOf(const PwQnChoice *q)
+{
+    int v;
+
+    if (q->place == OPT_QN_DEVICE) return 0;
+    if (q->place < 0) return -1;
+    for (v = 1; v < M.nVols; v++) {
+        if (lstrcmpiW(M.vols[v], q->card) == 0) return v;
+    }
+    return -1;
+}
+
+/* Why Merge is greyed, or what merging into the Location's volume does. */
 static void ShowPlan(HWND dlg)
 {
     QMergeSummary s;
-    int v = Chosen(dlg), dest = M.destOf[v], i, f, folders = 0, work, other;
+    int v, dest, i, f, folders = 0, work = 0;
 
-    QMerge_Summarize(M.notes, M.nNotes, dest, &s);
-    for (f = 0; f < M.nFolders; f++) {
-        for (i = 0; i < M.nNotes && M.notes[i].folder != f; i++) {}
-        if (i < M.nNotes) folders++;
-    }
+    M.v = -1;
+    g_q = M.a->qn;   /* the card names */
     g_text[0] = 0;
-    Add(L"Found: ");
-    AddInt(s.notes);
-    Add(s.notes == 1 ? L" note in " : L" notes in ");
-    AddInt(folders);
-    Add(folders == 1 ? L" folder" : L" folders");
-    if (dest < 0) {
-        Add(L"\r\nThe note path is too long to use on this volume.");
-    } else if (s.moves + s.joins == 0) {
-        Add(L"\r\nNo notes to move or merge.");
+    if (!Opt_QnTake(dlg, &g_q)) {
+        SetDlgItemTextW(dlg, IDC_QM_INTO, L"Merge into: (not a valid note path)");
+        Add(L"Correct the note path on the Location page.");
+    } else if (!Scan(g_q.path)) {
+        SetDlgItemTextW(dlg, IDC_QM_INTO, L"");
+        Add(L"Not enough memory to list the Quick Notes. Close other programs, "
+            L"and then try again.");
+    } else if ((v = VolumeOf(&g_q)) < 0) {
+        SetDlgItemTextW(dlg, IDC_QM_INTO, L"Merge into: (card not inserted)");
+        Add(L"Insert the preferred card, or choose another volume on the Location page.");
     } else {
-        if (s.moves) {
-            Add(L"\r\nTo move: ");
-            AddInt(s.moves);
-            Add(s.moves == 1 ? L" note" : L" notes");
+        Add(L"Merge into: ");
+        Add(v ? M.vols[v] : L"Device memory");
+        SetDlgItemTextW(dlg, IDC_QM_INTO, g_text);
+        g_text[0] = 0;
+        dest = M.destOf[v];
+        QMerge_Summarize(M.notes, M.nNotes, dest, &s);
+        for (f = 0; f < M.nFolders; f++) {
+            for (i = 0; i < M.nNotes && M.notes[i].folder != f; i++) {}
+            if (i < M.nNotes) folders++;
         }
-        if (s.joins) {
-            Add(L"\r\nTo merge: ");
-            AddInt(s.joined);
-            Add(L" notes from ");
-            AddInt(s.joins);
-            Add(s.joins == 1 ? L" day" : L" days");
+        if (s.notes == 0) {
+            Add(L"No Quick Notes found.");
+        } else {
+            Add(L"Found: ");
+            AddInt(s.notes);
+            Add(s.notes == 1 ? L" note in " : L" notes in ");
+            AddInt(folders);
+            Add(folders == 1 ? L" folder" : L" folders");
+            if (dest < 0) {
+                Add(L"\r\nThe note path is too long to use on this volume.");
+            } else if (s.moves + s.joins == 0) {
+                Add(L"\r\nNo notes to move or merge.");
+            } else {
+                if (s.moves) {
+                    Add(L"\r\nTo move: ");
+                    AddInt(s.moves);
+                    Add(s.moves == 1 ? L" note" : L" notes");
+                }
+                if (s.joins) {
+                    Add(L"\r\nTo merge: ");
+                    AddInt(s.joined);
+                    Add(L" notes from ");
+                    AddInt(s.joins);
+                    Add(s.joins == 1 ? L" day" : L" days");
+                }
+            }
         }
+        work = dest >= 0 && s.moves + s.joins > 0;
+        if (work) M.v = v;
     }
     SetDlgItemTextW(dlg, IDC_QM_SUMMARY, g_text);
-
-    work = dest >= 0 && s.moves + s.joins > 0;
-    EnableWindow(GetDlgItem(dlg, IDOK), work);
-    other = (v != M.preferred);
-    EnableWindow(GetDlgItem(dlg, IDC_QM_PREFER), other);
-    SendMessageW(GetDlgItem(dlg, IDC_QM_PREFER), BM_SETCHECK,
-                 other ? BST_CHECKED : BST_UNCHECKED, 0);
+    if (!work && GetFocus() == GetDlgItem(dlg, IDC_QM_MERGE)) {
+        SetFocus(GetDlgItem(dlg, IDC_QM_PAGES));   /* not left on a greyed button */
+    }
+    EnableWindow(GetDlgItem(dlg, IDC_QM_MERGE), work);
 }
 
-static BOOL CALLBACK MergeProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
-{
-    HWND box;
-    HCURSOR was;
-    int v, how;
+/* ---- saving and merging --------------------------------------------- */
 
-    (void)lp;
+/* The Location page read into g_q; 0 if its path isn't usable (said, on
+ * that page). */
+static int ReadLocation(HWND dlg)
+{
+    g_q = M.a->qn;
+    if (Opt_QnTake(dlg, &g_q)) return 1;
+    ShowPage(dlg, 0);
+    Opt_QnSayBadPath(dlg, L"Manage Quick Notes");
+    return 0;
+}
+
+/* g_q saved as where notes go, if it differs from what is; 0 if refused. */
+static int SaveLocation(void)
+{
+    int place = g_q.place != M.a->qn.place ||
+                (g_q.place >= 0 && lstrcmpiW(g_q.card, M.a->qn.card) != 0);
+
+    if (!place && lstrcmpW(g_q.path, M.a->qn.path) == 0) return 1;
+    if (!M.a->save(&g_q, place)) return 0;
+    M.a->qn.place = g_q.place;
+    Pw_StrCopy(M.a->qn.card, MAX_PATH, g_q.card);
+    Pw_StrCopy(M.a->qn.path, MAX_PATH, g_q.path);
+    return 1;
+}
+
+/* Merge: not while a note is open; the Location saved first (the notes
+ * will live there), then the merge, its outcome told, and the dialog
+ * closes. */
+static void OnMerge(HWND dlg)
+{
+    HWND w = M.a->other ? M.a->other() : NULL;
+    HCURSOR was;
+    int how;
+
+    if (w) {
+        MessageBoxW(dlg, L"A Quick Note is open in another window. Close it, and then "
+                         L"try again.", L"Manage Quick Notes", MB_OK | MB_ICONEXCLAMATION);
+        SetForegroundWindow(w);   /* the one to close */
+        return;
+    }
+    if (!ReadLocation(dlg)) return;
+    ShowPlan(dlg);   /* scanned afresh: the notes may have changed */
+    if (M.v < 0) return;
+    if (BusyNote()) {
+        MessageBoxW(dlg, L"A Quick Note is open in this window. Open another file or "
+                         L"create a new one, and then try again.",
+                    L"Manage Quick Notes", MB_OK | MB_ICONEXCLAMATION);
+        return;
+    }
+    if (!SaveLocation()) return;
+    EnableWindow(GetDlgItem(dlg, IDC_QM_MERGE), FALSE);
+    was = SetCursor(LoadCursor(NULL, IDC_WAIT));
+    how = Merge(dlg, M.v);
+    SetCursor(was);
+    MessageBoxW(dlg, g_text, L"Manage Quick Notes",
+                MB_OK | (how == QM_CLEAN ? MB_ICONINFORMATION :
+                         how == QM_LEFT  ? MB_ICONEXCLAMATION : MB_ICONERROR));
+    M.result = 1;
+    M.done = 1;
+}
+
+/* ---- the dialog ------------------------------------------------------ */
+
+static BOOL CALLBACK ManageProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
     switch (msg) {
     case WM_INITDIALOG:
         CenterOnOwner(dlg);
-        box = GetDlgItem(dlg, IDC_QM_INTO);
-        for (v = 0; v < M.nVols; v++) {
-            SendMessageW(box, CB_ADDSTRING, 0, (LPARAM)(v ? M.vols[v] : L"Device memory"));
-        }
-        SendMessageW(box, CB_SETCURSEL, (WPARAM)M.preferred, 0);
-        ShowPlan(dlg);
-        SetFocus(box);   /* the first control; Enter still merges (default) */
+        AddPages(dlg);
+        Opt_QnFill(dlg, &M.a->qn);
+        ShowPage(dlg, 0);
+        SetFocus(GetDlgItem(dlg, IDC_OPT_QNPLACE));
         return FALSE;   /* focus set above */
+    case WM_NOTIFY:
+        if (((NMHDR *)lp)->idFrom == IDC_QM_PAGES && ((NMHDR *)lp)->code == TCN_SELCHANGE) {
+            ShowPage(dlg, (int)SendMessageW(GetDlgItem(dlg, IDC_QM_PAGES), TCM_GETCURSEL, 0, 0));
+            return TRUE;
+        }
+        break;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
-        case IDC_QM_INTO:
-            if (HIWORD(wp) == CBN_SELCHANGE) ShowPlan(dlg);
+        case IDC_OPT_QNPLACE:
+            if (HIWORD(wp) == CBN_SELCHANGE) Opt_QnShowFolder(dlg);
             return TRUE;
-        case IDOK:
-            v = Chosen(dlg);
-            M.a->prefer = (v != M.preferred) &&
-                          SendMessageW(GetDlgItem(dlg, IDC_QM_PREFER), BM_GETCHECK, 0, 0) == BST_CHECKED;
-            Pw_StrCopy(M.a->card, MAX_PATH, M.vols[v]);
-            EnableWindow(GetDlgItem(dlg, IDOK), FALSE);
-            was = SetCursor(LoadCursor(NULL, IDC_WAIT));
-            how = Merge(dlg, v);
-            SetCursor(was);
-            if (how == QM_STOPPED) M.a->prefer = 0;   /* the user decides again, knowing */
-            MessageBoxW(dlg, g_text, L"Merge Quick Notes",
-                        MB_OK | (how == QM_CLEAN ? MB_ICONINFORMATION :
-                                 how == QM_LEFT  ? MB_ICONEXCLAMATION : MB_ICONERROR));
-            EndDialog(dlg, 1);
+        case IDC_OPT_QNPATH:
+            if (HIWORD(wp) == EN_CHANGE) Opt_QnShowFolder(dlg);
+            return TRUE;
+        case IDC_QM_MERGE:
+            if (HIWORD(wp) == BN_CLICKED) OnMerge(dlg);
+            return TRUE;
+        case IDOK:   /* the title bar's OK, or Enter */
+            if (ReadLocation(dlg) && SaveLocation()) M.done = 1;
             return TRUE;
         case IDCANCEL:
-            EndDialog(dlg, 0);
+            M.done = 1;
             return TRUE;
         }
         break;
     case WM_CLOSE:
-        EndDialog(dlg, 0);
+        M.done = 1;
         return TRUE;
     }
     return FALSE;
 }
 
-int Merge_Show(HWND owner, HINSTANCE inst, MergeArgs *a)
+/* Modal with its own loop, as Options: Ctrl+Tab turns the page. WM_QUIT
+ * is posted again for the main loop; the owner is enabled before the
+ * dialog goes, so activation returns to it. */
+int Manage_Show(HWND owner, HINSTANCE inst, ManageArgs *a)
 {
-    int r = 0;
+    HWND dlg;
+    MSG msg;
+    BOOL got;
 
     M.a = a;
     M.owner = owner;
-    a->prefer = 0;
-    a->card[0] = 0;
-    if (!Scan()) {
-        MessageBoxW(owner, L"Not enough memory to list the Quick Notes. "
-                           L"Close other programs, and then try again.", APP_NAME,
+    M.done = 0;
+    M.result = 0;
+    M.v = -1;
+    M.nNotes = 0;
+    dlg = CreateDialogParamW(inst, MAKEINTRESOURCEW(IDD_QNMANAGE), owner,
+                             (DLGPROC)ManageProc, 0);
+    if (!dlg) {
+        MessageBoxW(owner, L"Could not open the Manage Quick Notes dialog box.", APP_NAME,
                     MB_OK | MB_ICONERROR);
-    } else if (M.nNotes == 0) {
-        MessageBoxW(owner, L"No Quick Notes to merge.", APP_NAME, MB_OK | MB_ICONINFORMATION);
-    } else if (BusyNote()) {
-        MessageBoxW(owner, L"A Quick Note is open in this window. Open another file or "
-                           L"create a new one, and then try again.",
-                    APP_NAME, MB_OK | MB_ICONEXCLAMATION);
-    } else {
-        r = (int)DialogBoxParamW(inst, MAKEINTRESOURCEW(IDD_QNMERGE), owner,
-                                 (DLGPROC)MergeProc, 0);
-        if (r < 0) {
-            MessageBoxW(owner, L"Could not open the Merge Quick Notes dialog box.", APP_NAME,
-                        MB_OK | MB_ICONERROR);
-            r = 0;
+        M.a = NULL;
+        return 0;
+    }
+    EnableWindow(owner, FALSE);
+    ShowWindow(dlg, SW_SHOW);
+    while (!M.done) {
+        got = GetMessageW(&msg, NULL, 0, 0);
+        if (got == 0) {
+            PostQuitMessage((int)msg.wParam);
+            break;
+        }
+        if (got < 0) break;
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_TAB &&
+                GetKeyState(VK_CONTROL) < 0 && (msg.hwnd == dlg || IsChild(dlg, msg.hwnd))) {
+            NextPage(dlg, GetKeyState(VK_SHIFT) < 0 ? -1 : 1);
+            continue;
+        }
+        if (!IsDialogMessageW(dlg, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
     }
+    EnableWindow(owner, TRUE);
+    DestroyWindow(dlg);
     Pw_Free(M.notes);
     M.notes = NULL;
     M.nNotes = M.capNotes = 0;
     M.a = NULL;
-    return r;
+    return M.result;
 }
