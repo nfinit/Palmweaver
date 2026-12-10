@@ -2573,7 +2573,21 @@ static BOOL CALLBACK AboutProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         if (g_aboutFont) {
             SendMessageW(GetDlgItem(dlg, IDC_ABOUT_TITLE), WM_SETFONT, (WPARAM)g_aboutFont, TRUE);
         }
+        /* Nothing in About takes focus, so the dialog does, asks for every
+         * key and closes on Enter or Esc itself: CE's dialog manager sent
+         * no IDOK/IDCANCEL here (owner, x86em, 0.4.0.98). */
+        SetFocus(dlg);
+        return FALSE;
+    case WM_GETDLGCODE:
+        SetWindowLong(dlg, DWL_MSGRESULT, DLGC_WANTALLKEYS);
         return TRUE;
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:   /* what a window gets when no window has focus */
+        if (wp == VK_RETURN || wp == VK_ESCAPE) {
+            EndDialog(dlg, 0);
+            return TRUE;
+        }
+        break;
     case WM_COMMAND:
         if (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL) {
             EndDialog(dlg, 0);
