@@ -164,7 +164,8 @@ static struct {
  */
 static const PwSetting g_settings[] = {
     { L"WordWrap",      PW_SET_BOOL, 1, 0, 1, &A.wrap,       NULL, 0, NULL },
-    /* Off out of the box, as Notepad (owner, 2026-12-09, 0.4.0.102) */
+    /* Off out of the box, as Notepad (owner, 2026-12-09, 0.4.0.102; the
+     * full-screen text status line too, 0.4.0.103) */
     { L"ShowStatusBar", PW_SET_BOOL, 0, 0, 1, &A.showStatus, NULL, 0, NULL },
     { L"ShowLineNums",  PW_SET_BOOL, 0, 0, 1, &A.lineNums,   NULL, 0, NULL },
     { L"ShowScrollbars", PW_SET_BOOL, 1, 0, 1, &A.scrollbars, NULL, 0, NULL },
@@ -183,7 +184,7 @@ static const PwSetting g_settings[] = {
     { L"SelHighlight",  PW_SET_INT,  0, 0, COLOR_MAX, &A.selOrig[0], NULL, 0, NULL },
     { L"SelHighlightText", PW_SET_INT, 0, 0, COLOR_MAX, &A.selOrig[1], NULL, 0, NULL },
     { L"HideTaskbar",   PW_SET_BOOL, 1, 0, 1, &A.hideTaskbar, NULL, 0, NULL },
-    { L"FullScreenStatus", PW_SET_BOOL, 1, 0, 1, &A.textStatus, NULL, 0, NULL },
+    { L"FullScreenStatus", PW_SET_BOOL, 0, 0, 1, &A.textStatus, NULL, 0, NULL },   /* off: 0.4.0.103 */
     { L"FullScreenStatusReverse", PW_SET_BOOL, 0, 0, 1, &A.lineReverse, NULL, 0, NULL },
     { L"FullPaths", PW_SET_BOOL, 0, 0, 1, &A.fullPaths, NULL, 0, NULL },
     /* Not a preference: set while the taskbar is hidden, so a start after
