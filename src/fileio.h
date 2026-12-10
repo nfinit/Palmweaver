@@ -32,7 +32,8 @@ int File_Load(const wchar_t *path, PwDoc *doc, PwTextInfo *info);
  * decoding and indexing). For the timing readout. */
 DWORD File_LastReadMs(void);
 
-/* Save safely: write "<path>.pw~", then remove the original and rename
+/* Save safely: write "<path>.pw~" (or .pw1 to .pw9 if there is one: a temp
+ * file left by an earlier failure is never touched), then remove the original and rename
  * the temp file into place. Until the rename, a failure leaves the
  * original untouched. FILE_ERR_RENAME is the one case where the text is
  * only in the temp file (its name is in tempOut if not NULL). */

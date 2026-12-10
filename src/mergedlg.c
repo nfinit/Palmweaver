@@ -33,6 +33,7 @@
 #define QM_TEXT     (3 * MAX_PATH + 160)              /* the summary and the outcome */
 #define APP_NAME    L"Palmweaver"
 #define QM_ERR_COPY 100                               /* beside FILE_ERR_*: a copy failed */
+#define QM_ERR_BIG  101                               /* the joined note would be over 2 MB */
 
 /* How a merge ended. */
 #define QM_CLEAN    0                                 /* every day done */
@@ -118,7 +119,7 @@ static int Scan(const wchar_t *path)
 {
     QNoteVolume cards[QN_MAX_CARDS];
     const wchar_t *paths[QMERGE_MAX_PATHS];
-    int nCards, v, i, n;
+    int nCards, v, i, j, n;
 
     M.nVols = 0;
     M.nFolders = 0;
@@ -140,6 +141,16 @@ static int Scan(const wchar_t *path)
         for (i = 0; i < n; i++) {
             if (QNote_Folder(v ? M.vols[v] : NULL, paths[i], M.folders[M.nFolders].path,
                              MAX_PATH) != PW_OK) {
+                continue;
+            }
+            /* Listed already? Device memory's path can name a card's
+             * folder ("\\Storage Card\\Notes"). Twice, each note would be
+             * its own duplicate, and deleted (0.4.0.74 to .106). */
+            for (j = 0; j < M.nFolders; j++) {
+                if (lstrcmpiW(M.folders[j].path, M.folders[M.nFolders].path) == 0) break;
+            }
+            if (j < M.nFolders) {
+                if (i == 0) M.destOf[v] = j;
                 continue;
             }
             M.folders[M.nFolders].vol = v;
@@ -204,12 +215,21 @@ static int LoadNote(const QMergeNote *nt, PwDoc *d, PwTextInfo *info, wchar_t *b
     return st;
 }
 
+/* Counts what a save would write (Text_Save's callback). */
+static int CountBytes(void *ctx, const void *buf, int n)
+{
+    (void)buf;
+    *(long *)ctx += n;
+    return PW_OK;
+}
+
 /* Join notes n[0..count) (one day, oldest first) into target. FILE_OK
  * or a FILE_ERR_*; bad names the file it stopped at (the folder for a
  * path too long, the temp file for FILE_ERR_RENAME). A part whose text
  * is already in the destination's own note (left behind by an earlier
  * merge whose delete failed) is skipped, not added twice; if every
- * other part is, the destination isn't rewritten. */
+ * other part is, the destination isn't rewritten. Stops rather than
+ * replace a note the scan didn't list, or write one too big to open. */
 static int Join(const QMergeNote *n, int count, int dest, const wchar_t *target,
                 wchar_t *bad)
 {
@@ -218,7 +238,8 @@ static int Join(const QMergeNote *n, int count, int dest, const wchar_t *target,
     PwTextInfo info, keep;
     const wchar_t *text;
     wchar_t c2, c1;   /* the last two characters so far (0 if none) */
-    int k, len, plen, sep, enc, st = FILE_OK, hasMine = 0, added = 0;
+    int k, len, plen, sep, enc, st = FILE_OK, hasMine = 0, added = 0, stray = 0;
+    long bytes = 0;
 
     bad[0] = 0;
     if (Doc_Init(&all) != PW_OK) return FILE_ERR_NOMEM;
@@ -235,6 +256,9 @@ static int Join(const QMergeNote *n, int count, int dest, const wchar_t *target,
     if (k < count) {   /* the destination's own note, to compare against */
         st = LoadNote(&n[k], &mine, &info, bad);
         hasMine = (st == FILE_OK);
+    } else if (GetFileAttributesW(target) != 0xFFFFFFFF) {
+        st = FILE_ERR_READ;   /* there, but the folder's listing missed it */
+        Pw_StrCopy(bad, MAX_PATH, target);
     }
     keep.encoding = PW_ENC_ACP;   /* as a new Quick Note */
     keep.newline = PW_NL_CRLF;
@@ -247,6 +271,7 @@ static int Join(const QMergeNote *n, int count, int dest, const wchar_t *target,
             if (hasMine && QMerge_Contains(&mine, &part)) continue;   /* merged before */
             added++;
         }
+        if (info.badBytes) stray = 1;
         plen = Doc_Length(&part);
         if (plen == 0) continue;
         len = Doc_Length(&all);
@@ -267,7 +292,15 @@ static int Join(const QMergeNote *n, int count, int dest, const wchar_t *target,
         if (enc == PW_ENC_ACP && Text_CountUnencodable(&all, PW_ENC_ACP) != 0) {
             enc = PW_ENC_UTF8BOM;   /* a part's characters ANSI can't hold */
         }
-        st = File_SaveSafe(target, &all, enc, keep.newline, temp, MAX_PATH);
+        /* Without its BOM, one invalid byte has all of it read as ANSI. */
+        if (enc == PW_ENC_UTF8 && stray) enc = PW_ENC_UTF8BOM;
+        if (Text_Save(&all, enc, keep.newline, CountBytes, &bytes) != PW_OK) {
+            st = FILE_ERR_NOMEM;
+        } else if (bytes > (long)FILE_MAX_BYTES) {
+            st = QM_ERR_BIG;
+        } else {
+            st = File_SaveSafe(target, &all, enc, keep.newline, temp, MAX_PATH);
+        }
         if (st != FILE_OK) Pw_StrCopy(bad, MAX_PATH, st == FILE_ERR_RENAME ? temp : target);
     } else if (st == FILE_ERR_NOMEM) {
         Pw_StrCopy(bad, MAX_PATH, target);
@@ -301,6 +334,8 @@ static const wchar_t *StopText(int st)
         return L"Merging stopped because there is not enough memory to merge the notes for this day:";
     case FILE_ERR_PATH:
         return L"Merging stopped because the path of a note in this folder is too long:";
+    case QM_ERR_BIG:
+        return L"Merging stopped because this note would be larger than 2 MB:";
     case QM_ERR_COPY:
         return L"Merging stopped because this note could not be copied:";
     case FILE_ERR_CREATE:
@@ -411,7 +446,11 @@ static int Merge(HWND dlg, int v)
             if (st != FILE_OK) break;
             for (k = i; k < end; k++) {
                 if (M.notes[k].folder == dest) continue;
-                if (!NotePath(&M.notes[k], src) || !DeleteFileW(src)) undeleted++;
+                if (!NotePath(&M.notes[k], src)) {
+                    undeleted++;
+                } else if (lstrcmpiW(src, target) != 0 && !DeleteFileW(src)) {
+                    undeleted++;   /* (never the merged note itself) */
+                }
             }
             joinedDays++;
             joinedNotes += end - i;
@@ -626,13 +665,13 @@ static int ReadLocation(HWND dlg)
 }
 
 /* g_q saved as where notes go, if it differs from what is; 0 if refused. */
-static int SaveLocation(void)
+static int SaveLocation(HWND dlg)
 {
     int place = g_q.place != M.a->qn.place ||
                 (g_q.place >= 0 && lstrcmpiW(g_q.card, M.a->qn.card) != 0);
 
     if (!place && lstrcmpW(g_q.path, M.a->qn.path) == 0) return 1;
-    if (!M.a->save(&g_q, place)) return 0;
+    if (!M.a->save(dlg, &g_q, place)) return 0;
     M.a->qn.place = g_q.place;
     Pw_StrCopy(M.a->qn.card, MAX_PATH, g_q.card);
     Pw_StrCopy(M.a->qn.path, MAX_PATH, g_q.path);
@@ -645,7 +684,6 @@ static int SaveLocation(void)
 static void OnMerge(HWND dlg)
 {
     HWND w = M.a->other ? M.a->other() : NULL;
-    HCURSOR was;
     int how;
 
     if (w) {
@@ -663,11 +701,9 @@ static void OnMerge(HWND dlg)
                     L"Manage Quick Notes", MB_OK | MB_ICONEXCLAMATION);
         return;
     }
-    if (!SaveLocation()) return;
+    if (!SaveLocation(dlg)) return;
     EnableWindow(GetDlgItem(dlg, IDC_QM_MERGE), FALSE);
-    was = SetCursor(LoadCursor(NULL, IDC_WAIT));
-    how = Merge(dlg, M.v);
-    SetCursor(was);
+    how = Merge(dlg, M.v);   /* progress in the summary: no wait cursor (CE) */
     MessageBoxW(dlg, g_text, L"Manage Quick Notes",
                 MB_OK | (how == QM_CLEAN ? MB_ICONINFORMATION :
                          how == QM_LEFT  ? MB_ICONEXCLAMATION : MB_ICONERROR));
@@ -705,7 +741,7 @@ static BOOL CALLBACK ManageProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             if (HIWORD(wp) == BN_CLICKED) OnMerge(dlg);
             return TRUE;
         case IDOK:   /* the title bar's OK, or Enter */
-            if (ReadLocation(dlg) && SaveLocation()) M.done = 1;
+            if (ReadLocation(dlg) && SaveLocation(dlg)) M.done = 1;
             return TRUE;
         case IDCANCEL:
             M.done = 1;

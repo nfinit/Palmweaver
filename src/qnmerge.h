@@ -61,8 +61,8 @@ int QMerge_Separator(int len, wchar_t beforeLast, wchar_t last);
  * path or to constants. */
 int QMerge_VolumePaths(const wchar_t *path, int card, const wchar_t **out);
 
-/* 1 when part's whole text appears in hay (exact case; an empty part
- * always does), else 0. A note left behind by an earlier merge (its
+/* 1 when part's whole text appears in hay as whole lines (exact case; an
+ * empty part always does), else 0. A note left behind by an earlier merge (its
  * delete failed) is already in the destination note: a join skips it
  * instead of adding it twice. part's gap may move (Doc_ContigPtr). */
 int QMerge_Contains(const PwDoc *hay, PwDoc *part);

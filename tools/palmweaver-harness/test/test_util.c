@@ -24,6 +24,8 @@ void suite_util(void)
     CHECK_EQ_INT(Pw_ParseInt(L"-", 0, 100, &v), PW_EINVAL);
     CHECK_EQ_INT(Pw_ParseInt(L"101", 0, 100, &v), PW_ERANGE);
     CHECK_EQ_INT(Pw_ParseInt(L"99999999999999999999", 0, 0x7FFFFFFF, &v), PW_ERANGE);
+    CHECK_EQ_INT(Pw_ParseInt(L"4294967297", 0, 0x7FFFFFFF, &v), PW_ERANGE);   /* 1 with 32 bits */
+    CHECK_EQ_INT(Pw_ParseInt(L"42949672970", 0, 0x7FFFFFFF, &v), PW_ERANGE);
     CHECK_EQ_INT(Pw_ParseInt(L"2147483647", 0, 0x7FFFFFFF, &v), PW_OK);
     CHECK_EQ_INT(v, 0x7FFFFFFF);
     CHECK_EQ_INT(Pw_ParseInt(L"2147483648", 0, 0x7FFFFFFF, &v), PW_ERANGE);

@@ -112,6 +112,13 @@ void Slice_ChooseLead(const PwDoc *d, int anchor, int target, int lead,
             used += Doc_LineLength(d, k) + 2;
         }
         start = Doc_LineStart(d, k);
+        /* A long line above, and little shown before it: part of it, or
+         * the caret could never get into it (review, 0.4.0.106). */
+        if (k > 0 && used + 2 < budget && used < budget / 2 &&
+            Doc_LineLength(d, k - 1) > target / 4) {
+            start = FixEdge(d, start - 1 - (budget - used - 2), 1);
+            used = budget;
+        }
     }
 
     /* Down from the anchor with the rest. */
@@ -126,6 +133,11 @@ void Slice_ChooseLead(const PwDoc *d, int anchor, int target, int lead,
             left += 2 + Doc_LineLength(d, k);
         }
         end = Doc_LineEnd(d, k);
+        /* The same below. */
+        if (k + 1 < lines && left + 2 < budget && left < budget / 2 &&
+            Doc_LineLength(d, k + 1) > target / 4) {
+            end = FixEdge(d, end + 1 + (budget - left - 2), 0);
+        }
 
         /* Reached the end of the document: spend what's left going up. */
         if (end == len && start > 0 && start == Doc_LineStart(d, Doc_LineFromPos(d, start))) {

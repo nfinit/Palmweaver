@@ -143,12 +143,45 @@ void suite_text_load(void)
         CHECK_EQ_WSTR(DocText(&d), L"a\xFFFD");
         CHECK_EQ_INT(info.badBytes, 1);
     }
-    { /* NUL bytes survive (0.3's NUL-terminated buffers cut the file). */
+    { /* NUL bytes survive (0.3's NUL-terminated buffers cut the file),
+       * as a mark: an EDIT control's text would end at a real one. */
         static const unsigned char f[] = { 0xFF, 0xFE, 'a', 0, 0, 0, 'b', 0 };
+        static const unsigned char a[] = { 'x', 0, 'y', '\r', '\n', 0, 0xE9 };
+        static const unsigned char u[] = { 0xC3, 0xA9, 0, 'z' };
+        static const unsigned char n[] = { 'H', 0, 'i', 0 };   /* UTF-16, no BOM */
+        static const unsigned char p[] = { 0xF0, 0x90, 0x80, 0x80, 0 };   /* U+10000 = D800 DC00 */
+        static const unsigned char h[] = { 0xFF, 0xFE, 0, 0xD8, 0, 0, 'b', 0 };   /* D800, NUL */
+        int i;
+
         CHECK_EQ_INT(LoadBytes(&d, f, sizeof f, 0, &info), PW_OK);
         CHECK_EQ_INT(Doc_Length(&d), 3);
-        CHECK_EQ_INT(Doc_CharAt(&d, 1), 0);
+        CHECK_EQ_INT(Doc_CharAt(&d, 1), PW_NUL_MARK);
         CHECK_EQ_INT(Doc_CharAt(&d, 2), L'b');
+        CHECK_EQ_INT(info.badBytes, 1);
+        CHECK(SavesAs(&d, PW_ENC_UTF16LE, PW_NL_CRLF, f, sizeof f));
+        CHECK_EQ_INT(LoadBytes(&d, a, sizeof a, 0, &info), PW_OK);
+        CHECK_EQ_INT(info.encoding, PW_ENC_ACP);
+        CHECK_EQ_INT(Text_CountUnencodable(&d, PW_ENC_ACP), 0);
+        CHECK(SavesAs(&d, PW_ENC_ACP, PW_NL_CRLF, a, sizeof a));
+        CHECK_EQ_INT(LoadBytes(&d, u, sizeof u, 0, &info), PW_OK);
+        CHECK_EQ_INT(info.encoding, PW_ENC_UTF8);   /* a NUL doesn't make it ANSI */
+        CHECK_EQ_INT(Text_CountUnencodable(&d, PW_ENC_UTF8), 0);
+        CHECK(SavesAs(&d, PW_ENC_UTF8, PW_NL_CRLF, u, sizeof u));
+        CHECK_EQ_INT(LoadBytes(&d, n, sizeof n, 0, &info), PW_OK);
+        CHECK(SavesAs(&d, info.encoding, PW_NL_CRLF, n, sizeof n));
+        for (i = 0; i < Doc_Length(&d); i++) CHECK(Doc_CharAt(&d, i) != 0);
+        CHECK_EQ_INT(LoadBytes(&d, p, sizeof p, 0, &info), PW_OK);
+        CHECK_EQ_INT(Doc_Length(&d), 3);   /* the pair, then the mark */
+        CHECK(SavesAs(&d, PW_ENC_UTF8, PW_NL_CRLF, p, sizeof p));
+        CHECK_EQ_INT(LoadBytes(&d, h, sizeof h, 0, &info), PW_OK);
+        CHECK_EQ_INT(Doc_CharAt(&d, 1), 0xFFFD);   /* a mark would make a pair */
+    }
+    { /* The file ends before its size says: refused, the document kept. */
+        HANDLE h = MemFile_OpenRead("ab", 2);
+        CHECK_EQ_INT(LoadBytes(&d, "keep", 4, 0, &info), PW_OK);
+        CHECK_EQ_INT(Text_Load(&d, 10, Text_HandleRead, Text_HandleRewind, h, &info), PW_EIO);
+        CHECK_EQ_WSTR(DocText(&d), L"keep");
+        CloseHandle(h);
     }
     Doc_Free(&d);
 }

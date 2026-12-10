@@ -20,9 +20,9 @@ typedef struct {
     /* The app's side. other: a window with a note open (no merge while
      * there is one), else NULL. save: store q as where notes go (place:
      * the volume changed, else only the path); 0 if it couldn't (the
-     * reason told), then nothing changed. */
+     * reason told, over parent), then nothing changed. */
     HWND (*other)(void);
-    int  (*save)(const PwQnChoice *q, int place);
+    int  (*save)(HWND parent, const PwQnChoice *q, int place);
 } ManageArgs;
 
 /*

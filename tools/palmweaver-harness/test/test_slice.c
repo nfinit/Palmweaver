@@ -106,6 +106,46 @@ void suite_slice_choose(void)
     CHECK(Slice_CtlLength(&d, &s) > 40);
     Doc_Free(&d);
 
+    /* The caret walks to the slice's edge, a new slice loads there, and so
+     * on (view.c's CheckEdges): however long a line, both ways must reach
+     * the document's end, and each slice must go on past the edge zone. */
+    {
+        static const int longLen[] = { 900, 1100, 2000, 2900, 3100, 4000, 6500, 16000 };
+        static wchar_t x[16001];
+        int t, up, steps, len, edge, pos, target;
+        PwSlice ns;
+
+        for (i = 0; i < 16000; i++) x[i] = L'x';
+        for (t = 0; t < 32; t++) {
+            target = (t & 8) ? 8000 : 4000;
+            up = (t >> 4) & 1;
+            Doc_Init(&d);
+            for (i = 0; i < 121; i++) {
+                len = Doc_Length(&d);
+                Doc_Replace(&d, len, len, x, i == 60 ? longLen[t & 7] : 200);
+                len = Doc_Length(&d);
+                Doc_Replace(&d, len, len, L"\n", 1);
+            }
+            len = Doc_Length(&d);
+            pos = up ? len : 0;
+            Slice_Choose(&d, pos, target, 12000, &s);
+            for (steps = 0; steps < 200 && pos != (up ? 0 : len); steps++) {
+                edge = up ? s.start : s.end;
+                if (edge == (up ? 0 : len)) {
+                    pos = edge;
+                    break;
+                }
+                Slice_ChooseLead(&d, edge, target, up ? 6 : 2, 12000, &ns);
+                CHECK(Slice_CtlLength(&d, &ns) <= 12000);
+                CHECK(up ? (ns.start == 0 || edge - ns.start >= target / 8)
+                         : (ns.end == len || ns.end - edge >= target / 8));
+                s = ns;
+            }
+            CHECK_EQ_INT(pos, up ? 0 : len);
+            Doc_Free(&d);
+        }
+    }
+
     Rng_Seed(555UL);
     for (round = 0; round < 400; round++) {
         int target = 20 + Rng_Next(200);

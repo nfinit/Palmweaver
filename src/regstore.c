@@ -21,8 +21,8 @@ static int ReadNum(void *ctx, const wchar_t *name, long *out)
     return 1;
 }
 
-/* buf holds cap chars. The value must fit with room for a NUL: a longer
- * one fails (ERROR_MORE_DATA) and the setting keeps its default. */
+/* buf holds cap chars. The value must fit with its NUL (stored or not): a
+ * longer one fails and the setting keeps its default. */
 static int ReadStr(void *ctx, const wchar_t *name, wchar_t *buf, int cap)
 {
     HKEY key;
@@ -32,11 +32,15 @@ static int ReadStr(void *ctx, const wchar_t *name, wchar_t *buf, int cap)
     (void)ctx;
     if (cap < 1) return 0;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, PW_REG_KEY, 0, 0, &key) != ERROR_SUCCESS) return 0;
-    size = (DWORD)(cap - 1) * sizeof(wchar_t);
+    size = (DWORD)cap * sizeof(wchar_t);
     r = RegQueryValueExW(key, name, NULL, &type, (LPBYTE)buf, &size);
     RegCloseKey(key);
     if (r != ERROR_SUCCESS || type != REG_SZ) return 0;
-    buf[size / sizeof(wchar_t)] = 0;   /* at most cap - 1: terminated either way */
+    if (size / sizeof(wchar_t) >= (DWORD)cap) {
+        if (buf[cap - 1] != 0) return 0;   /* full, with no room for a NUL */
+    } else {
+        buf[size / sizeof(wchar_t)] = 0;
+    }
     return 1;
 }
 

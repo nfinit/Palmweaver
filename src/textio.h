@@ -32,6 +32,11 @@
 #define PW_ENC_UTF8    3   /* no BOM */
 #define PW_ENC_ACP     4   /* device ANSI code page */
 
+/* A NUL in the file, as the document holds it: an EDIT control's text
+ * would end at a real one. Not after a high surrogate (then it is the pair's
+ * second half). Saved as NUL in every encoding. */
+#define PW_NUL_MARK 0xDC00
+
 #define PW_NL_CRLF 1
 #define PW_NL_LF   2
 #define PW_NL_CR   3
@@ -45,7 +50,8 @@ typedef struct PwTextInfo {
     int crlfCount;
     int lfCount;
     int crCount;
-    int badBytes;     /* undecodable bytes (escaped, or replaced by U+FFFD) */
+    int badBytes;     /* undecodable bytes (escaped, or replaced by
+                         U+FFFD) and NULs (PW_NUL_MARK) */
 } PwTextInfo;
 
 /* Read up to `want` bytes into buf; *got = 0 at end of file.

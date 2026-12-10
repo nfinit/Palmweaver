@@ -5,7 +5,29 @@
 #include <windows.h>
 #include "fileio.h"
 
-#define TEMP_SUFFIX L".pw~"
+#define TEMP_TRIES 10
+
+/*
+ * A temp file name beside path that no file has: ".pw~", else ".pw1" to
+ * ".pw9". One already there is never reused or deleted: after a failed
+ * rename it is the only copy of the text on disk (found in review,
+ * 0.4.0.106: saving again deleted it first). FILE_OK or a FILE_ERR_*.
+ */
+static int TempName(const wchar_t *path, wchar_t *temp)
+{
+    wchar_t suffix[5];
+    int i;
+
+    for (i = 0; i < TEMP_TRIES; i++) {
+        Pw_StrCopy(suffix, 5, L".pw~");
+        if (i > 0) suffix[3] = (wchar_t)(L'0' + i);
+        if (!Pw_StrCopy(temp, MAX_PATH, path) || !Pw_StrAppend(temp, MAX_PATH, suffix)) {
+            return FILE_ERR_PATH;
+        }
+        if (GetFileAttributesW(temp) == 0xFFFFFFFF) return FILE_OK;
+    }
+    return FILE_ERR_CREATE;
+}
 
 static DWORD g_readMs;   /* time inside ReadFile during the last File_Load */
 
@@ -65,12 +87,10 @@ int File_SaveSafe(const wchar_t *path, const PwDoc *doc, int encoding,
 
     if (tempOut && tempChars > 0) tempOut[0] = 0;
     if (!path || !path[0] || !doc) return FILE_ERR_CREATE;
-    if (!Pw_StrCopy(temp, MAX_PATH, path) || !Pw_StrAppend(temp, MAX_PATH, TEMP_SUFFIX)) {
-        return FILE_ERR_PATH;
-    }
+    st = TempName(path, temp);
+    if (st != FILE_OK) return st;
 
-    DeleteFileW(temp);   /* a stale one from an earlier failed save */
-    h = CreateFileW(temp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+    h = CreateFileW(temp, GENERIC_WRITE, 0, NULL, CREATE_NEW,
                     FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return FILE_ERR_CREATE;
 
@@ -78,7 +98,7 @@ int File_SaveSafe(const wchar_t *path, const PwDoc *doc, int encoding,
     closed = CloseHandle(h);
     if (st != PW_OK || !closed) {
         DeleteFileW(temp);
-        return FILE_ERR_WRITE;
+        return st == PW_ENOMEM ? FILE_ERR_NOMEM : FILE_ERR_WRITE;
     }
 
     /* The temp file is complete. Only now touch the original. MoveFileW

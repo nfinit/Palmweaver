@@ -49,7 +49,7 @@ OBJ = $(addprefix $(OBJDIR)/core/,$(addsuffix .o,$(CORE_NAMES))) \
       $(patsubst %.c,$(OBJDIR)/%.o,$(HOST_SRC) $(TEST_SRC))
 BIN = bin/pwtest
 
-.PHONY: all test wincheck appcheck clean
+.PHONY: all test mergetest wincheck appcheck clean
 
 all: $(BIN)
 
@@ -114,3 +114,15 @@ appcheck:
 
 clean:
 	rm -rf $(OBJDIR) bin
+
+# Manage Quick Notes' file work (it deletes notes) and safe save, for real,
+# against a pretend file system: mergedlg.c up to its dialog, and fileio.c.
+MT_CORE = pwutil doc history textio search settings quicknote qnmerge fileio
+MT_FLAGS = -O1 -g -std=c90 -Wall -Wextra -Wno-unused-function -fshort-wchar $(SAN) \
+           -Imergetest -Ihost -I$(OBJDIR) -I$(APPDIR)
+mergetest:
+	@mkdir -p $(OBJDIR) bin
+	@sed '/^\/\* ---- the dialog ---/,$$d' $(APPDIR)/mergedlg.c > $(OBJDIR)/mergepart.inc
+	@$(CC) $(MT_FLAGS) mergetest/mergetest.c $(addprefix $(APPDIR)/,$(addsuffix .c,$(MT_CORE))) \
+		$(HOST_SRC) -o bin/mergetest
+	@./bin/mergetest

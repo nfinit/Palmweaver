@@ -103,6 +103,9 @@ static struct {
     PwSlice sl;
     int depth;        /* nesting of messages inside ViewProc */
     int pending;      /* EN_CHANGE seen during the observed message */
+    int adrift;       /* the control didn't take a slice's text (no memory?):
+                       * read-only, and never copied into the document,
+                       * until a slice loads */
     int selfEdit;     /* > 0 while the view changes the control itself */
     int kind;         /* HIST_* for the observed message */
     int scrolled;     /* a WM_VSCROLL passed at any depth since the last check */
@@ -305,6 +308,7 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
     }
     if (Slice_Render(V.doc, ns.start, ns.end, V.buf, V.bufCap) < 0) {
         /* Cannot show anything consistent: stop edits rather than diverge. */
+        V.adrift = 1;
         Ctl(EM_SETREADONLY, TRUE, 0);
         Problem(VIEW_PROBLEM_NOMEM);
         return;
@@ -323,6 +327,16 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
     Ctl(WM_SETTEXT, 0, (LPARAM)V.buf);
     V.selfEdit--;
     V.sl = ns;
+    /* Did it take it all? If not, the next key would "correct" the
+     * document to what the control holds (review, 0.4.0.106). */
+    if ((int)Ctl(WM_GETTEXTLENGTH, 0, 0) != Slice_CtlLength(V.doc, &ns)) {
+        V.adrift = 1;
+        Ctl(EM_SETREADONLY, TRUE, 0);
+        Problem(VIEW_PROBLEM_NOMEM);
+    } else if (V.adrift) {
+        V.adrift = 0;
+        Ctl(EM_SETREADONLY, FALSE, 0);
+    }
     V.loadSetMs = GetTickCount() - t;
 
     t = GetTickCount();
@@ -417,6 +431,7 @@ static void SyncFromControl(int hintCtl, int kind, int preS, int preE)
     int n, got, st, caret, row, changed;
     DWORD t = GetTickCount();
 
+    if (V.adrift) return;   /* not the document's text */
     n = (int)Ctl(WM_GETTEXTLENGTH, 0, 0);
     if (!EnsureBuf(n)) {
         /* Can't even read it: put the document's text back. */
@@ -471,10 +486,10 @@ static void SyncFromControl(int hintCtl, int kind, int preS, int preE)
 static void SyncFromDoc(int selS, int selE)
 {
     PwSlice ns = V.sl;
-    int oldLen, cf, ct, df, dt;
+    int oldLen, cf, ct, df, dt, n;
 
     oldLen = (int)Ctl(WM_GETTEXTLENGTH, 0, 0);
-    if (Slice_FromDocChange(V.doc, &ns, oldLen, &cf, &ct, &df, &dt) &&
+    if (!V.adrift && Slice_FromDocChange(V.doc, &ns, oldLen, &cf, &ct, &df, &dt) &&
         EnsureBuf((dt - df) * 2) &&
         Slice_Render(V.doc, df, dt, V.buf, V.bufCap) >= 0) {
         V.selfEdit++;
@@ -482,15 +497,16 @@ static void SyncFromDoc(int selS, int selE)
         Ctl(EM_REPLACESEL, FALSE, (LPARAM)V.buf);
         V.selfEdit--;
         V.sl = ns;
-        if (selS >= V.sl.start && selE <= V.sl.end &&
-            Slice_CtlLength(V.doc, &V.sl) <= VIEW_HARD_MAX) {
+        n = Slice_CtlLength(V.doc, &V.sl);
+        if (selS >= V.sl.start && selE <= V.sl.end && n <= VIEW_HARD_MAX &&
+            (int)Ctl(WM_GETTEXTLENGTH, 0, 0) == n) {   /* it took it */
             Ctl(EM_SETSEL, (WPARAM)DocToCtl(selS), (LPARAM)DocToCtl(selE));
             Ctl(EM_SCROLLCARET, 0, 0);
             SyncSides();
             return;
         }
     }
-    /* Outside the slice (or no memory for a partial update): rebuild. */
+    /* Outside the slice, or the partial update didn't work: rebuild. */
     LoadAround(selS, selS, selE, -1, 0, LEAD_CENTRE);
 }
 
@@ -985,17 +1001,10 @@ static int CaretAtStart(int s, int e)
 }
 
 /* After a first Home or End went through the control: where it left the
- * selection, and its anchor (the end the caret isn't at). */
-static void TwiceNote(int key)
+ * selection. */
+static void TwiceNote(void)
 {
-    int s, e, at;
-
-    GetCtlSel(&s, &e);
-    at = CaretAtStart(s, e);
-    if (at < 0) at = (key == VK_HOME);   /* Home moves left, End right */
-    V.twS = CtlToDoc(s);
-    V.twE = CtlToDoc(e);
-    V.twAnchor = at ? V.twE : V.twS;
+    GetDocSel(&V.twS, &V.twE);
 }
 
 /*
@@ -1015,7 +1024,7 @@ static void TwiceNote(int key)
  */
 static int TwiceKey(WPARAM wp, LPARAM lp, int *first)
 {
-    int shift, s, e, to;
+    int shift, s, e, to, cs, ce, at;
 
     if (wp == VK_SHIFT || wp == VK_CONTROL || wp == VK_MENU) return 0;
     if ((wp != VK_HOME && wp != VK_END) || GetKeyState(VK_CONTROL) < 0) {
@@ -1038,6 +1047,13 @@ static int TwiceKey(WPARAM wp, LPARAM lp, int *first)
     }
     V.twKey = (int)wp;
     V.twShift = shift;
+    /* The anchor (the end the caret isn't at) now, not after the press:
+     * near a slice's edge that loads a new slice, and the caret is then
+     * always at the selection's end. */
+    GetCtlSel(&cs, &ce);
+    at = CaretAtStart(cs, ce);
+    if (at < 0) at = (wp == VK_HOME);
+    V.twAnchor = at ? e : s;
     *first = 1;
     return 0;
 }
@@ -1094,6 +1110,11 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_CHAR || msg == WM_SYSCHAR ||
          msg == WM_KEYUP || msg == WM_SYSKEYUP) &&
         V.hooks.shortcut && V.hooks.shortcut(msg, wp)) {
+        /* A command's key between two Homes: not "straight after". */
+        if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) &&
+            wp != VK_SHIFT && wp != VK_CONTROL && wp != VK_MENU) {
+            V.twKey = 0;
+        }
         return 0;
     }
     /* Tab as spaces: replace the tab with spaces to the next stop, sent
@@ -1205,7 +1226,7 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 else RequestGuide(-1, -1);
             }
         }
-        if (twice) TwiceNote((int)wp);
+        if (twice) TwiceNote();
     }
     return r;
 }
@@ -1997,6 +2018,7 @@ void View_Focus(void)
 void View_Reload(int caret)
 {
     if (!V.hwnd) return;
+    V.twKey = 0;   /* another document: a Home or End before it doesn't count */
     Ctl(EM_SETREADONLY, FALSE, 0);
     LoadAround(caret, caret, caret, -1, 0, LEAD_CENTRE);
     NotifyCaret();
@@ -2134,7 +2156,7 @@ void View_Reveal(int start, int end, int clearY)
 
     rows = VisibleRows();
     avail = rows;
-    if (clearY > 0) {
+    if (clearY > 0 && V.lineHeight > 0) {
         pt.x = 0;
         pt.y = 0;
         ClientToScreen(V.hwnd, &pt);

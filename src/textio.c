@@ -20,6 +20,7 @@ typedef struct Decoder {
     int overflow;
     int pendingCR;
     int crlf, lf, cr;
+    int bytes;           /* read in this pass */
     int bad;
     int multi;           /* valid multi-byte UTF-8 sequences */
     int stopOnBad;       /* validation pass: stop at first bad byte */
@@ -45,6 +46,7 @@ static void DecInit(Decoder *dc, wchar_t *out, int limit)
     dc->overflow = 0;
     dc->pendingCR = 0;
     dc->crlf = dc->lf = dc->cr = 0;
+    dc->bytes = 0;
     dc->bad = 0;
     dc->multi = 0;
     dc->stopOnBad = 0;
@@ -316,6 +318,7 @@ static int DecodeStream(Decoder *dc, int enc, PwReadFn rd, void *ctx,
     for (;;) {
         if (ReadFull(rd, ctx, buf, TIO_CHUNK, &got) != PW_OK) return PW_EIO;
         if (got == 0) break;
+        dc->bytes += got;
         start = first ? skip : 0;
         if (start > got) start = got;
         first = 0;
@@ -353,6 +356,26 @@ static int DecodeStream(Decoder *dc, int enc, PwReadFn rd, void *ctx,
     }
     FinishNewlines(dc);
     return dc->overflow ? PW_EIO : PW_OK;
+}
+
+/*
+ * NULs: kept in the document as PW_NUL_MARK, saved as NUL again. The EDIT
+ * control's text ends at a NUL, so the first key after opening such a file
+ * removed the rest of the slice (found in review, 0.4.0.106). After a high
+ * surrogate the mark would read as its pair: U+FFFD there. Returns how
+ * many there were.
+ */
+static int MarkNuls(wchar_t *t, int n)
+{
+    int i, found = 0;
+
+    for (i = 0; i < n; i++) {
+        if (t[i] != 0) continue;
+        t[i] = (i > 0 && t[i - 1] >= 0xD800 && t[i - 1] <= 0xDBFF) ? (wchar_t)0xFFFD
+                                                                  : (wchar_t)PW_NUL_MARK;
+        found++;
+    }
+    return found;
 }
 
 int Text_SniffBom(const unsigned char *b, int n, int *bomLen)
@@ -436,6 +459,9 @@ int Text_Load(PwDoc *doc, int fileBytes, PwReadFn readFn,
     Pw_Free(dc.acpOut);
     Pw_Free(buf);
     if (status != PW_OK && status != PW_ENOMEM) status = PW_EIO;
+    /* Ended early (a card pulled out?): part of a file is not the file. */
+    if (status == PW_OK && dc.bytes < fileBytes) status = PW_EIO;
+    if (status == PW_OK) dc.bad += MarkNuls(out, dc.len);
     if (status == PW_OK) status = Doc_Adopt(doc, out, dc.len, cap);
     if (status != PW_OK) {
         Pw_Free(out);
@@ -473,6 +499,7 @@ typedef struct Encoder {
     int n;                                  /* bytes in out */
     unsigned char out[TIO_OUTBUF + 8];
     wchar_t pendingHigh;                    /* UTF-8: high surrogate seen */
+    int afterHigh;                          /* the last unit was a high surrogate */
     wchar_t chunk[TIO_WCHUNK];
     wchar_t stage[TIO_STAGE];               /* ANSI: chars to convert */
     int stageLen;
@@ -530,7 +557,13 @@ static void AcpFlush(Encoder *e)
 static void Unit(Encoder *e, wchar_t c)
 {
     unsigned int u = (unsigned int)c;
+    int afterHigh = e->afterHigh;
 
+    e->afterHigh = (u >= 0xD800 && u <= 0xDBFF);
+    if (u == PW_NUL_MARK && !afterHigh) {   /* a NUL from loading */
+        u = 0;
+        c = 0;
+    }
     if (e->enc == PW_ENC_UTF16LE) {
         PutByte(e, u & 0xFF);
         PutByte(e, u >> 8);
@@ -581,6 +614,7 @@ int Text_Save(const PwDoc *doc, int encoding, int newline,
     e->status = PW_OK;
     e->n = 0;
     e->pendingHigh = 0;
+    e->afterHigh = 0;
     e->stageLen = 0;
 
     if (encoding == PW_ENC_UTF16LE) {
@@ -637,7 +671,8 @@ int Text_CountUnencodable(const PwDoc *doc, int encoding)
                 next = (i + 1 < len) ? (unsigned int)PW_DOC_AT(doc, i + 1) : 0;
                 if (next >= 0xDC00 && next <= 0xDFFF) i++;
                 else lost++;
-            } else if (u >= 0xDC00 && u <= 0xDFFF && !(u >= 0xDC80 && u <= 0xDCFF)) {
+            } else if (u >= 0xDC00 && u <= 0xDFFF && u != PW_NUL_MARK &&
+                       !(u >= 0xDC80 && u <= 0xDCFF)) {
                 lost++;
             }
         }
@@ -660,6 +695,11 @@ int Text_CountUnencodable(const PwDoc *doc, int encoding)
         n = len - pos;
         if (n > TIO_STAGE) n = TIO_STAGE;
         Doc_GetText(doc, pos, n, src);
+        for (i = 0; i < n; i++) {   /* NULs save as NUL (Unit) */
+            if (src[i] != PW_NUL_MARK) continue;
+            u = (pos + i > 0) ? (unsigned int)PW_DOC_AT(doc, pos + i - 1) : 0;
+            if (u < 0xD800 || u > 0xDBFF) src[i] = 0;
+        }
         r = WideCharToMultiByte(CP_ACP, 0, src, n, (char *)mb, TIO_STAGE * 2 + 8, NULL, NULL);
         back = (r > 0) ? MultiByteToWideChar(CP_ACP, 0, (const char *)mb, r, round, TIO_STAGE + 8) : 0;
         if (back != n) {

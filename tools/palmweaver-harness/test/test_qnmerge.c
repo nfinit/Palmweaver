@@ -48,9 +48,25 @@ void suite_qnmerge_contains(void)
     /* The gap anywhere: text split across it still matches. */
     SetDoc(&hay, L"abcdef");
     Doc_Replace(&hay, 3, 3, L"XY", 2);   /* "abcXYdef", gap moved mid-text */
-    SetDoc(&part, L"cXYd");
+    SetDoc(&part, L"abcXYdef");
     CHECK_EQ_INT(QMerge_Contains(&hay, &part), 1);
-    Doc_Replace(&part, 2, 2, L"Q", 1);   /* "cXQYd": not in it */
+    Doc_Replace(&part, 2, 2, L"Q", 1);   /* not in it */
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 0);
+
+    /* Whole lines only, wherever the first match is. */
+    SetDoc(&hay, L"Notes for 100\n10\nNo");
+    SetDoc(&part, L"Not");
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 0);
+    SetDoc(&part, L"10");
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 1);
+    SetDoc(&part, L"10\n");
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 1);
+    SetDoc(&part, L"0\n10");
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 0);
+    SetDoc(&part, L"No");
+    CHECK_EQ_INT(QMerge_Contains(&hay, &part), 1);
+    SetDoc(&hay, L"aaaa");
+    SetDoc(&part, L"aa");
     CHECK_EQ_INT(QMerge_Contains(&hay, &part), 0);
 
     Doc_Free(&part);

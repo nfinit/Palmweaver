@@ -136,9 +136,10 @@ int Pw_ParseInt(const wchar_t *s, int minVal, int maxVal, int *out)
         s++;
     }
     while (*s >= L'0' && *s <= L'9') {
-        if (acc <= 0x80000000UL) {
-            acc = acc * 10UL + (unsigned long)(*s - L'0');
-        }
+        /* Past INT_MAX / 10 another digit can't fit, and with a 32-bit
+         * long would wrap (4294967297 became 1): stay out of range. */
+        if (acc <= 214748364UL) acc = acc * 10UL + (unsigned long)(*s - L'0');
+        else acc = 0xFFFFFFFFUL;
         digits++;
         s++;
     }

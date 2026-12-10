@@ -13,6 +13,7 @@ with the same flags discipline the CE build needs: `-std=c90 -pedantic
     make test        # build + run, sanitizers on (default)
     make test SAN=   # without sanitizers (run `make clean` when switching)
     make wincheck    # compile the core against real Win32 headers (mingw-w64)
+    make mergetest   # Merge Quick Notes and safe save against pretend files
     make appcheck    # compile EVERY src/*.c against Win32 headers
     make clean
 

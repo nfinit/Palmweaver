@@ -136,11 +136,21 @@ int QMerge_VolumePaths(const wchar_t *path, int card, const wchar_t **out)
 
 int QMerge_Contains(const PwDoc *hay, PwDoc *part)
 {
-    int n = Doc_Length(part), pos;
+    int n = Doc_Length(part), len = Doc_Length(hay), from = 0, pos;
     const wchar_t *text;
 
     if (n == 0) return 1;
-    if (n > Doc_Length(hay)) return 0;
+    if (n > len) return 0;
     text = Doc_ContigPtr(part, 0, n);
-    return text && Search_Find(hay, text, n, 0, PW_FIND_MATCHCASE, &pos, NULL);
+    if (!text) return 0;
+    /* Whole lines only: "10" is not in "100" (its file would be deleted). */
+    while (from + n <= len &&
+           Search_Find(hay, text, n, from, PW_FIND_MATCHCASE, &pos, NULL) && pos >= from) {
+        if ((pos == 0 || Doc_CharAt(hay, pos - 1) == L'\n') &&
+            (pos + n == len || text[n - 1] == L'\n' || Doc_CharAt(hay, pos + n) == L'\n')) {
+            return 1;
+        }
+        from = pos + 1;
+    }
+    return 0;
 }

@@ -840,9 +840,10 @@ static int PromptSave(void)
     Pw_StrAppend(q, MAX_PATH + 48, A.fullPaths && A.path[0] ? A.path : FileName());
     Pw_StrAppend(q, MAX_PATH + 48, L"?");
     r = MessageBoxW(A.main, q, APP_NAME, MB_YESNOCANCEL | MB_ICONEXCLAMATION);
-    if (r == IDCANCEL) return 0;
     if (r == IDYES) return DoSave();
-    return 1;
+    /* Only a No may discard: with too little memory for the box it
+     * returns 0, and nobody was asked (review, 0.4.0.106). */
+    return r == IDNO;
 }
 
 /* Line endings (optdlg.h): what Options forces (PW_NL_*), 0 for Auto... */
@@ -1264,6 +1265,16 @@ static void QuickNoteHere(void)
     QuickNoteSaid(&q);
 }
 
+/* Is today's note open in this window (by File > Open, say)? */
+static int HasTodaysNote(void)
+{
+    static QnPlace q;   /* ~1.6 KB: not on the stack */
+
+    if (!A.path[0] || !HoldsNote()) return 0;
+    LoadQnSettings();
+    return Qn_Locate(A.qnCard, A.qnPath, &q) && lstrcmpiW(A.path, q.path) == 0;
+}
+
 /* File > Quick Note, Ctrl+Q. */
 static void DoQuickNote(void)
 {
@@ -1276,6 +1287,11 @@ static void DoQuickNote(void)
     w = FindQuickNote(A.main);
     if (w) {
         ActivateQuickNote(w);
+        return;
+    }
+    /* A second window on the same file would save over this one's. */
+    if (HasTodaysNote()) {
+        QuickNoteHere();
         return;
     }
     /* Started one a moment ago: two starting together wouldn't see each
@@ -1540,8 +1556,8 @@ static void ResetSettings(void)
  * refused here rather than at the next Ctrl+Q (then nothing changes).
  */
 /* Make card (NULL: device memory) the Preferred volume: a card gets its
- * marker. 0 (told why, nothing changed) if the card can't take one. */
-static int PreferVolume(const wchar_t *card)
+ * marker. 0 (told why, over parent; nothing changed) if it can't. */
+static int PreferVolume(HWND parent, const wchar_t *card)
 {
     wchar_t id[QNOTE_ID_CAP], m[MAX_PATH + 160];
 
@@ -1551,7 +1567,7 @@ static int PreferVolume(const wchar_t *card)
         Pw_StrAppend(m, MAX_PATH + 160, L"\". Make sure it is inserted and is not "
                                        L"full or write-protected.\n\n"
                                        L"Quick Note settings were not changed.");
-        MessageBoxW(A.main, m, APP_NAME, MB_OK | MB_ICONEXCLAMATION);
+        MessageBoxW(parent, m, APP_NAME, MB_OK | MB_ICONEXCLAMATION);
         return 0;
     }
     if (!card) Pw_StrCopy(id, QNOTE_ID_CAP, QNOTE_MEMORY);
@@ -1563,13 +1579,13 @@ static int PreferVolume(const wchar_t *card)
 /* Where notes go, as Options or Manage Quick Notes chose it (placeChanged:
  * the volume, else only the path). 0 if a card couldn't take its marker
  * (told why; nothing changed). */
-static int SetNotesPlace(const PwQnChoice *q, int placeChanged)
+static int SetNotesPlace(HWND parent, const PwQnChoice *q, int placeChanged)
 {
     wchar_t folder[MAX_PATH];
     const wchar_t *card = (q->place >= 0) ? q->card : NULL;
 
     /* MISSING: the choice stays as it was. */
-    if (placeChanged && q->place != OPT_QN_MISSING && !PreferVolume(card)) return 0;
+    if (placeChanged && q->place != OPT_QN_MISSING && !PreferVolume(parent, card)) return 0;
     if (lstrcmpW(q->path, A.qnPath) != 0) {
         Pw_StrCopy(A.qnPath, MAX_PATH, q->path);
         SaveSetting(A.qnPath);
@@ -1723,7 +1739,7 @@ static void DoOptions(void)
     }
     View_SetTabSpaces(A.useTabs ? 0 : A.tabSize);
     if (o.qn.place != qnWas || lstrcmpW(o.qn.path, A.qnPath) != 0) {
-        SetNotesPlace(&o.qn, o.qn.place != qnWas);
+        SetNotesPlace(A.main, &o.qn, o.qn.place != qnWas);
     }
 }
 
@@ -1780,7 +1796,7 @@ static int SaveTo(const wchar_t *path)
                                     L"ANSI encoding. Save as UTF-8 instead?\n\n"
                                     L"(No will save them as question marks)",
                             APP_NAME, MB_YESNOCANCEL | MB_ICONEXCLAMATION);
-            if (r == IDCANCEL) return 0;
+            if (r != IDYES && r != IDNO) return 0;   /* Cancel, or no box (0) */
             if (r == IDYES) enc = PW_ENC_UTF8BOM;
         }
     }
@@ -2916,7 +2932,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (A.quickNote) {
             ShowWindow(hwnd, SW_SHOWNORMAL);
             SetForegroundWindow(hwnd);
-            QuickNoteHere();
+            /* Disabled: a dialog or question is open here. Its loop passes
+             * this on, and the document mustn't change under it. */
+            if (IsWindowEnabled(hwnd)) QuickNoteHere();
         }
         return 0;
 
