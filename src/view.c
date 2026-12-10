@@ -168,6 +168,9 @@ static struct {
     DWORD tRead, tDiff, tEdit, tView, tApp;   /* ms per phase, this message */
     DWORD tGuide, tErase, tPaint;   /* ms, the last indicator pass (after its
                                      * UpdateWindow), erase, EDIT WM_PAINT */
+    /* Home twice / End twice (TwiceKey): the first press, and the doc
+     * selection and anchor it left. twKey 0: none pending. */
+    int twKey, twShift, twS, twE, twAnchor;
 } V;
 
 static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
@@ -954,11 +957,96 @@ static void AfterObserved(UINT msg)
     V.tApp += GetTickCount() - t;
 }
 
+/* |dx| + |dy| (no CRT abs on CE) */
+static int Dist(int dx, int dy)
+{
+    return (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
+}
+
+/* 1 if the caret is at the selection's start (ctl positions s < e), 0 if
+ * at its end: the control doesn't say which end is the anchor, so the
+ * caret's pixel is compared with both ends'. -1 if it can't tell. */
+static int CaretAtStart(int s, int e)
+{
+    POINT pt;
+    LRESULT ps, pe;
+    int ds, de;
+
+    if (s == e) return 1;
+    if (!GetCaretPos(&pt)) return -1;
+    ps = Ctl(EM_POSFROMCHAR, (WPARAM)s, 0);
+    pe = Ctl(EM_POSFROMCHAR, (WPARAM)e, 0);   /* -1 at the very end, maybe */
+    if (ps == -1 && pe == -1) return -1;
+    ds = ps == -1 ? 0x7FFF : Dist((short)LOWORD(ps) - pt.x, (short)HIWORD(ps) - pt.y);
+    de = pe == -1 ? 0x7FFF : Dist((short)LOWORD(pe) - pt.x, (short)HIWORD(pe) - pt.y);
+    if (ps == -1) return de <= 2 ? 0 : 1;   /* not at the end: at the start */
+    if (pe == -1) return ds <= 2 ? 1 : 0;
+    return ds <= de;
+}
+
+/* After a first Home or End went through the control: where it left the
+ * selection, and its anchor (the end the caret isn't at). */
+static void TwiceNote(int key)
+{
+    int s, e, at;
+
+    GetCtlSel(&s, &e);
+    at = CaretAtStart(s, e);
+    if (at < 0) at = (key == VK_HOME);   /* Home moves left, End right */
+    V.twS = CtlToDoc(s);
+    V.twE = CtlToDoc(e);
+    V.twAnchor = at ? V.twE : V.twS;
+}
+
+/*
+ * Home twice, End twice (as the BRIEF editor; owner, 2026-12-09): the
+ * first press is the control's (start or end of the row); pressed again
+ * straight after, the document's start or end, and with Shift the
+ * selection is taken there (to the slice's edge, as Select All, until
+ * selection lives in the doc). Ctrl+Home/End stay as they were; this is
+ * for keyboards without them in reach (the 620LX: Alt+Left/Right are
+ * Home/End, and with Ctrl they arrive as Ctrl+Alt+Left/Right). "Straight
+ * after": no other key between (Shift, Ctrl and Alt don't count, so the
+ * 620LX's Alt may be let go), the same Shift state, and the selection
+ * where the first press left it (a tap, Find or Go to Line in between
+ * start over). A held key's repeats are first presses.
+ * Returns 1 when it took the key; else sets *first if this Home or End
+ * is a first press for TwiceNote to record once the control has it.
+ */
+static int TwiceKey(WPARAM wp, LPARAM lp, int *first)
+{
+    int shift, s, e, to;
+
+    if (wp == VK_SHIFT || wp == VK_CONTROL || wp == VK_MENU) return 0;
+    if ((wp != VK_HOME && wp != VK_END) || GetKeyState(VK_CONTROL) < 0) {
+        V.twKey = 0;
+        return 0;
+    }
+    shift = GetKeyState(VK_SHIFT) < 0;
+    GetDocSel(&s, &e);
+    if (!(lp & 0x40000000) && V.twKey == (int)wp && V.twShift == shift &&
+            s == V.twS && e == V.twE) {
+        V.twKey = 0;
+        if (shift) {
+            to = (wp == VK_HOME) ? V.sl.start : V.sl.end;
+            View_SetSel(V.twAnchor, to);
+        } else {
+            to = (wp == VK_HOME) ? 0 : Doc_Length(V.doc);
+            View_SetSel(to, to);
+        }
+        return 1;
+    }
+    V.twKey = (int)wp;
+    V.twShift = shift;
+    *first = 1;
+    return 0;
+}
+
 static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     LRESULT r;
     RECT band;
-    int observe, s, e, loadsBefore = 0, restripe = 0;
+    int observe, s, e, loadsBefore = 0, restripe = 0, twice = 0;
     DWORD t0 = 0, t1 = 0;
 
     /* The indicator's rows, once per burst of messages (RequestGuide). */
@@ -1040,6 +1128,9 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
 
+    /* Home or End pressed again, straight after (TwiceKey). */
+    if (msg == WM_KEYDOWN && V.depth == 0 && TwiceKey(wp, lp, &twice)) return 0;
+
     /* Ctrl+Home / Ctrl+End: the document's ends, not the slice's (the
      * control alone would stop at the slice edge). */
     if (msg == WM_KEYDOWN && (wp == VK_HOME || wp == VK_END) &&
@@ -1114,6 +1205,7 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 else RequestGuide(-1, -1);
             }
         }
+        if (twice) TwiceNote((int)wp);
     }
     return r;
 }
