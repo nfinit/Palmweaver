@@ -118,8 +118,9 @@ END
  * go, the same controls and IDs as Options > Quick Note (optdlg.c's
  * Opt_Qn* drive both); Merge gathers every volume's notes there. OK in the
  * title bar saves Location; Merge saves it, then merges. As Options: the
- * tab strip last, WS_CLIPSIBLINGS, the same size. */
-IDD_QNMANAGE DIALOG 0, 0, 254, 109
+ * tab strip last, WS_CLIPSIBLINGS, the page as wide; only as tall as the
+ * Location page. The summary has room for three lines beside Merge. */
+IDD_QNMANAGE DIALOG 0, 0, 200, 72
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_CAPTIONOKBTN
 CAPTION "Manage Quick Notes"
@@ -130,12 +131,12 @@ BEGIN
     COMBOBOX        IDC_OPT_QNPLACE, 77, 21, 110, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP
     LTEXT           "&Note path:", IDC_OPT_QNLABEL2, 13, 39, 62, 8
     EDITTEXT        IDC_OPT_QNPATH, 77, 37, 110, 12, ES_AUTOHSCROLL | WS_GROUP
-    LTEXT           "", IDC_OPT_QNFOLDER, 13, 54, 227, 8
+    LTEXT           "", IDC_OPT_QNFOLDER, 13, 54, 174, 8
     /* Merge */
-    LTEXT           "", IDC_QM_INTO, 13, 23, 227, 8
-    LTEXT           "", IDC_QM_SUMMARY, 13, 35, 227, 40
-    PUSHBUTTON      "&Merge", IDC_QM_MERGE, 190, 86, 50, 14, WS_GROUP
-    CONTROL         "", IDC_QM_PAGES, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS | WS_GROUP, 7, 4, 240, 101
+    LTEXT           "", IDC_QM_INTO, 13, 23, 174, 8
+    LTEXT           "", IDC_QM_SUMMARY, 13, 35, 120, 27
+    PUSHBUTTON      "&Merge", IDC_QM_MERGE, 137, 48, 50, 14, WS_GROUP
+    CONTROL         "", IDC_QM_PAGES, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS | WS_GROUP, 7, 4, 186, 64
 END
 
 /* Open and Save As (filepicker.c names it, names the button, hides New
