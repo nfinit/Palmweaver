@@ -164,8 +164,9 @@ static struct {
  */
 static const PwSetting g_settings[] = {
     { L"WordWrap",      PW_SET_BOOL, 1, 0, 1, &A.wrap,       NULL, 0, NULL },
-    { L"ShowStatusBar", PW_SET_BOOL, 1, 0, 1, &A.showStatus, NULL, 0, NULL },
-    { L"ShowLineNums",  PW_SET_BOOL, 1, 0, 1, &A.lineNums,   NULL, 0, NULL },
+    /* Off out of the box, as Notepad (owner, 2026-12-09, 0.4.0.102) */
+    { L"ShowStatusBar", PW_SET_BOOL, 0, 0, 1, &A.showStatus, NULL, 0, NULL },
+    { L"ShowLineNums",  PW_SET_BOOL, 0, 0, 1, &A.lineNums,   NULL, 0, NULL },
     { L"ShowScrollbars", PW_SET_BOOL, 1, 0, 1, &A.scrollbars, NULL, 0, NULL },
     { L"FontFace",      PW_SET_STR,  0, 0, 0, NULL, A.fontFace, LF_FACESIZE, FONT_DEFAULT_FACE },
     { L"FontSize",      PW_SET_INT, FONT_DEFAULT_SIZE, 8, 24, &A.fontSize, NULL, 0, NULL },
