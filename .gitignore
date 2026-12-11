@@ -24,7 +24,4 @@ archive/
 examples/
 # cabprobe build output (VC6 on the NT4 VM)
 /tools/cabprobe/WCE*/
-# pwsetup build output (VC6 on the NT4 VM)
-/setup/WCE*/
-/setup/WMIPS*/
 /tools/cabprobe/WMIPS*/

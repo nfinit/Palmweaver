@@ -16,7 +16,7 @@ cabinet that the device installs by itself: tap it in Explorer.  It puts
 and lists Palmweaver in Control Panel's Remove Programs, which takes all
 three away again.  It registers the classes Palmweaver.txt and Palmweaver.md
 and opens .md files with Palmweaver; the setup DLL (--setup-dll, built from
-setup/pwsetup.c) hands .txt over and back.
+src/setup/pwsetup.c) hands .txt over and back.
 
 The CPU and version are read from EXE, not from its folder: build refuses
 an EXE that isn't version V, has the debug tools, or is for another CPU
@@ -99,7 +99,7 @@ ROOTS = {"HKCR": 1, "HKCU": 2, "HKLM": 3}
 SZ, DWORD = 0x00000000, 0x00010001
 
 # The file types, as classes: Explorer's icon and Open for each. .md
-# names its class here; .txt is handed over by the setup DLL (setup/
+# names its class here; .txt is handed over by the setup DLL (src/setup/
 # pwsetup.c), which saves the class it had and gives it back on removal.
 # Paths use %CE1%, the folder the files go in: %InstallDir% is only the
 # place the install prompt offers (\Program Files), tested on the 620LX.

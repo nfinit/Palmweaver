@@ -20,8 +20,12 @@
  * H/PC 2.0 toolkit has none). Every call lets setup go on: nothing here
  * is worth stopping an install or a removal for.
  *
- * Build: VC6, WCE Dynamic-Link Library, this file and pwsetup.def (the
- * names undecorated); SH3 and MIPS Release. C89, W APIs only.
+ * Build: pwsetup.dsp at the repo root, beside palmweaver.dsp and in the
+ * same workspace (a WCE Dynamic-Link Library: this file and pwsetup.def,
+ * for undecorated names); SH3 and MIPS Release. Output and objects go
+ * where Palmweaver's do: bin\<config>\pwsetup.dll, obj\<config>\pwsetup\
+ * (both projects write vc60.pdb/.idb). C89, W APIs only; shares no code
+ * with the program.
  */
 #include <windows.h>
 

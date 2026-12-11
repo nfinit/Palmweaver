@@ -85,7 +85,7 @@ wincheck:
 # Every app source in place, as C89, against desktop Win32 headers.
 # wincheck/cecompat.h declares CE-only APIs and renames CE's WinMain.
 # Syntax/type check only -- nothing is linked. VC6 remains authoritative.
-APP_SRC = $(wildcard $(APPDIR)/*.c)
+APP_SRC = $(wildcard $(APPDIR)/*.c $(APPDIR)/setup/*.c)
 APP_RC  = $(wildcard $(APPDIR)/*.rc)
 APPRC  ?= i686-w64-mingw32-windres
 appcheck:
