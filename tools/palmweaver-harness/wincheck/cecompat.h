@@ -23,6 +23,10 @@
 /* CE WinMain takes LPWSTR; desktop headers declare the LPSTR form. */
 #define WinMain PwCeWinMain
 
+/* CE's GetProcAddress takes a wide name (CE 2.0 winbase.h); the setup
+ * DLL looks up SHChangeNotify with it. */
+FARPROC WINAPI GetProcAddressW(HMODULE hModule, LPCWSTR lpProcName);
+
 /* CommandBar (commctrl.h on CE), as the CE SDK declares it. The last
  * three are used by 2089's CE frontend (toolbar buttons, menu state). */
 #define CMDBAR_HELP 0x0001

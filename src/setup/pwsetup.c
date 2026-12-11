@@ -16,6 +16,12 @@
  *   Uninstall_Exit removes the classes and .md's class, if Remove
  *                  Programs left them.
  *
+ * After installing and after removing, Explorer is told the file types
+ * changed (SHChangeNotify, looked up at run time: CE 2.0's shlobj.h
+ * declares it, but whether coredll exports it is untested, and a missing
+ * import would stop the DLL loading at all). Without it, icons change
+ * at the next soft reset (620LX, 2026-12-11).
+ *
  * The names and arguments are those of Microsoft's later ce_setup.h (the
  * H/PC 2.0 toolkit has none). Every call lets setup go on: nothing here
  * is worth stopping an install or a removal for.
@@ -37,6 +43,12 @@
 #define SETTINGS   L"Software\\Palmweaver"      /* HKCU: the program's settings */
 #define NAME_CAP   MAX_PATH                    /* a class name, NUL included */
 #define APP_NAME   L"Palmweaver"
+
+/* From CE 2.0's shlobj.h. */
+#define SHCNE_ASSOCCHANGED 0x08000000L
+#define SHCNF_IDLIST       0x0000
+
+typedef void (WINAPI *ChangeNotifyFn)(LONG event, UINT flags, LPCVOID item1, LPCVOID item2);
 
 /* The return codes, as ce_setup.h numbers them. */
 #define INSTALL_INIT_CONTINUE   0
@@ -109,6 +121,18 @@ static void DeleteClass(const wchar_t *cls)
     }
 }
 
+/* Tells Explorer the file types changed, if this CE can. */
+static void AssocChanged(void)
+{
+    HMODULE dll = LoadLibraryW(L"coredll.dll");
+    ChangeNotifyFn notify;
+
+    if (!dll) return;
+    notify = (ChangeNotifyFn)(void (*)(void))GetProcAddressW(dll, L"SHChangeNotify");
+    if (notify) notify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
+    FreeLibrary(dll);
+}
+
 /* Every value of HKCU\Software\Palmweaver, then the key (as the
  * program's Reg_Clear does; it has no subkeys). */
 static void DeleteSettings(void)
@@ -139,28 +163,32 @@ int Install_Init(HWND parent, BOOL firstCall, BOOL previouslyInstalled,
     return INSTALL_INIT_CONTINUE;
 }
 
+/* Points .txt at Palmweaver.txt, its class before saved first. Only for
+ * a complete install whose class is there; not again on a reinstall. */
+static void TakeTxt(int complete)
+{
+    wchar_t prev[NAME_CAP];
+
+    if (!complete || !KeyExists(HKEY_CLASSES_ROOT, CLASS_TXT L"\\Shell\\Open\\Command")) {
+        return;
+    }
+    ReadDefault(HKEY_CLASSES_ROOT, L".txt", prev);   /* "" if none */
+    if (lstrcmpiW(prev, CLASS_TXT) == 0) return;      /* ours already */
+    if (!WriteString(HKEY_LOCAL_MACHINE, PREV_KEY, PREV_TXT, prev)) return;   /* not saved: not taken */
+    WriteString(HKEY_CLASSES_ROOT, L".txt", NULL, CLASS_TXT);
+}
+
 int Install_Exit(HWND parent, LPCWSTR installDir, WORD failedDirs,
                  WORD failedFiles, WORD failedRegKeys, WORD failedRegVals,
                  WORD failedShortcuts)
 {
-    wchar_t prev[NAME_CAP];
-
     (void)parent;
     (void)installDir;
     (void)failedDirs;
     (void)failedRegKeys;
     (void)failedShortcuts;
-    /* .txt only to a class that is there, for a program that is there. */
-    if (failedFiles || failedRegVals ||
-        !KeyExists(HKEY_CLASSES_ROOT, CLASS_TXT L"\\Shell\\Open\\Command")) {
-        return INSTALL_EXIT_DONE;
-    }
-    ReadDefault(HKEY_CLASSES_ROOT, L".txt", prev);   /* "" if none */
-    if (lstrcmpiW(prev, CLASS_TXT) == 0) return INSTALL_EXIT_DONE;   /* ours already */
-    if (!WriteString(HKEY_LOCAL_MACHINE, PREV_KEY, PREV_TXT, prev)) {
-        return INSTALL_EXIT_DONE;   /* not saved: not taken */
-    }
-    WriteString(HKEY_CLASSES_ROOT, L".txt", NULL, CLASS_TXT);
+    TakeTxt(failedFiles == 0 && failedRegVals == 0);
+    AssocChanged();   /* .md's class too, whatever .txt did */
     return INSTALL_EXIT_DONE;
 }
 
@@ -220,6 +248,7 @@ int Uninstall_Exit(HWND parent)
     if (lstrcmpiW(md, CLASS_MD) == 0) RegDeleteKeyW(HKEY_CLASSES_ROOT, L".md");
     DeleteClass(CLASS_TXT);
     DeleteClass(CLASS_MD);
+    AssocChanged();
     return UNINSTALL_EXIT_DONE;
 }
 

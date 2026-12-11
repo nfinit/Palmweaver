@@ -420,6 +420,14 @@ SOURCE=.\src\palmweaver.ico
 # End Source File
 # Begin Source File
 
+SOURCE=.\src\doctxt.ico
+# End Source File
+# Begin Source File
+
+SOURCE=.\src\docmd.ico
+# End Source File
+# Begin Source File
+
 SOURCE=.\src\palmweaver.rc
 # End Source File
 # End Group

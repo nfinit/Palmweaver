@@ -25,6 +25,8 @@
 #include "resource.h"
 
 IDI_PALMWEAVER ICON "palmweaver.ico"
+IDI_DOCTXT     ICON "doctxt.ico"
+IDI_DOCMD      ICON "docmd.ico"
 
 /* Find: closes when it searches; Find Next (Ctrl+3) repeats. */
 IDD_FIND DIALOG 0, 0, 240, 41

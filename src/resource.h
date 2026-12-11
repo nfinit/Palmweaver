@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.107"
+#define PALMWEAVER_VERSION      L"0.4.0.108"
 
 /*
  * Debug menu (timing readout, volumes, window geometry): development
@@ -33,8 +33,12 @@
 #endif
 #endif
 
-/* Icon: ID 1, which CE 2.0's shell shows well (as 0.3 and 2089 use). */
+/* Icon: ID 1, which CE 2.0's shell shows well (as 0.3 and 2089 use).
+ * 2 and 3 are the file types' icons (the installer's DefaultIcon values
+ * name them as Palmweaver.exe,-2 and -3: keep these numbers). */
 #define IDI_PALMWEAVER          1
+#define IDI_DOCTXT              2   /* .txt: the braid on one folded sheet */
+#define IDI_DOCMD               3   /* .md: the same, some runs bold */
 
 /* Controls. */
 #define ID_EDIT                 1001

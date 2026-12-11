@@ -111,15 +111,15 @@ SZ, DWORD = 0x00000000, 0x00010001
 # Pocket Word's txtfile on the 620LX: "\Windows\pword.exe %1", icon
 # "\Windows\pword.exe,-108". Ours is quoted: its path has a space.
 EXE_PATH = "%CE1%\\" + "Palmweaver\\Palmweaver.exe"
-CLASSES = [("Palmweaver.txt", "Text Document"),
-           ("Palmweaver.md", "Markdown Document")]
+CLASSES = [("Palmweaver.txt", "Text Document", 2),      # icon IDs: resource.h
+           ("Palmweaver.md", "Markdown Document", 3)]   # IDI_DOCTXT, IDI_DOCMD
 
 
 def associations():
     regs = [("HKCR", [".md"], "", SZ, "Palmweaver.md", 0)]
-    for cls, desc in CLASSES:
+    for cls, desc, icon in CLASSES:
         regs += [("HKCR", [cls], "", SZ, desc, 0),
-                 ("HKCR", [cls, "DefaultIcon"], "", SZ, EXE_PATH + ",-1", 1),
+                 ("HKCR", [cls, "DefaultIcon"], "", SZ, "%s,-%d" % (EXE_PATH, icon), 1),
                  ("HKCR", [cls, "Shell", "Open", "Command"], "", SZ,
                   '"%s" "%%1"' % EXE_PATH, 1)]
     return regs
