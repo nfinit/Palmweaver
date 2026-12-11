@@ -2552,6 +2552,8 @@ static void ListVolumes(void)
 #define ABOUT_CPU L"MIPS"
 #elif defined(ARM) || defined(_ARM_)
 #define ABOUT_CPU L"ARM"
+#elif defined(PPC) || defined(_PPC_)
+#define ABOUT_CPU L"PowerPC"
 #elif defined(x86) || defined(_X86_)
 #define ABOUT_CPU L"x86"
 #else

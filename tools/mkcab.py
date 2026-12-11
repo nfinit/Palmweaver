@@ -23,8 +23,10 @@ and opens .md files with Palmweaver; the setup DLL (--setup-dll, built from
 src/setup/pwsetup.c) hands .txt over and back.
 
 The CPU and version are read from EXE, not from its folder: build refuses
-an EXE that isn't version V, has the debug tools, or is for another CPU
-than SH3 or MIPS.  (0.3.0's MIPS package held 0.2.0's program.)
+an EXE that isn't version V, has the debug tools, isn't a CE program (x86em
+builds are desktop programs), or is an SH3 or MIPS program built for a CE
+newer than 2.0 (the H/PC Pro platform).  (0.3.0's MIPS package held 0.2.0's
+program.)  The cabinet installs on the CE version EXE was built for and on.
 
 dump prints what any CE cabinet holds and would install: its files, then
 the setup file (.000) decoded.
@@ -57,16 +59,26 @@ APP = "Palmweaver"              # what the device shows and installs
 PROVIDER = "NFINIT systems"
 
 # Processor types, as GetSystemInfo gives them on CE (and the setup file
-# names them), by the machine type in a program's PE header.
-MACHINES = {0x1A2: ("sh3", 10003), 0x166: ("mips", 4000)}
+# names them), by the machine type in a program's PE header.  ARM is
+# StrongARM, as CAB Wizard's ARM cabinets are: the Jornada 720 and 820;
+# an ARM720 device reports 1824 instead.  x86 is any CPU: a CE PC reports
+# 486, 586 or 686 by its chip, and the cabinet's name says what it's for.
+MACHINES = {0x1A2: ("sh3", 10003), 0x166: ("mips", 4000), 0x1A6: ("sh4", 10005),
+            0x1C0: ("arm", 2577), 0x1F0: ("ppc", 821), 0x14C: ("x86", 0)}
+# The CPUs CE 2.0 runs on: their programs must be built for 2.0 (the H/PC
+# 2.0 platform), which then run on 2.11 and later too.
+CE20 = ("sh3", "mips")
+CE_GUI = 9              # the PE subsystem of a CE program
 CPUNAMES = {0: "any", 103: "SHx SH3", 104: "SHx SH4", 386: "Intel 386",
-            486: "Intel 486", 586: "Intel Pentium", 2577: "StrongARM",
+            486: "Intel 486", 586: "Intel Pentium", 821: "PowerPC 821",
+            1824: "ARM720", 2577: "StrongARM",
             4000: "MIPS R4000", 10003: "Hitachi SH3", 10004: "Hitachi SH3E",
             10005: "Hitachi SH4", 70001: "ARM 7TDMI"}
 
-# CE versions it installs on: 2.0 to 6.99, any build (CAB Wizard's
-# defaults above the minimum).
-VERSIONS = (2, 0, 6, 99, 0, 0xE0000000)
+# CE versions it installs on: the program's own (2.0, or 2.11 for CPUs
+# only H/PC Pro has) to 6.99, any build (CAB Wizard's defaults above the
+# minimum).
+MAXVERSION = (6, 99, 0, 0xE0000000)
 
 # The standard directories, %CE1% to %CE17%, on an H/PC.
 CEDIRS = {1: r"\Program Files", 2: r"\Windows", 3: r"\Windows\Desktop",
@@ -134,7 +146,7 @@ PROBE_VALUES = [("", SZ, "default", 0), ("Text", SZ, "hello", 0),
                 ("Path", SZ, "%InstallDir%\\Palmweaver.exe", 1)]
 
 
-def setup(app, provider, cpu, exename, regs=()):
+def setup(app, provider, cpu, exename, regs=(), cever=(2, 0)):
     """
     The setup file for one program: exename in %CE1%\\app, with a shortcut
     named app on the desktop and in Start, Programs. regs: registry values
@@ -194,7 +206,7 @@ def setup(app, provider, cpu, exename, regs=()):
                             for l, base, target, spec in links))
 
     head = b"MSCE" + struct.pack(
-        "<11I6H6I8H", 0, off, 0, 1, cpu, *VERSIONS,
+        "<11I6H6I8H", 0, off, 0, 1, cpu, *(cever + MAXVERSION),
         len(strings), len(dirs), len(files), len(hives), len(keys), len(links),
         stroff, diroff, fileoff, hiveoff, keyoff, linkoff,
         appoff, len(appb), provoff, len(provb), unsoff, 0, 0, 0)
@@ -266,11 +278,25 @@ def machineof(exe, path):
     return struct.unpack_from("<H", exe, pe + 4)[0]
 
 
+def subsystem(exe):
+    """A program's PE subsystem and its version, (major, minor)."""
+    opt = struct.unpack_from("<I", exe, 0x3C)[0] + 24
+    major, minor = struct.unpack_from("<HH", exe, opt + 48)
+    return struct.unpack_from("<H", exe, opt + 68)[0], (major, minor)
+
+
 def inspect(exe, path):
-    """A Palmweaver program's CPU name, CPU number and version."""
+    """A Palmweaver program's CPU name, CPU number, version and the CE
+    version it was built for, (major, minor)."""
     machine = machineof(exe, path)
     if machine not in MACHINES:
-        sys.exit("mkcab: %s is for machine %#x, not SH3 or MIPS" % (path, machine))
+        sys.exit("mkcab: %s is for machine %#x, not a known CE CPU" % (path, machine))
+    kind, cever = subsystem(exe)
+    if kind != CE_GUI:
+        sys.exit("mkcab: %s is not a CE program (subsystem %d): x86em?" % (path, kind))
+    if MACHINES[machine][0] in CE20 and cever != (2, 0):
+        sys.exit("mkcab: %s is built for CE %d.%d: build SH3 and MIPS for H/PC 2.0"
+                 % ((path,) + cever))
     # PALMWEAVER_VERSION: the one UTF-16 string that is only N.N.N or N.N.N.N.
     found = set(m.group(1).decode("utf-16-le") for m in re.finditer(
         rb"(?<![^\0]\0)((?:[0-9]\0)+(?:\.\0(?:[0-9]\0)+){2,3})\0\0", exe))
@@ -278,7 +304,7 @@ def inspect(exe, path):
         sys.exit("mkcab: can't tell the version of %s: %s" % (path, sorted(found)))
     if "debug tools".encode("utf-16-le") in exe:
         sys.exit("mkcab: %s has the debug tools: not a Release build" % path)
-    return MACHINES[machine] + (found.pop(),)
+    return MACHINES[machine] + (found.pop(), cever)
 
 
 def build(args):
@@ -290,7 +316,7 @@ def makecab(exepath, dllpath, want, out=None, probe=False):
     be version want; written to out. Returns out."""
     with open(exepath, "rb") as f:
         exe = f.read()
-    cpuname, cpu, version = inspect(exe, exepath)
+    cpuname, cpu, version, cever = inspect(exe, exepath)
     if version != want:
         sys.exit("mkcab: %s is version %s, not %s" % (exepath, version, want))
     out = out or "%s-%s-%s.cab" % (APP, version, cpuname)
@@ -299,7 +325,7 @@ def makecab(exepath, dllpath, want, out=None, probe=False):
     regs = associations()
     if probe:
         regs += [PROBE_KEY + v for v in PROBE_VALUES]
-    data000 = setup(APP, PROVIDER, cpu, APP + ".exe", regs)
+    data000 = setup(APP, PROVIDER, cpu, APP + ".exe", regs, cever)
     # The setup file first, then the rest in descending order of number;
     # a setup DLL is .999, outside the setup file's file list.
     entries = [(cabname(APP, 0), data000)]
@@ -312,8 +338,8 @@ def makecab(exepath, dllpath, want, out=None, probe=False):
     cab = cabinet(entries + [(cabname(APP, 1), exe)], when)
     with open(out, "wb") as f:
         f.write(cab)
-    print("%s: %d bytes, %s %s %s for %s, from %s%s"
-          % (out, len(cab), PROVIDER, APP, version, CPUNAMES[cpu], exepath,
+    print("%s: %d bytes, %s %s %s for %s, CE %d.%d on, from %s%s"
+          % (out, len(cab), PROVIDER, APP, version, CPUNAMES[cpu], cever[0], cever[1], exepath,
              " and " + dllpath if dllpath else ""))
     return out
 
@@ -331,7 +357,7 @@ def release(args):
     For each CPU folder collect_release.bat made in RELEASE\\VERSION: the
     installer (Palmweaver-VERSION-CPU.cab: program, setup DLL, file types,
     shortcuts) and the bare program (Palmweaver-VERSION-CPU.zip, holding
-    CPU\\Palmweaver.exe, as 0.1 to 0.3 were). Folders for other CPUs
+    CPU\\Palmweaver.exe, as 0.1 to 0.3 were). Folders of other programs
     (x86em) are skipped. Refuses to replace a package.
     """
     top = os.path.join(args.release, args.version)
@@ -345,10 +371,10 @@ def release(args):
             continue
         with open(exepath, "rb") as f:
             exe = f.read()
-        if machineof(exe, exepath) not in MACHINES:
-            print("%s: not SH3 or MIPS, skipped" % folder)
+        if machineof(exe, exepath) not in MACHINES or subsystem(exe)[0] != CE_GUI:
+            print("%s: not a CE program, skipped" % folder)
             continue
-        cpuname, _, version = inspect(exe, exepath)
+        cpuname, _, version, _ = inspect(exe, exepath)
         if version != args.version:
             sys.exit("mkcab: %s is version %s, not %s" % (exepath, version, args.version))
         dllpath = findfile(folder, "pwsetup.dll")
@@ -373,7 +399,7 @@ def release(args):
             z.writestr(info, f.read())
         print("%s.zip: %d bytes" % (stem, os.path.getsize(stem + ".zip")))
     if not jobs:
-        sys.exit("mkcab: no SH3 or MIPS program in %s" % top)
+        sys.exit("mkcab: no CE program in %s" % top)
 
 
 # Decoding.
