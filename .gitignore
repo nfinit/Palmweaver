@@ -22,3 +22,5 @@ AGENTS/
 bin/
 archive/
 examples/
+# cabprobe build output (VC6 on the NT4 VM)
+/tools/cabprobe/WCE*/
