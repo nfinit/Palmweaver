@@ -14,7 +14,9 @@ cabinet that the device installs by itself: tap it in Explorer.  It puts
     \\Windows\\Programs\\Palmweaver.lnk      (Start, Programs)
 
 and lists Palmweaver in Control Panel's Remove Programs, which takes all
-three away again.  It writes no registry keys or file associations.
+three away again.  It registers the classes Palmweaver.txt and Palmweaver.md
+and opens .md files with Palmweaver; the setup DLL (--setup-dll, built from
+setup/pwsetup.c) hands .txt over and back.
 
 The CPU and version are read from EXE, not from its folder: build refuses
 an EXE that isn't version V, has the debug tools, or is for another CPU
@@ -95,6 +97,28 @@ ROOTS = {"HKCR": 1, "HKCU": 2, "HKLM": 3}
 
 # REGKEYS types (cabextract's wince_cab_format page; bit 1 is NOCLOBBER).
 SZ, DWORD = 0x00000000, 0x00010001
+
+# The file types, as classes: Explorer's icon and Open for each. .md
+# names its class here; .txt is handed over by the setup DLL (setup/
+# pwsetup.c), which saves the class it had and gives it back on removal.
+# Paths use %CE1%, the folder the files go in: %InstallDir% is only the
+# place the install prompt offers (\Program Files), tested on the 620LX.
+# Pocket Word's txtfile on the 620LX: "\Windows\pword.exe %1", icon
+# "\Windows\pword.exe,-108". Ours is quoted: its path has a space.
+EXE_PATH = "%CE1%\\" + "Palmweaver\\Palmweaver.exe"
+CLASSES = [("Palmweaver.txt", "Text Document"),
+           ("Palmweaver.md", "Markdown Document")]
+
+
+def associations():
+    regs = [("HKCR", [".md"], "", SZ, "Palmweaver.md", 0)]
+    for cls, desc in CLASSES:
+        regs += [("HKCR", [cls], "", SZ, desc, 0),
+                 ("HKCR", [cls, "DefaultIcon"], "", SZ, EXE_PATH + ",-1", 1),
+                 ("HKCR", [cls, "Shell", "Open", "Command"], "", SZ,
+                  '"%s" "%%1"' % EXE_PATH, 1)]
+    return regs
+
 
 # Test values for --probe-registry, under a key of their own: (root, key
 # path), then (value name ("" = the default), type, data, substitute).
@@ -261,9 +285,9 @@ def build(args):
     out = args.output or "%s-%s-%s.cab" % (APP, version, cpuname)
     when = int(os.environ.get("SOURCE_DATE_EPOCH", os.stat(args.exe).st_mtime))
 
-    regs = []
+    regs = associations()
     if args.probe_registry:
-        regs = [PROBE_KEY + v for v in PROBE_VALUES]
+        regs += [PROBE_KEY + v for v in PROBE_VALUES]
     data000 = setup(APP, PROVIDER, cpu, APP + ".exe", regs)
     # The setup file first, then the rest in descending order of number;
     # a setup DLL is .999, outside the setup file's file list.
