@@ -138,15 +138,6 @@ def associations():
     return regs
 
 
-# Test values for --probe-registry, under a key of their own: (root, key
-# path), then (value name ("" = the default), type, data, substitute).
-# "Integer" needs no padding: whether a padded DWORD works is untested.
-PROBE_KEY = ("HKLM", ["Software", "PalmweaverCabTest"])
-PROBE_VALUES = [("", SZ, "default", 0), ("Text", SZ, "hello", 0),
-                ("Integer", DWORD, 0x2026, 0),
-                ("Path", SZ, "%InstallDir%\\Palmweaver.exe", 1)]
-
-
 def setup(app, provider, cpu, exename, regs=(), cever=(2, 0)):
     """
     The setup file for one program: exename in %CE1%\\app, with a shortcut
@@ -320,10 +311,10 @@ def checkdll(dll, dllpath, exe, exepath):
 
 
 def build(args):
-    makecab(args.exe, args.setup_dll, args.version, args.output, args.probe_registry)
+    makecab(args.exe, args.setup_dll, args.version, args.output)
 
 
-def makecab(exepath, dllpath, want, out=None, probe=False):
+def makecab(exepath, dllpath, want, out=None):
     """The cabinet for exepath (and setup DLL dllpath, if given), which must
     be version want; written to out. Returns out."""
     with open(exepath, "rb") as f:
@@ -335,8 +326,6 @@ def makecab(exepath, dllpath, want, out=None, probe=False):
     when = int(os.environ.get("SOURCE_DATE_EPOCH", os.stat(exepath).st_mtime))
 
     regs = associations()
-    if probe:
-        regs += [PROBE_KEY + v for v in PROBE_VALUES]
     data000 = setup(APP, PROVIDER, cpu, APP + ".exe", regs, cever)
     # The setup file first, then the rest in descending order of number;
     # a setup DLL is .999, outside the setup file's file list.
@@ -553,8 +542,6 @@ def main():
     b.add_argument("-o", "--output")
     b.add_argument("--version", required=True, help="the version EXE must be")
     b.add_argument("--setup-dll", help="a setup DLL for wceload to run (.999)")
-    b.add_argument("--probe-registry", action="store_true",
-                   help="test only: write HKLM\\Software\\PalmweaverCabTest")
     rl = sub.add_parser("release", help="every CPU's .cab and .zip for a version")
     rl.add_argument("version")
     rl.add_argument("--release", default=os.path.join(

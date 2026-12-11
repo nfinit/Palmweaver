@@ -19,7 +19,8 @@ with the same flags discipline the CE build needs: `-std=c90 -pedantic
 
 Exit code is nonzero on any failure.
 
-Setup on AlmaLinux 9:
+Setup on AlmaLinux or RHEL 9 (other distributions: gcc, make, the ASan and
+UBSan libraries, and MinGW-w64):
 
     sudo dnf install gcc make libasan libubsan
     sudo dnf --enablerepo=crb install mingw32-gcc mingw64-gcc   # wincheck/appcheck
@@ -60,7 +61,7 @@ Setup on AlmaLinux 9:
   (`HostShim_SetAcpMode`). Real device code pages differ; what is tested is
   the chunking and carry logic, not the mapping. On desktop Windows,
   MultiByteToWideChar does not fail on a split double-byte char, so the
-  carry path is only proven against the model (see NOTES).
+  carry path is only proven against the model.
 - WideCharToMultiByte's default-char arguments must be NULL. The core
   detects lossy conversion by converting back instead.
 
