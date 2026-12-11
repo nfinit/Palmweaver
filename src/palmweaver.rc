@@ -195,7 +195,7 @@ BEGIN
     LTEXT           "Home", -1, 7, 69, 32, 8
     LTEXT           "github.com/nfinit/Palmweaver", -1, 41, 69, 214, 8
     LTEXT           "Credits", -1, 7, 78, 32, 8
-    LTEXT           "ict@nfinit.systems, Claude Opus 4.5 and 5.5, Gemini 4 Neon", -1, 41, 78, 214, 8
+    LTEXT           "ict@nfinit.systems, Claude Opus 4.5 and 5.5", -1, 41, 78, 214, 8
     LTEXT           "License", -1, 7, 87, 32, 8
     LTEXT           "MIT", -1, 41, 87, 214, 8
 END
