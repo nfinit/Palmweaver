@@ -2,11 +2,14 @@
 REM Collect the Release builds into bin\release\<version>\<cpu>\.
 REM Run from the tools directory:   collect_release 0.4.0
 REM
-REM Every bin\<config>\ folder holding an .exe is collected, except
+REM Every bin\<config>\ folder holding an .exe is collected (its .exe and
+REM any .dll: Palmweaver and its setup DLL, pwsetup.dll), except
 REM bin\release itself and Debug configurations (names containing "Dbg"),
 REM so a new CPU target needs no edit here. Known configurations get 0.3's
 REM short folder names (sh3, mips, x86em, ...); any other keeps its
 REM configuration name. An existing version folder is never overwritten.
+REM Then, on the Linux side: tools/mkcab.py release <version> makes each
+REM CPU's .cab (program, setup DLL) and .zip (program only).
 REM
 REM Plain NT 4.0 cmd.exe: no delayed expansion, no %~ modifiers.
 
@@ -51,7 +54,9 @@ if /i "%1"=="WCEX86Rel" set CPU=x86
 if /i "%1"=="x86emRel" set CPU=x86em
 mkdir %DEST%\%CPU%
 copy %1\*.exe %DEST%\%CPU% >nul
+if exist %1\*.dll copy %1\*.dll %DEST%\%CPU% >nul
 echo %1 -^> %DEST%\%CPU%
+if not "%CPU%"=="x86em" if not exist %1\pwsetup.dll echo   (no pwsetup.dll: build pwsetup for %1 before packaging)
 set FOUND=1
 goto :eof
 

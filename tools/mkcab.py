@@ -3,8 +3,12 @@
 mkcab.py - build Palmweaver's Windows CE installation cabinet (.cab), or
 decode any CE cabinet.
 
-    mkcab.py build --version V [-o OUT] EXE
+    mkcab.py release VERSION
+    mkcab.py build --version V [--setup-dll DLL] [-o OUT] EXE
     mkcab.py dump CAB
+
+release makes every CPU's installer and zip from bin/release/VERSION/,
+which collect_release.bat fills (Palmweaver.exe and pwsetup.dll per CPU).
 
 build wraps EXE (a Release build from VC++ and the Windows CE Toolkit) in a
 cabinet that the device installs by itself: tap it in Explorer.  It puts
@@ -46,6 +50,7 @@ import re
 import struct
 import sys
 import time
+import zipfile
 import zlib
 
 APP = "Palmweaver"              # what the device shows and installs
@@ -277,32 +282,98 @@ def inspect(exe, path):
 
 
 def build(args):
-    with open(args.exe, "rb") as f:
+    makecab(args.exe, args.setup_dll, args.version, args.output, args.probe_registry)
+
+
+def makecab(exepath, dllpath, want, out=None, probe=False):
+    """The cabinet for exepath (and setup DLL dllpath, if given), which must
+    be version want; written to out. Returns out."""
+    with open(exepath, "rb") as f:
         exe = f.read()
-    cpuname, cpu, version = inspect(exe, args.exe)
-    if version != args.version:
-        sys.exit("mkcab: %s is version %s, not %s" % (args.exe, version, args.version))
-    out = args.output or "%s-%s-%s.cab" % (APP, version, cpuname)
-    when = int(os.environ.get("SOURCE_DATE_EPOCH", os.stat(args.exe).st_mtime))
+    cpuname, cpu, version = inspect(exe, exepath)
+    if version != want:
+        sys.exit("mkcab: %s is version %s, not %s" % (exepath, version, want))
+    out = out or "%s-%s-%s.cab" % (APP, version, cpuname)
+    when = int(os.environ.get("SOURCE_DATE_EPOCH", os.stat(exepath).st_mtime))
 
     regs = associations()
-    if args.probe_registry:
+    if probe:
         regs += [PROBE_KEY + v for v in PROBE_VALUES]
     data000 = setup(APP, PROVIDER, cpu, APP + ".exe", regs)
     # The setup file first, then the rest in descending order of number;
     # a setup DLL is .999, outside the setup file's file list.
     entries = [(cabname(APP, 0), data000)]
-    if args.setup_dll:
-        with open(args.setup_dll, "rb") as f:
+    if dllpath:
+        with open(dllpath, "rb") as f:
             dll = f.read()
-        if machineof(dll, args.setup_dll) != machineof(exe, args.exe):
-            sys.exit("mkcab: %s is for another CPU than %s" % (args.setup_dll, args.exe))
+        if machineof(dll, dllpath) != machineof(exe, exepath):
+            sys.exit("mkcab: %s is for another CPU than %s" % (dllpath, exepath))
         entries.append((cabname(APP, 999), dll))
     cab = cabinet(entries + [(cabname(APP, 1), exe)], when)
     with open(out, "wb") as f:
         f.write(cab)
-    print("%s: %d bytes, %s %s %s for %s, from %s"
-          % (out, len(cab), PROVIDER, APP, version, CPUNAMES[cpu], args.exe))
+    print("%s: %d bytes, %s %s %s for %s, from %s%s"
+          % (out, len(cab), PROVIDER, APP, version, CPUNAMES[cpu], exepath,
+             " and " + dllpath if dllpath else ""))
+    return out
+
+
+def findfile(folder, name):
+    """folder's file called name, any case (VC6 writes palmweaver.exe)."""
+    for f in sorted(os.listdir(folder)):
+        if f.lower() == name.lower():
+            return os.path.join(folder, f)
+    return None
+
+
+def release(args):
+    """
+    For each CPU folder collect_release.bat made in RELEASE\\VERSION: the
+    installer (Palmweaver-VERSION-CPU.cab: program, setup DLL, file types,
+    shortcuts) and the bare program (Palmweaver-VERSION-CPU.zip, holding
+    CPU\\Palmweaver.exe, as 0.1 to 0.3 were). Folders for other CPUs
+    (x86em) are skipped. Refuses to replace a package.
+    """
+    top = os.path.join(args.release, args.version)
+    if not os.path.isdir(top):
+        sys.exit("mkcab: no %s: run collect_release %s first" % (top, args.version))
+    jobs = []           # (exe, dll, cpu name, stem): all checked before any is made
+    for cpudir in sorted(os.listdir(top)):
+        folder = os.path.join(top, cpudir)
+        exepath = os.path.isdir(folder) and findfile(folder, APP + ".exe")
+        if not exepath:
+            continue
+        with open(exepath, "rb") as f:
+            exe = f.read()
+        if machineof(exe, exepath) not in MACHINES:
+            print("%s: not SH3 or MIPS, skipped" % folder)
+            continue
+        cpuname, _, version = inspect(exe, exepath)
+        if version != args.version:
+            sys.exit("mkcab: %s is version %s, not %s" % (exepath, version, args.version))
+        dllpath = findfile(folder, "pwsetup.dll")
+        if not dllpath:
+            sys.exit("mkcab: no pwsetup.dll in %s: build pwsetup, then collect again"
+                     % folder)
+        with open(dllpath, "rb") as f:
+            if machineof(f.read(), dllpath) != machineof(exe, exepath):
+                sys.exit("mkcab: %s is for another CPU than %s" % (dllpath, exepath))
+        stem = os.path.join(top, "%s-%s-%s" % (APP, args.version, cpuname))
+        for out in (stem + ".cab", stem + ".zip"):
+            if os.path.exists(out):
+                sys.exit("mkcab: %s exists; not replacing it" % out)
+        jobs.append((exepath, dllpath, cpuname, stem))
+    for exepath, dllpath, cpuname, stem in jobs:
+        makecab(exepath, dllpath, args.version, stem + ".cab")
+        when = time.localtime(int(os.environ.get("SOURCE_DATE_EPOCH",
+                                                 os.stat(exepath).st_mtime)))
+        info = zipfile.ZipInfo("%s/%s.exe" % (cpuname, APP), when[:6])
+        info.compress_type = zipfile.ZIP_DEFLATED
+        with zipfile.ZipFile(stem + ".zip", "w") as z, open(exepath, "rb") as f:
+            z.writestr(info, f.read())
+        print("%s.zip: %d bytes" % (stem, os.path.getsize(stem + ".zip")))
+    if not jobs:
+        sys.exit("mkcab: no SH3 or MIPS program in %s" % top)
 
 
 # Decoding.
@@ -448,11 +519,18 @@ def main():
     b.add_argument("--setup-dll", help="a setup DLL for wceload to run (.999)")
     b.add_argument("--probe-registry", action="store_true",
                    help="test only: write HKLM\\Software\\PalmweaverCabTest")
+    rl = sub.add_parser("release", help="every CPU's .cab and .zip for a version")
+    rl.add_argument("version")
+    rl.add_argument("--release", default=os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "bin", "release"),
+        help="the release folder (default: bin/release beside tools/)")
     d = sub.add_parser("dump", help="what a CE cabinet holds")
     d.add_argument("cab")
     args = p.parse_args()
     if args.cmd == "build":
         build(args)
+    elif args.cmd == "release":
+        release(args)
     elif args.cmd == "dump":
         dump(args)
     else:
