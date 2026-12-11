@@ -90,15 +90,51 @@ def ids(seq):
 # The setup file (.000).
 
 
-def setup(app, provider, cpu, exename):
+# Registry roots, as REGHIVES numbers them.
+ROOTS = {"HKCR": 1, "HKCU": 2, "HKLM": 3}
+
+# REGKEYS types (cabextract's wince_cab_format page; bit 1 is NOCLOBBER).
+SZ, DWORD = 0x00000000, 0x00010001
+
+# Test values for --probe-registry, under a key of their own: (root, key
+# path), then (value name ("" = the default), type, data, substitute).
+# "Integer" needs no padding: whether a padded DWORD works is untested.
+PROBE_KEY = ("HKLM", ["Software", "PalmweaverCabTest"])
+PROBE_VALUES = [("", SZ, "default", 0), ("Text", SZ, "hello", 0),
+                ("Integer", DWORD, 0x2026, 0),
+                ("Path", SZ, "%InstallDir%\\Palmweaver.exe", 1)]
+
+
+def setup(app, provider, cpu, exename, regs=()):
     """
     The setup file for one program: exename in %CE1%\\app, with a shortcut
-    named app on the desktop and in Start, Programs.
+    named app on the desktop and in Start, Programs. regs: registry values
+    to write, as (root, [key path], name, type, data, substitute).
     """
     strings = ["%CE1%", app, app + ".lnk"]      # string IDs 1, 2, 3
     dirs = [(1, [1, 2])]                        # %CE1%\app
     files = [(1, 1, 0, exename)]                # file 1, in dir 1, no flags
     links = [(1, DESKTOP, 1, [3]), (2, PROGRAMS, 1, [3])]  # id, base, file, name
+
+    def sid(text):
+        if text not in strings:
+            strings.append(text)
+        return strings.index(text) + 1
+
+    hives, keys = [], []                        # (root, [string ids]); entries
+    for root, path, name, kind, data, subst in regs:
+        hive = (ROOTS[root], [sid(part) for part in path])
+        if hive not in hives:
+            hives.append(hive)
+        if kind == DWORD:
+            value = struct.pack("<I", data)
+        else:
+            value = data.encode("ascii") + b"\0"
+        entry = name.encode("ascii") + b"\0" + value
+        # NULs to a multiple of 4, counted in its length, as the strings
+        # are: the next entry stays aligned (the SH3 faults on odd reads).
+        keys.append((hives.index(hive) + 1, subst, kind,
+                     entry + b"\0" * (-(12 + len(entry)) % 4)))
 
     body = []
     off = 100
@@ -120,15 +156,17 @@ def setup(app, provider, cpu, exename):
                            for d, spec in dirs))
     fileoff = part(b"".join(struct.pack("<HHHIH", f, d, f, flags, len(padded(n)))
                             + padded(n) for f, d, flags, n in files))
-    hiveoff = part(b"")
-    keyoff = part(b"")
+    hiveoff = part(b"".join(struct.pack("<HHHH", i + 1, root, 0, 2 * (len(spec) + 1))
+                            + ids(spec) for i, (root, spec) in enumerate(hives)))
+    keyoff = part(b"".join(struct.pack("<HHHIH", i + 1, hive, subst, kind, len(data))
+                           + data for i, (hive, subst, kind, data) in enumerate(keys)))
     linkoff = part(b"".join(struct.pack("<HHHHHH", l, 0, base, target, 1,
                                         2 * (len(spec) + 1)) + ids(spec)
                             for l, base, target, spec in links))
 
     head = b"MSCE" + struct.pack(
         "<11I6H6I8H", 0, off, 0, 1, cpu, *VERSIONS,
-        len(strings), len(dirs), len(files), 0, 0, len(links),
+        len(strings), len(dirs), len(files), len(hives), len(keys), len(links),
         stroff, diroff, fileoff, hiveoff, keyoff, linkoff,
         appoff, len(appb), provoff, len(provb), unsoff, 0, 0, 0)
     assert len(head) == 100
@@ -191,12 +229,17 @@ def cabname(name, number):
     return "%s.%03d" % (stem.rjust(8, "0"), number)
 
 
-def inspect(exe, path):
-    """A Palmweaver program's CPU name, CPU number and version."""
+def machineof(exe, path):
+    """A program or DLL's machine type, from its PE header."""
     pe = struct.unpack_from("<I", exe, 0x3C)[0] if exe[:2] == b"MZ" else len(exe)
     if exe[pe:pe + 4] != b"PE\0\0":
         sys.exit("mkcab: %s is not a Windows program" % path)
-    machine = struct.unpack_from("<H", exe, pe + 4)[0]
+    return struct.unpack_from("<H", exe, pe + 4)[0]
+
+
+def inspect(exe, path):
+    """A Palmweaver program's CPU name, CPU number and version."""
+    machine = machineof(exe, path)
     if machine not in MACHINES:
         sys.exit("mkcab: %s is for machine %#x, not SH3 or MIPS" % (path, machine))
     # PALMWEAVER_VERSION: the one UTF-16 string that is only N.N.N or N.N.N.N.
@@ -218,9 +261,20 @@ def build(args):
     out = args.output or "%s-%s-%s.cab" % (APP, version, cpuname)
     when = int(os.environ.get("SOURCE_DATE_EPOCH", os.stat(args.exe).st_mtime))
 
-    data000 = setup(APP, PROVIDER, cpu, APP + ".exe")
-    # The setup file first, then the rest in descending order of number.
-    cab = cabinet([(cabname(APP, 0), data000), (cabname(APP, 1), exe)], when)
+    regs = []
+    if args.probe_registry:
+        regs = [PROBE_KEY + v for v in PROBE_VALUES]
+    data000 = setup(APP, PROVIDER, cpu, APP + ".exe", regs)
+    # The setup file first, then the rest in descending order of number;
+    # a setup DLL is .999, outside the setup file's file list.
+    entries = [(cabname(APP, 0), data000)]
+    if args.setup_dll:
+        with open(args.setup_dll, "rb") as f:
+            dll = f.read()
+        if machineof(dll, args.setup_dll) != machineof(exe, args.exe):
+            sys.exit("mkcab: %s is for another CPU than %s" % (args.setup_dll, args.exe))
+        entries.append((cabname(APP, 999), dll))
+    cab = cabinet(entries + [(cabname(APP, 1), exe)], when)
     with open(out, "wb") as f:
         f.write(cab)
     print("%s: %d bytes, %s %s %s for %s, from %s"
@@ -367,6 +421,9 @@ def main():
     b.add_argument("exe")
     b.add_argument("-o", "--output")
     b.add_argument("--version", required=True, help="the version EXE must be")
+    b.add_argument("--setup-dll", help="a setup DLL for wceload to run (.999)")
+    b.add_argument("--probe-registry", action="store_true",
+                   help="test only: write HKLM\\Software\\PalmweaverCabTest")
     d = sub.add_parser("dump", help="what a CE cabinet holds")
     d.add_argument("cab")
     args = p.parse_args()
