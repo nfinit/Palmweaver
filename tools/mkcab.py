@@ -25,7 +25,8 @@ src/setup/pwsetup.c) hands .txt over and back.
 The CPU and version are read from EXE, not from its folder: build refuses
 an EXE that isn't version V, has the debug tools, isn't a CE program (x86em
 builds are desktop programs), or is an SH3 or MIPS program built for a CE
-newer than 2.0 (the H/PC Pro platform).  (0.3.0's MIPS package held 0.2.0's
+newer than 2.0 (the H/PC Pro platform); and a setup DLL for another CPU or
+a newer CE than EXE.  (0.3.0's MIPS package held 0.2.0's
 program.)  The cabinet installs on the CE version EXE was built for and on.
 
 dump prints what any CE cabinet holds and would install: its files, then
@@ -307,6 +308,17 @@ def inspect(exe, path):
     return MACHINES[machine] + (found.pop(), cever)
 
 
+def checkdll(dll, dllpath, exe, exepath):
+    """Refuse a setup DLL for another CPU than exe, or one that is not a CE
+    DLL built for a CE no newer than exe's (a 2.11 DLL won't load on 2.0)."""
+    if machineof(dll, dllpath) != machineof(exe, exepath):
+        sys.exit("mkcab: %s is for another CPU than %s" % (dllpath, exepath))
+    (kind, dllce), (_, exece) = subsystem(dll), subsystem(exe)
+    if kind != CE_GUI or dllce > exece:
+        sys.exit("mkcab: %s is built for CE %d.%d (subsystem %d), %s for CE %d.%d"
+                 % ((dllpath,) + dllce + (kind, exepath) + exece))
+
+
 def build(args):
     makecab(args.exe, args.setup_dll, args.version, args.output, args.probe_registry)
 
@@ -332,8 +344,7 @@ def makecab(exepath, dllpath, want, out=None, probe=False):
     if dllpath:
         with open(dllpath, "rb") as f:
             dll = f.read()
-        if machineof(dll, dllpath) != machineof(exe, exepath):
-            sys.exit("mkcab: %s is for another CPU than %s" % (dllpath, exepath))
+        checkdll(dll, dllpath, exe, exepath)
         entries.append((cabname(APP, 999), dll))
     cab = cabinet(entries + [(cabname(APP, 1), exe)], when)
     with open(out, "wb") as f:
@@ -382,8 +393,7 @@ def release(args):
             sys.exit("mkcab: no pwsetup.dll in %s: build pwsetup, then collect again"
                      % folder)
         with open(dllpath, "rb") as f:
-            if machineof(f.read(), dllpath) != machineof(exe, exepath):
-                sys.exit("mkcab: %s is for another CPU than %s" % (dllpath, exepath))
+            checkdll(f.read(), dllpath, exe, exepath)
         stem = os.path.join(top, "%s-%s-%s" % (APP, args.version, cpuname))
         for out in (stem + ".cab", stem + ".zip"):
             if os.path.exists(out):
