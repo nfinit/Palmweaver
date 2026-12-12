@@ -192,7 +192,7 @@ static const PwSetting g_settings[] = {
     { L"UseTabs",       PW_SET_BOOL, 1, 0, 1, &A.useTabs,    NULL, 0, NULL },
     { L"TabSize",       PW_SET_INT,  4, 1, 8, &A.tabSize,    NULL, 0, NULL },
     { L"ColumnLimit",   PW_SET_INT, 80, 20, 200, &A.colLimit, NULL, 0, NULL },
-    { L"NewlineMode",   PW_SET_INT,  OPT_NL_AUTO, OPT_NL_AUTO, OPT_NL_LF, &A.newlineMode, NULL, 0, NULL },
+    { L"NewlineMode",   PW_SET_INT,  OPT_NL_AUTO, OPT_NL_AUTO, OPT_NL_CR, &A.newlineMode, NULL, 0, NULL },
     { L"LastDir",       PW_SET_STR,  0, 0, 0, NULL, A.lastDir, MAX_PATH, NULL },
     { L"QuickNoteCard", PW_SET_STR,  0, 0, 0, NULL, A.qnCard, QNOTE_ID_CAP, NULL },
     { L"QuickNotePath", PW_SET_STR,  0, 0, 0, NULL, A.qnPath, MAX_PATH, QNOTE_DEFAULT_PATH },
@@ -866,13 +866,14 @@ static int ForcedNewline(void)
 {
     if (A.newlineMode == OPT_NL_CRLF) return PW_NL_CRLF;
     if (A.newlineMode == OPT_NL_LF) return PW_NL_LF;
+    if (A.newlineMode == OPT_NL_CR) return PW_NL_CR;
     return 0;
 }
 
-/* ...and what a new document gets: CRLF unless LF is forced. */
+/* ...and what a new document gets: CRLF unless another style is forced. */
 static int NewFileNewline(void)
 {
-    return A.newlineMode == OPT_NL_LF ? PW_NL_LF : PW_NL_CRLF;
+    return ForcedNewline() ? ForcedNewline() : PW_NL_CRLF;
 }
 
 /*
@@ -1970,6 +1971,7 @@ static HMENU BuildMenu(void)
     AppendMenuW(tools, MF_STRING, IDM_EDIT_REFLOW, L"&Reflow Paragraph\tCtrl+J");
     AppendMenuW(endings, MF_STRING, IDM_FILE_NL_CRLF, L"&CRLF (Windows)");
     AppendMenuW(endings, MF_STRING, IDM_FILE_NL_LF, L"&LF (Unix)");
+    AppendMenuW(endings, MF_STRING, IDM_FILE_NL_CR, L"C&R (Classic Mac)");
     AppendMenuW(tools, MF_POPUP, (UINT)endings, L"&Line Endings");
     AppendMenuW(tools, MF_SEPARATOR, 0, NULL);
     AppendMenuW(tools, MF_STRING, IDM_TOOLS_QNMERGE, L"&Manage Quick Notes...");
@@ -2016,6 +2018,7 @@ static void MenuState(void)
     EnableMenuItem(m, IDM_VIEW_THEMEDSEL, MF_BYCOMMAND | (A.theme > 0 ? MF_ENABLED : MF_GRAYED));
     CheckMenuItem(m, IDM_FILE_NL_CRLF, MF_BYCOMMAND | (A.newline == PW_NL_CRLF ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_FILE_NL_LF, MF_BYCOMMAND | (A.newline == PW_NL_LF ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_FILE_NL_CR, MF_BYCOMMAND | (A.newline == PW_NL_CR ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_WORDWRAP, MF_BYCOMMAND | (A.wrap ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_LINENUMS, MF_BYCOMMAND | (A.lineNums ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_INVERSE, MF_BYCOMMAND | (A.inverse ? MF_CHECKED : MF_UNCHECKED));
@@ -2732,6 +2735,7 @@ static void Command(int id)
     case IDM_TOOLS_QNMERGE: DoManageNotes(); break;
     case IDM_FILE_NL_CRLF: SetNewline(PW_NL_CRLF); break;
     case IDM_FILE_NL_LF:   SetNewline(PW_NL_LF); break;
+    case IDM_FILE_NL_CR:   SetNewline(PW_NL_CR); break;
     case IDM_FILE_EXIT:   SendMessageW(A.main, WM_CLOSE, 0, 0); return;
 
     case IDM_EDIT_UNDO:

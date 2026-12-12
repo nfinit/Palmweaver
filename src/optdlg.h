@@ -57,13 +57,14 @@ typedef struct PwOptions {
 #define OPT_QN_DEVICE  (-1)   /* device memory */
 #define OPT_QN_MISSING (-2)   /* keep the chosen card, though it isn't in */
 
-/* Line endings (0.3's NewlineMode values). Auto: each file keeps its own,
- * new files get CRLF. CRLF or LF: files are converted to it as they open
- * (saved that way), and new files use it. Tools > Line Endings changes
- * one document either way. */
+/* Line endings (0.3's NewlineMode values; CR since 0.4.0.115, for classic
+ * Mac OS). Auto: each file keeps its own, new files get CRLF. CRLF, LF or
+ * CR: files are converted to it as they open (saved that way), and new
+ * files use it. Tools > Line Endings changes one document either way. */
 #define OPT_NL_AUTO 0
 #define OPT_NL_CRLF 1
 #define OPT_NL_LF   2
+#define OPT_NL_CR   3
 
 #define OPT_CANCEL 0   /* nothing changed */
 #define OPT_OK     1   /* *o holds the new values (maybe the same ones) */

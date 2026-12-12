@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.0.114"
+#define PALMWEAVER_VERSION      L"0.4.0.115"
 
 /*
  * Debug menu (timing readout, volumes, window geometry): development
@@ -59,6 +59,7 @@
 #define IDM_FILE_RECENT         211   /* 211-215: File > Recent Files entries */
 #define IDM_FILE_NL_CRLF        221   /* Tools > Line Endings (IDs kept from File) */
 #define IDM_FILE_NL_LF          222
+#define IDM_FILE_NL_CR          223   /* classic Mac OS (0.4.0.115) */
 
 #define IDM_EDIT_UNDO           301
 #define IDM_EDIT_CUT            302
@@ -133,10 +134,11 @@
 #define IDC_OPT_SPACES          1131
 #define IDC_OPT_TABSIZE         1132
 #define IDC_OPT_COLUMNS         1133
-#define IDC_OPT_NLAUTO          1134   /* Line endings: Auto / CRLF / LF */
+#define IDC_OPT_NLAUTO          1134   /* Line endings: Auto / CRLF / LF / CR */
 #define IDC_OPT_NLCRLF          1135
 #define IDC_OPT_NLLF            1136
 #define IDC_OPT_AUTOWRAP        1137   /* Auto-wrap while typing (at the reflow width) */
+#define IDC_OPT_NLCR            1138   /* (0.4.0.115) */
 #define IDC_OPT_EDLABEL1        1140   /* labels */
 #define IDC_OPT_EDLABEL2        1141
 #define IDC_OPT_EDLABEL3        1142

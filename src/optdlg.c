@@ -365,7 +365,8 @@ static int Accept(HWND dlg)
     O.o->fullPaths = Checked(dlg, IDC_OPT_FULLPATHS);
     O.o->fixedOnly = Checked(dlg, IDC_OPT_FIXEDONLY);
     O.o->newlineMode = Checked(dlg, IDC_OPT_NLCRLF) ? OPT_NL_CRLF :
-                       Checked(dlg, IDC_OPT_NLLF) ? OPT_NL_LF : OPT_NL_AUTO;
+                       Checked(dlg, IDC_OPT_NLLF) ? OPT_NL_LF :
+                       Checked(dlg, IDC_OPT_NLCR) ? OPT_NL_CR : OPT_NL_AUTO;
     ChosenFace(dlg, O.o->fontFace);
     i = (int)SendMessageW(GetDlgItem(dlg, IDC_OPT_FONTSIZE), CB_GETCURSEL, 0, 0);
     if (i >= 0 && i < O.o->nSizes) O.o->fontSize = O.o->sizes[i];
@@ -404,7 +405,8 @@ static BOOL CALLBACK OptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         SendMessageW(GetDlgItem(dlg, IDC_OPT_FULLPATHS), BM_SETCHECK,
                      O.o->fullPaths ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(GetDlgItem(dlg, O.o->newlineMode == OPT_NL_CRLF ? IDC_OPT_NLCRLF :
-                                     O.o->newlineMode == OPT_NL_LF ? IDC_OPT_NLLF : IDC_OPT_NLAUTO),
+                                     O.o->newlineMode == OPT_NL_LF ? IDC_OPT_NLLF :
+                                     O.o->newlineMode == OPT_NL_CR ? IDC_OPT_NLCR : IDC_OPT_NLAUTO),
                      BM_SETCHECK, BST_CHECKED, 0);
         FillFonts(dlg);
         Opt_QnFill(dlg, &O.o->qn);
