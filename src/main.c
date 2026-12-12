@@ -474,10 +474,21 @@ static const wchar_t *FileName(void)
     return name;
 }
 
+/* Changes worth keeping: what the title's "*" shows and what closing asks
+ * about, so the two always agree. Untitled and nothing but blank space has
+ * nothing to keep (owner), however it got that way (Enter, Backspace). A
+ * named file emptied still counts: that is a real change to it. The blank
+ * scan stops at the first other character. */
+static int Unsaved(void)
+{
+    if (!Hist_IsDirty(&A.hist)) return 0;
+    return A.path[0] || !Edit_IsBlank(&A.doc);
+}
+
 static void UpdateTitle(void)
 {
     wchar_t title[MAX_PATH + 32];
-    int dirty = Hist_IsDirty(&A.hist);
+    int dirty = Unsaved();
 
     /* Only when it changes: each SetWindowText redraws the taskbar
      * button (2089, device). */
@@ -832,10 +843,7 @@ static int PromptSave(void)
     wchar_t q[MAX_PATH + 48];
     int r;
 
-    if (!Hist_IsDirty(&A.hist)) return 1;
-    /* Untitled and nothing but blank space: nothing to keep (owner). A
-     * named file emptied still asks: that is a real change to it. */
-    if (!A.path[0] && Edit_IsBlank(&A.doc)) return 1;
+    if (!Unsaved()) return 1;
     Pw_StrCopy(q, MAX_PATH + 48, L"Save changes to ");
     Pw_StrAppend(q, MAX_PATH + 48, A.fullPaths && A.path[0] ? A.path : FileName());
     Pw_StrAppend(q, MAX_PATH + 48, L"?");
