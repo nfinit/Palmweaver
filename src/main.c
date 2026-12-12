@@ -706,6 +706,13 @@ static const wchar_t *NewlineName(int nl)
     return L"?";
 }
 
+/* Col counts tabs to their stops, so it matches the reflow indicator and
+ * auto-wrap (owner, 0.4.0.114). That reads the line up to the caret on
+ * every move; past this many characters (a file with no line breaks is
+ * one line) Col counts characters instead. 4096 is a long paragraph,
+ * read in about 2 ms on a 40 MHz SH3 (estimate). */
+#define COL_READ_MAX 4096
+
 static void UpdateStatus(void)
 {
     wchar_t buf[64];
@@ -717,7 +724,7 @@ static void UpdateStatus(void)
     } else {
         View_GetSel(&s, &e);
         line = Doc_LineFromPos(&A.doc, e);
-        col = e - Doc_LineStart(&A.doc, line);
+        col = Edit_Column(&A.doc, e, A.tabSize, COL_READ_MAX);
         wsprintfW(buf, L"Ln %d, Col %d", line + 1, col + 1);
         SetPart(0, buf);
     }
@@ -1692,6 +1699,7 @@ static void DoOptions(void)
         A.tabSize = o.tabSize;
         SaveSetting(&A.tabSize);
         if (!View_SetTabWidth(A.tabSize)) NoMemory(L"change the tab width");
+        UpdateStatus();   /* Col counts tabs to the new stops */
     }
     if (o.colLimit != A.colLimit) {
         A.colLimit = o.colLimit;

@@ -26,6 +26,23 @@ int Edit_TabSpaces(const PwDoc *d, int pos, int tabSize)
     return tabSize - col % tabSize;
 }
 
+int Edit_Column(const PwDoc *d, int pos, int tabSize, int limit)
+{
+    int p, ls, col = 0;
+
+    if (pos < 0) pos = 0;
+    if (pos > Doc_Length(d)) pos = Doc_Length(d);
+    if (tabSize < 1) tabSize = 1;
+    if (tabSize > 8) tabSize = 8;
+    ls = Doc_LineStart(d, Doc_LineFromPos(d, pos));
+    if (pos - ls > limit) return pos - ls;   /* too far to read: characters */
+    for (p = ls; p < pos; p++) {
+        if (PW_DOC_AT(d, p) == L'\t') col += tabSize - col % tabSize;
+        else col++;
+    }
+    return col;
+}
+
 static int IsBlankChar(wchar_t c)
 {
     return c == L' ' || c == L'\t';

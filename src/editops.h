@@ -21,6 +21,15 @@ void Edit_LineRange(const PwDoc *d, int pos, int *start, int *end);
  * next stop. tabSize 1-8 (clamped). */
 int  Edit_TabSpaces(const PwDoc *d, int pos, int tabSize);
 
+/* The status bar's Col: pos's column from the start of its line (0-based),
+ * each tab reaching the next stop of tabSize (1-8, clamped), as the edit
+ * control draws them. Reads the line up to pos, but no more than limit
+ * characters: further out (a file with no line breaks is one line, up to
+ * 2 MB) it returns the character count instead. pos is clamped to the
+ * document. (A CR-only file is not one line: loading makes each CR a
+ * line break.) */
+int  Edit_Column(const PwDoc *d, int pos, int tabSize, int limit);
+
 /*
  * Auto-wrap (Vim's textwidth): a non-blank was just typed before caret.
  * If the caret's column is now past width, the blank run to replace with

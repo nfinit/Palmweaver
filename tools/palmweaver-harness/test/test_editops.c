@@ -63,6 +63,31 @@ void suite_editops_basic(void)
     CHECK_EQ_INT(Edit_TabSpaces(&d, 8, 0), 1);   /* clamped to 1 */
     CHECK_EQ_INT(Edit_TabSpaces(&d, 8, 99), 5);  /* clamped to 8 */
 
+    /* Column: tabs reach their stop, as the edit control draws them. */
+    CHECK_EQ_INT(Edit_Column(&d, 0, 4, 100), 0);
+    CHECK_EQ_INT(Edit_Column(&d, 2, 4, 100), 2);   /* "ab|\tc" */
+    CHECK_EQ_INT(Edit_Column(&d, 3, 4, 100), 4);   /* after the tab: its stop */
+    CHECK_EQ_INT(Edit_Column(&d, 4, 4, 100), 5);   /* "ab\tc|" */
+    CHECK_EQ_INT(Edit_Column(&d, 3, 8, 100), 8);
+    CHECK_EQ_INT(Edit_Column(&d, 3, 1, 100), 3);   /* width 1: as characters */
+    CHECK_EQ_INT(Edit_Column(&d, 3, 0, 100), 3);   /* clamped to 1 */
+    CHECK_EQ_INT(Edit_Column(&d, 3, 99, 100), 8);  /* clamped to 8 */
+    CHECK_EQ_INT(Edit_Column(&d, 5, 4, 100), 0);   /* start of line 2 */
+    CHECK_EQ_INT(Edit_Column(&d, 8, 4, 100), 3);   /* "xyz|": no tab before */
+    /* Further than limit from the line start: characters, unread. */
+    CHECK_EQ_INT(Edit_Column(&d, 4, 4, 4), 5);     /* exactly limit: counted */
+    CHECK_EQ_INT(Edit_Column(&d, 4, 4, 3), 4);     /* past it: 4 characters */
+    CHECK_EQ_INT(Edit_Column(&d, 4, 4, 0), 4);
+    Doc_Free(&d);
+    DocFromString(&d, L"\t\tx\ta");                /* stops 4, 8; x; tab to 12 */
+    CHECK_EQ_INT(Edit_Column(&d, 2, 4, 100), 8);
+    CHECK_EQ_INT(Edit_Column(&d, 4, 4, 100), 12);
+    CHECK_EQ_INT(Edit_Column(&d, 5, 4, 100), 13);
+    CHECK_EQ_INT(Edit_Column(&d, 99, 4, 100), 13); /* past the end: the end */
+    CHECK_EQ_INT(Edit_Column(&d, -1, 4, 100), 0);
+    Doc_Free(&d);
+    DocFromString(&d, L"ab\tc\nxyz");              /* back for the rule cases */
+
     /* Rule: a break first unless at a line start, one always after. */
     CHECK_EQ_INT(Edit_Rule(&d, 0, 3, t, 64), 4);
     CHECK_EQ_WSTR(t, L"---\n");
