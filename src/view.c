@@ -1853,9 +1853,9 @@ COLORREF View_RuleColor(void)
     return V.colNum;
 }
 
-void View_SetColors(COLORREF text, COLORREF back)
+void View_SetColors(COLORREF text, COLORREF back, int plain)
 {
-    COLORREF num = Blend(text, back);
+    COLORREF num = plain ? text : Blend(text, back);
     HDC dc = GetDC(NULL);
     HBRUSH bg;
     HBRUSH nb;
@@ -1863,7 +1863,7 @@ void View_SetColors(COLORREF text, COLORREF back)
     /* A blend is rarely in an 8-bit palette: use the nearest that is, so
      * the separator is a solid line; but not if that is the text or the
      * background colour itself (the numbers would vanish or shout). */
-    if (dc) {
+    if (dc && !plain) {
         COLORREF n = GetNearestColor(dc, num);
         if (n != CLR_INVALID && n != text && n != back) num = n;
         ReleaseDC(NULL, dc);

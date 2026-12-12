@@ -98,8 +98,10 @@ void View_SetTiming(int on);
 
 /* Editor colours: text and background. The gutter's numbers and separator
  * are drawn halfway between the two (the nearest solid colour the screen
- * has, so 8-bit screens don't dither it). Until called, system colours. */
-void View_SetColors(COLORREF text, COLORREF back);
+ * has, so 8-bit screens don't dither it), or, if plain, in the text colour:
+ * on a grayscale screen the middle grey all but vanishes against black
+ * (360LX, Inverse Colors). Until called, system colours. */
+void View_SetColors(COLORREF text, COLORREF back, int plain);
 
 /* The gutter separator's colour (halfway between text and background,
  * a solid one on 8-bit screens): for rules drawn next to the view. */

@@ -1474,7 +1474,7 @@ static COLORREF Solid(HDC dc, COLORREF c)
 
 /*
  * The editor's colours: the theme's pair (Default: the system's window
- * colours), swapped by Inverse Colors. Monochrome screens have no themes.
+ * colours), swapped by Inverse Colors. Grayscale screens have no themes.
  * The selection follows (SelUpdate).
  */
 static void ApplyColors(void)
@@ -1498,10 +1498,15 @@ static void ApplyColors(void)
     dc = GetDC(NULL);
     A.colText = Solid(dc, text);
     A.colBack = Solid(dc, back);
-    A.colGuide = Solid(dc, g_themes[theme >= 0 && theme < THEME_COUNT ? theme : 0][THEME_GUIDE]);
+    /* Grayscale screens: the indicator and the gutter in the text colour
+     * (black, or white with Inverse Colors). Red and the halfway grey come
+     * out dark grey, unreadable on black (owner, 360LX). */
+    A.colGuide = A.colorScreen
+               ? Solid(dc, g_themes[theme >= 0 && theme < THEME_COUNT ? theme : 0][THEME_GUIDE])
+               : A.colText;
     if (dc) ReleaseDC(NULL, dc);
     A.colorsSet = 1;
-    View_SetColors(A.colText, A.colBack);
+    View_SetColors(A.colText, A.colBack, !A.colorScreen);
     ApplyGuide();
     SelUpdate(GetFocus());
     InvalidateLine();
