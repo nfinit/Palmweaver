@@ -133,10 +133,9 @@ static struct {
     unsigned long recentHash; /* the list the popup shows (RecentHash) */
     int recentShown;          /* 0 until the popup has been filled */
     int fullscreen;           /* View > Full Screen: never saved (owner) */
-    int fsStatus;             /* full screen: the status line (or bar) is up (Alt+B) */
-    int fsHint;               /* status bar up just for the entry hint (no line) */
-    int textStatus;           /* Options: full screen shows a status line in the
-                               * editor's font, not the status bar (FullScreenStatus) */
+    int fsHint;               /* full screen: status up just for the entry hint */
+    int textStatus;           /* Options: full screen shows the status as a line in
+                               * the editor's font, not the bar (FullScreenStatus) */
     int lineReverse;          /* Options: that line in reverse video (FullScreenStatusReverse) */
     int fullPaths;            /* Options: Recent Files and the save prompt show full paths */
     RECT lineRect;            /* the status line's strip; empty when not shown */
@@ -166,7 +165,7 @@ static const PwSetting g_settings[] = {
     { L"WordWrap",      PW_SET_BOOL, 1, 0, 1, &A.wrap,       NULL, 0, NULL },
     /* Off out of the box, as Notepad (owner, 2026-12-09, 0.4.0.102; the
      * full-screen text status line too, 0.4.0.103) */
-    { L"ShowStatusBar", PW_SET_BOOL, 0, 0, 1, &A.showStatus, NULL, 0, NULL },
+    { L"ShowStatusBar", PW_SET_BOOL, 0, 0, 1, &A.showStatus, NULL, 0, NULL },   /* full screen too: 0.4.0.112 */
     { L"ShowLineNums",  PW_SET_BOOL, 0, 0, 1, &A.lineNums,   NULL, 0, NULL },
     { L"ShowScrollbars", PW_SET_BOOL, 1, 0, 1, &A.scrollbars, NULL, 0, NULL },
     { L"FontFace",      PW_SET_STR,  0, 0, 0, NULL, A.fontFace, LF_FACESIZE, FONT_DEFAULT_FACE },
@@ -184,7 +183,7 @@ static const PwSetting g_settings[] = {
     { L"SelHighlight",  PW_SET_INT,  0, 0, COLOR_MAX, &A.selOrig[0], NULL, 0, NULL },
     { L"SelHighlightText", PW_SET_INT, 0, 0, COLOR_MAX, &A.selOrig[1], NULL, 0, NULL },
     { L"HideTaskbar",   PW_SET_BOOL, 1, 0, 1, &A.hideTaskbar, NULL, 0, NULL },
-    { L"FullScreenStatus", PW_SET_BOOL, 0, 0, 1, &A.textStatus, NULL, 0, NULL },   /* off: 0.4.0.103 */
+    { L"FullScreenStatus", PW_SET_BOOL, 1, 0, 1, &A.textStatus, NULL, 0, NULL },   /* only the form since 0.4.0.112 */
     { L"FullScreenStatusReverse", PW_SET_BOOL, 0, 0, 1, &A.lineReverse, NULL, 0, NULL },
     { L"FullPaths", PW_SET_BOOL, 0, 0, 1, &A.fullPaths, NULL, 0, NULL },
     /* Not a preference: set while the taskbar is hidden, so a start after
@@ -501,16 +500,17 @@ static void TitleChanged(void)
 /* ---- the full-screen status line ------------------------------------ */
 
 /*
- * In full screen, with Options' "Text status line" on (FullScreenStatus),
- * the status bar's three texts show as one row in the editor's font and
+ * In full screen, with Options' "Text status line" on (FullScreenStatus,
+ * the default), the status shows as one row in the editor's font and
  * colours at the bottom of the window, under a rule in the gutter
  * separator's colour: message or Ln/Col on the left, counts and encoding
- * on the right. Alt+B hides and shows it, as the bar. The main window
+ * on the right; with it off, as the status bar. Whether the status shows
+ * at all is View > Status Bar (Alt+B), one setting in both modes. The main window
  * paints it (WM_PAINT); the view stops above it (Layout).
  */
 static int LineShown(void)
 {
-    return A.fullscreen && A.textStatus && (A.fsStatus || A.fsHint);
+    return A.fullscreen && A.textStatus && (A.showStatus || A.fsHint);
 }
 
 static void InvalidateLine(void)
@@ -750,7 +750,7 @@ static void ClearMsg(void)
     A.msg[0] = 0;
     if (A.main) KillTimer(A.main, MSG_TIMER_ID);
     UpdateStatus();
-    if (A.fsHint) {   /* the full-screen hint is gone: so is its status bar */
+    if (A.fsHint) {   /* the full-screen hint is gone: so is its line or bar */
         A.fsHint = 0;
         /* Posted: this can run inside the view's text-changed hook, which
          * is no time to resize the control. */
@@ -2010,9 +2010,9 @@ static void MenuState(void)
     CheckMenuItem(m, IDM_VIEW_THEMEDSEL, MF_BYCOMMAND | (A.themedSel ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_SCROLLBARS, MF_BYCOMMAND | (A.scrollbars ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_VIEW_FULLSCREEN, MF_BYCOMMAND | (A.fullscreen ? MF_CHECKED : MF_UNCHECKED));
-    /* in full screen the command switches the line there (IDM_VIEW_STATUSBAR) */
+    /* one setting in both modes; the entry hint shows as on */
     CheckMenuItem(m, IDM_VIEW_STATUSBAR, MF_BYCOMMAND |
-                  ((A.fullscreen ? (A.fsStatus || A.fsHint) : A.showStatus) ? MF_CHECKED : MF_UNCHECKED));
+                  ((A.showStatus || (A.fullscreen && A.fsHint)) ? MF_CHECKED : MF_UNCHECKED));
 #if PW_DEBUG_TOOLS
     CheckMenuItem(m, IDM_DEBUG_TIMING, MF_BYCOMMAND | (A.timing ? MF_CHECKED : MF_UNCHECKED));
 #endif
@@ -2033,7 +2033,7 @@ static void Layout(void)
     int top = 0, sbh = 0, parts[3], i;
     int bar = !A.fullscreen || A.fsMenu;
     int line = LineShown();
-    int status = A.fullscreen ? (!line && (A.fsStatus || A.fsHint)) : A.showStatus;
+    int status = A.fullscreen ? (!line && (A.showStatus || A.fsHint)) : A.showStatus;
     int lineH = 0;
 
     if (!A.main) return;
@@ -2175,10 +2175,10 @@ static void DoFontSize(int dir)
 /* ---- full screen ------------------------------------------------------ */
 
 /*
- * Full screen hides the command bar and the status bar. In its place, the
- * status line (FullScreenStatus, on by default: a row of the editor's
- * font, PaintLine), or with that off nothing; Alt+B shows or hides
- * whichever it is. With HideTaskbar (on by default) the taskbar goes
+ * Full screen hides the command bar. The status, if View > Status Bar is
+ * on (one setting in both modes), shows as the status line
+ * (FullScreenStatus, on by default: a row of the editor's font,
+ * PaintLine) or, with that off, the status bar. With HideTaskbar (on by default) the taskbar goes
  * too, and the window takes the whole screen: there is no other way to
  * cover it (HWND_TOPMOST isn't enough, V03_LESSONS; 0.3 also made the
  * window topmost, which kept it above other apps; 0.4 doesn't).
@@ -2460,7 +2460,6 @@ static void SetFullScreen(int on)
     on = on ? 1 : 0;
     if (on == A.fullscreen || !A.main) return;
     A.fullscreen = on;
-    A.fsStatus = on && A.textStatus;   /* the line is up by default; the bar isn't */
     A.fsMenu = 0;
     if (on) {
         GetWindowRect(A.main, &A.normalRect);
@@ -2470,9 +2469,9 @@ static void SetFullScreen(int on)
             SetWindowPos(A.main, NULL, 0, 0, GetSystemMetrics(SM_CXSCREEN),
                          GetSystemMetrics(SM_CYSCREEN), SWP_NOZORDER);
         }
-        /* The menu is gone: say how to come back, on the status line, or
-         * in a status bar that goes again with the message (ClearMsg). */
-        A.fsHint = !A.textStatus;
+        /* The menu is gone: say how to come back. With the status hidden,
+         * it comes up for the message and goes with it (ClearMsg). */
+        A.fsHint = !A.showStatus;
         Layout();
         SetMsg(L"Full screen (Esc or Alt+Enter to exit)");
     } else {
@@ -2682,8 +2681,8 @@ static void ShowGeometry(void)
         AddRect(text, VOL_TEXT_CHARS, Shown(A.status) ? L"Status bar" : L"Status bar (hidden)", &r);
     }
     AddRect(text, VOL_TEXT_CHARS, L"Line (client)", &A.lineRect);
-    wsprintfW(t, L"\nfull %d, sized %d, taskbar hidden %d, line option %d, up %d, hint %d, shown %d",
-              A.fullscreen, A.fsSized, A.taskbarHidden, A.textStatus, A.fsStatus, A.fsHint, LineShown());
+    wsprintfW(t, L"\nfull %d, sized %d, taskbar hidden %d, line option %d, status %d, hint %d, line shown %d",
+              A.fullscreen, A.fsSized, A.taskbarHidden, A.textStatus, A.showStatus, A.fsHint, LineShown());
     Pw_StrAppend(text, VOL_TEXT_CHARS, t);
     MessageBoxW(A.main, text, L"Window Geometry", MB_OK | MB_ICONINFORMATION);
 }
@@ -2779,13 +2778,10 @@ static void Command(int id)
         SaveSetting(&A.themedSel);
         break;
     case IDM_VIEW_STATUSBAR:
-        if (A.fullscreen) {   /* the line (or bar) for now; the saved choice is kept */
-            A.fsStatus = !(A.fsStatus || A.fsHint);
-            A.fsHint = 0;
-            Layout();
-            break;
-        }
-        A.showStatus = !A.showStatus;
+        /* One setting in both modes (0.4.0.112). Up only for the entry
+         * hint counts as shown: Alt+B then hides it. */
+        A.showStatus = !(A.showStatus || (A.fullscreen && A.fsHint));
+        A.fsHint = 0;
         Layout();
         SaveSetting(&A.showStatus);
         break;
