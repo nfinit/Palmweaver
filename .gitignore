@@ -1,27 +1,21 @@
 # macOS dotfiles
 ._*
 .DS_Store
-# Agent steering
-AGENTS.md
+# Local workspace
+workspace/
+# Agent artifacts (aside from AGENTS.md)
 GEMINI.md
 CLAUDE.md
-AGENTS/
 .kiro/
 .gemini/
 .claude/
-# VC++ 6 / CE Toolkit build output (on the NT4 VM; never commit)
+# VC++ 6 / CE Toolkit build output
 /obj/
 *.plg
 *.ncb
 *.opt
 *.aps
-# Local only (decided 2026-12-06): VC6 output (bin/<config>/) and release
-# builds (bin/release/<version>/), the 0.3 source for reference (git
-# keeps it at tag 0.3-final) and test documents (the harness skips them
-# if missing).
+# Binaries, testing files and reference archives
 bin/
-archive/
 examples/
-# cabprobe build output (VC6 on the NT4 VM)
-/tools/cabprobe/WCE*/
-/tools/cabprobe/WMIPS*/
+archive/
