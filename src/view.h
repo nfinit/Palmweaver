@@ -100,7 +100,9 @@ void View_SetTiming(int on);
  * are drawn halfway between the two (the nearest solid colour the screen
  * has, so 8-bit screens don't dither it), or, if plain, in the text colour:
  * on a grayscale screen the middle grey all but vanishes against black
- * (360LX, Inverse Colors). Until called, system colours. */
+ * (360LX, Inverse Colors). Plain also draws the column indicator dotted
+ * (every 2nd pixel row), to halve its ghosting on passive-matrix screens.
+ * Until called, system colours. */
 void View_SetColors(COLORREF text, COLORREF back, int plain);
 
 /* The gutter separator's colour (halfway between text and background,

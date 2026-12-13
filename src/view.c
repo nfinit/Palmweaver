@@ -34,6 +34,7 @@
 #define EDIT_MARGIN        2   /* px: the control's left margin (EM_SETMARGINS) */
 #define GUIDE_W            2   /* px: the column indicator's width (owner: 2-3) */
 #define GUIDE_PAT_H        8   /* px: its pattern's height (8: the old minimum for brushes) */
+#define GUIDE_DOT_EVERY    2   /* grayscale: a dot on every 2nd row of pixels (V.dotted) */
 #define VIEW_GUIDE_MSG     (WM_USER + 0x50)   /* posted to the control: paint the indicator's rows */
 #define GUIDE_ROW_MAX      0x7FFFFFFF         /* "to the last row" */
 #define GUIDE_COL_MAX      200                /* columns measured (ColumnLimit's max) */
@@ -140,6 +141,13 @@ static struct {
     HBRUSH guideBrush;   /* the background with the stripe in it, or NULL */
     HBITMAP guideBmp;    /* its pattern (kept while the brush lives) */
     HBRUSH guideSolid;   /* the stripe's colour, for the rows (PaintGuide) */
+    HBITMAP guideDotBmp; /* its pattern when dotted (kept while the brush lives) */
+    int dotted;       /* grayscale (View_SetColors' plain): the indicator is dotted.
+                       * A solid line ghosts the panel's whole height on a
+                       * passive-matrix screen (360LX, 2026-12-12); dots give the
+                       * column half the signal. Every brush aligns to the
+                       * control's client origin, so the dots line up across
+                       * the three ways the stripe is drawn. */
     int guidePending; /* VIEW_GUIDE_MSG is posted: rows to paint gather below */
     int guideWaits;   /* passes put off for queued keys (GuideDue) */
     int guideAll;     /* ...all visible rows */
@@ -1086,9 +1094,10 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         RECT rc, gr;
         DWORD te = GetTickCount();
         if (GetClipBox((HDC)wp, &rc) == ERROR) GetClientRect(hwnd, &rc);
-        /* Two solid fills, not the stripe's pattern brush: tiling a
-         * screen-wide pattern may be what made Backspace slow with the
-         * indicator on (620LX, 0.4.0.52: typing draws, deleting erases). */
+        /* Two fills, not the stripe's screen-wide pattern brush: tiling
+         * that may be what made Backspace slow with the indicator on
+         * (620LX, 0.4.0.52: typing draws, deleting erases). The stripe's
+         * own brush is solid, or an 8 px pattern when dotted. */
         FillRect((HDC)wp, &rc, V.bgBrush);
         if (V.guideX >= 0 && V.guideSolid) {
             gr = rc;
@@ -1352,6 +1361,7 @@ int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
     V.guideBrush = NULL;   /* guideCol stays: View_SetColumnGuide may come first */
     V.guideBmp = NULL;
     V.guideSolid = NULL;
+    V.guideDotBmp = NULL;
     V.guideX = -1;
 
     /* The gutter. Without it the app still works, with no line numbers. */
@@ -1467,9 +1477,11 @@ static void DropGuide(void)
     if (V.guideBrush) DeleteObject(V.guideBrush);
     if (V.guideBmp) DeleteObject(V.guideBmp);
     if (V.guideSolid) DeleteObject(V.guideSolid);
+    if (V.guideDotBmp) DeleteObject(V.guideDotBmp);   /* after its brush */
     V.guideBrush = NULL;
     V.guideBmp = NULL;
     V.guideSolid = NULL;
+    V.guideDotBmp = NULL;
     V.guideX = -1;
     V.guidePending = V.guideWaits = 0;   /* a posted paint may die with the old control */
 }
@@ -1775,15 +1787,33 @@ static int GuideX(void)
     return x;
 }
 
+/* Paints the stripe's columns [left, right) of a GUIDE_PAT_H-high pattern:
+ * every row, or every GUIDE_DOT_EVERY-th one when dotted. */
+static void StripePattern(HDC mem, int left, int right, HBRUSH stripe)
+{
+    RECT r;
+    int y;
+
+    r.left = left;
+    r.right = right;
+    for (y = 0; y < GUIDE_PAT_H; y += V.dotted ? GUIDE_DOT_EVERY : GUIDE_PAT_H) {
+        r.top = y;
+        r.bottom = V.dotted ? y + 1 : GUIDE_PAT_H;
+        FillRect(mem, &r, stripe);
+    }
+}
+
 /* The background with the stripe at x. On failure, none (the plain
  * background); V.guideX is set either way, so it isn't retried until
- * something changes. */
+ * something changes. Dotted, the rows' brush is a pattern too (8 x
+ * GUIDE_PAT_H: the dots don't depend on x); if that fails, the line is
+ * solid there. */
 static void MakeGuide(int x)
 {
     HDC dc, mem = NULL;
-    HBITMAP bmp = NULL;
+    HBITMAP bmp = NULL, dots = NULL;
     HGDIOBJ old;
-    HBRUSH back = NULL, stripe = NULL;
+    HBRUSH back = NULL, stripe = NULL, rows = NULL;
     RECT r;
     int w = GetSystemMetrics(SM_CXSCREEN) + GUIDE_W;
 
@@ -1801,19 +1831,33 @@ static void MakeGuide(int x)
         r.right = w;
         r.bottom = GUIDE_PAT_H;
         FillRect(mem, &r, back);
-        r.left = x < 0 ? 0 : x;
-        r.right = x + GUIDE_W;
-        FillRect(mem, &r, stripe);
+        StripePattern(mem, x < 0 ? 0 : x, x + GUIDE_W, stripe);
         SelectObject(mem, old);
         V.guideBrush = CreatePatternBrush(bmp);
         if (V.guideBrush) {
             V.guideBmp = bmp;   /* CE may not copy it: keep it with the brush */
             bmp = NULL;
         }
-        V.guideSolid = stripe;   /* the rows' stripe (PaintGuide) */
-        stripe = NULL;
+        if (V.dotted) dots = CreateCompatibleBitmap(dc, 8, GUIDE_PAT_H);
+        if (dots) {
+            old = SelectObject(mem, dots);
+            r.right = 8;
+            FillRect(mem, &r, back);
+            StripePattern(mem, 0, 8, stripe);
+            SelectObject(mem, old);
+            rows = CreatePatternBrush(dots);
+        }
+        if (rows) {
+            V.guideSolid = rows;   /* the rows' stripe (PaintGuide), dotted */
+            V.guideDotBmp = dots;
+            dots = NULL;
+        } else {
+            V.guideSolid = stripe;   /* the rows' stripe (PaintGuide) */
+            stripe = NULL;
+        }
     }
     if (bmp) DeleteObject(bmp);
+    if (dots) DeleteObject(dots);
     if (back) DeleteObject(back);
     if (stripe) DeleteObject(stripe);
     if (mem) DeleteDC(mem);
@@ -1883,6 +1927,7 @@ void View_SetColors(COLORREF text, COLORREF back, int plain)
     V.colText = text;
     V.colBack = back;
     V.colNum = num;
+    V.dotted = plain ? 1 : 0;
     if (V.guideCol) SyncGuide(1);   /* its background is the old one */
     if (V.hwnd) InvalidateRect(V.hwnd, NULL, TRUE);
     if (V.gutter) InvalidateRect(V.gutter, NULL, FALSE);
