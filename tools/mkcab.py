@@ -3,9 +3,16 @@
 mkcab.py - build Palmweaver's Windows CE installation cabinet (.cab), or
 decode any CE cabinet.
 
+    mkcab.py check [VERSION]
     mkcab.py release VERSION
     mkcab.py build --version V [--setup-dll DLL] [-o OUT] EXE
     mkcab.py dump CAB
+
+check, after a batch build, looks at every configuration in palmweaver.dsp
+and pwsetup.dsp: each program must be in bin/, the version in src/resource.h
+(or VERSION), for its CPU and CE version, with the debug tools in Debug
+builds only, and have its setup DLL beside it.  It names any that are
+missing or stale and exits 1.
 
 release makes every CPU's installer and zip from bin/release/VERSION/,
 which collect_release.bat fills (Palmweaver.exe and pwsetup.dll per CPU).
@@ -277,6 +284,18 @@ def subsystem(exe):
     return struct.unpack_from("<H", exe, opt + 68)[0], (major, minor)
 
 
+def versions(exe):
+    """PALMWEAVER_VERSION: the UTF-16 strings in exe that are only N.N.N or
+    N.N.N.N (one, in a Palmweaver program)."""
+    return set(m.group(1).decode("utf-16-le") for m in re.finditer(
+        rb"(?<![^\0]\0)((?:[0-9]\0)+(?:\.\0(?:[0-9]\0)+){2,3})\0\0", exe))
+
+
+def linktime(exe):
+    """When a program or DLL was linked (its PE header's time stamp)."""
+    return struct.unpack_from("<I", exe, struct.unpack_from("<I", exe, 0x3C)[0] + 8)[0]
+
+
 def inspect(exe, path):
     """A Palmweaver program's CPU name, CPU number, version and the CE
     version it was built for, (major, minor)."""
@@ -289,9 +308,7 @@ def inspect(exe, path):
     if MACHINES[machine][0] in CE20 and cever != (2, 0):
         sys.exit("mkcab: %s is built for CE %d.%d: build SH3 and MIPS for H/PC 2.0"
                  % ((path,) + cever))
-    # PALMWEAVER_VERSION: the one UTF-16 string that is only N.N.N or N.N.N.N.
-    found = set(m.group(1).decode("utf-16-le") for m in re.finditer(
-        rb"(?<![^\0]\0)((?:[0-9]\0)+(?:\.\0(?:[0-9]\0)+){2,3})\0\0", exe))
+    found = versions(exe)
     if len(found) != 1:
         sys.exit("mkcab: can't tell the version of %s: %s" % (path, sorted(found)))
     if "debug tools".encode("utf-16-le") in exe:
@@ -399,6 +416,122 @@ def release(args):
         print("%s.zip: %d bytes" % (stem, os.path.getsize(stem + ".zip")))
     if not jobs:
         sys.exit("mkcab: no CE program in %s" % top)
+
+
+# Checking a batch build.
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+# The CPU in a configuration's name, and its PE machine type.
+CFGCPUS = {"SH3": 0x1A2, "MIPS": 0x166, "SH4": 0x1A6, "ARM": 0x1C0, "PPC": 0x1F0,
+           "x86": 0x14C, "x86em": 0x14C}
+NOSDK = ("PPC", "x86")   # configured, but the owner's H/PC Pro 2.11 SDK lacks them
+DESKTOP_GUI = 2          # x86em programs are NT programs
+
+
+def configs(dsp):
+    """A VC6 project's configurations, as a list of (CPU, Release or Debug,
+    output folder), in the project's order."""
+    out, cfg = [], None
+    with open(os.path.join(ROOT, dsp), encoding="latin-1") as f:
+        for line in f:
+            m = re.match(r'!(?:ELSE)?IF\s+"\$\(CFG\)" == ".*\(WCE (\S+)\) (\w+)"', line)
+            if m:
+                cfg = m.groups()
+            m = re.match(r'# PROP Output_Dir "(.*)"', line)
+            if m and cfg:
+                out.append(cfg + (m.group(1).replace("\\", os.sep),))
+                cfg = None
+    return out
+
+
+def projectversion():
+    """PALMWEAVER_VERSION in src/resource.h."""
+    with open(os.path.join(ROOT, "src", "resource.h"), encoding="latin-1") as f:
+        m = re.search(r'#define\s+PALMWEAVER_VERSION\s+L"([0-9.]+)"', f.read())
+    if not m:
+        sys.exit("mkcab: no PALMWEAVER_VERSION in src/resource.h")
+    return m.group(1)
+
+
+def check(args):
+    """
+    After a batch build: is every configuration in palmweaver.dsp and
+    pwsetup.dsp built, and is each program the version src/resource.h says,
+    for its CPU and CE version, with the debug tools in Debug only? Prints a
+    line per configuration and exits 1 on any problem. PPC and x86 are
+    skipped when not built (no SDK for them yet).
+    """
+    want = args.version or projectversion()
+    dlls = dict(((cpu, kind), folder) for cpu, kind, folder in configs("pwsetup.dsp"))
+    problems, rows, stamps = [], [], []
+    for cpu, kind, folder in configs("palmweaver.dsp"):
+        name = "%s %s" % (cpu, kind)
+        exepath = os.path.isdir(os.path.join(ROOT, folder)) and \
+            findfile(os.path.join(ROOT, folder), APP + ".exe")
+        if not exepath:
+            if cpu in NOSDK:
+                rows.append((name, "not built (no SDK)", ""))
+            else:
+                rows.append((name, "MISSING", ""))
+                problems.append("%s: no program in %s" % (name, folder))
+            continue
+        with open(exepath, "rb") as f:
+            exe = f.read()
+        bad = []
+        machine = machineof(exe, exepath)
+        if machine != CFGCPUS.get(cpu):
+            bad.append("built for machine %#x" % machine)
+        sub, cever = subsystem(exe)
+        if cpu == "x86em":
+            target = "desktop"
+            if sub != DESKTOP_GUI:
+                bad.append("subsystem %d" % sub)
+        else:
+            target = "CE %d.%d" % cever
+            if sub != CE_GUI:
+                bad.append("not a CE program (subsystem %d)" % sub)
+            elif machine in MACHINES and MACHINES[machine][0] in CE20 and cever != (2, 0):
+                bad.append("built for CE %d.%d, not 2.0" % cever)
+        found = versions(exe)
+        version = found.pop() if len(found) == 1 else "?"
+        if version != want:
+            bad.append("version %s, not %s" % (version, want))
+        tools = "debug tools".encode("utf-16-le") in exe
+        if tools != (kind == "Debug"):
+            bad.append("debug tools in Release" if tools else "no debug tools")
+        stamp = linktime(exe)
+        stamps.append(stamp)
+        dllnote = ""
+        if (cpu, kind) in dlls:
+            dllpath = findfile(os.path.join(ROOT, dlls[(cpu, kind)]), "pwsetup.dll") \
+                if os.path.isdir(os.path.join(ROOT, dlls[(cpu, kind)])) else None
+            if not dllpath:
+                bad.append("no pwsetup.dll")
+            else:
+                with open(dllpath, "rb") as f:
+                    dll = f.read()
+                dsub, dce = subsystem(dll)
+                if machineof(dll, dllpath) != machine:
+                    bad.append("pwsetup.dll for another CPU")
+                elif dsub != CE_GUI or dce > cever:
+                    bad.append("pwsetup.dll for CE %d.%d" % dce)
+                dllnote = "pwsetup.dll linked %s" % time.strftime(
+                    "%Y-%m-%d %H:%M", time.gmtime(linktime(dll)))
+        rows.append((name, "%s, %s, linked %s" % (version, target, time.strftime(
+            "%Y-%m-%d %H:%M", time.gmtime(stamp))), dllnote))
+        problems.extend("%s: %s" % (name, b) for b in bad)
+    width = max(len(r[0]) for r in rows)
+    for name, what, dllnote in rows:
+        print("%-*s  %s%s" % (width, name, what, "; " + dllnote if dllnote else ""))
+    if stamps and max(stamps) - min(stamps) > 6 * 3600:
+        print("note: the programs were linked over %.1f hours: from more than one batch?"
+              % ((max(stamps) - min(stamps)) / 3600.0))
+    if problems:
+        print()
+        for p in problems:
+            print("mkcab: " + p)
+        sys.exit(1)
+    print("\nAll %d builds are %s." % (len(stamps), want))
 
 
 # Decoding.
@@ -547,6 +680,8 @@ def main():
     rl.add_argument("--release", default=os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "..", "bin", "release"),
         help="the release folder (default: bin/release beside tools/)")
+    c = sub.add_parser("check", help="is every configuration in bin/ built, as this version")
+    c.add_argument("version", nargs="?", help="default: PALMWEAVER_VERSION in src/resource.h")
     d = sub.add_parser("dump", help="what a CE cabinet holds")
     d.add_argument("cab")
     args = p.parse_args()
@@ -554,6 +689,8 @@ def main():
         build(args)
     elif args.cmd == "release":
         release(args)
+    elif args.cmd == "check":
+        check(args)
     elif args.cmd == "dump":
         dump(args)
     else:

@@ -6,10 +6,25 @@ and testing. In here, you will find:
 
 - `collect_release.bat`: A script to collect and organize batch-build
   artifacts for releases on a Windows development system
-- `mkcab.py`: Builds each CPU's `.cab` installer and `.zip` from the
-  collected release builds, and decodes any CE cabinet (`mkcab.py dump`)
+- `mkcab.py`: Checks a batch build (`mkcab.py check`), builds each CPU's
+  `.cab` installer and `.zip` from the collected release builds, and
+  decodes any CE cabinet (`mkcab.py dump`)
 - `palmweaver-harness`: A Linux testing harness for agents to check their
   code against before sending to a Windows/VS6 development system
+
+## Checking a batch build
+
+The builds take two Batch Build passes in Visual C++ (SH3, MIPS and the
+x86 emulator with the H/PC 2.0 platform selected, SH4 and ARM with H/PC Pro
+2.11), so it is easy to miss one. After copying `bin\` over:
+
+    python3 tools/mkcab.py check
+
+lists every configuration in `palmweaver.dsp` with its version, the CE
+version it was built for and when it was linked, and fails if any is
+missing, isn't the version in `src/resource.h`, is for the wrong CPU or
+CE, has the debug tools in a Release build (or lacks them in Debug), or has
+no matching `pwsetup.dll`. PPC and x86 are skipped when they aren't built.
 
 ## Making a release
 
