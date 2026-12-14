@@ -120,7 +120,9 @@ static struct {
     COLORREF colBack;
     COLORREF colNum;   /* gutter numbers and separator: halfway between */
     HBRUSH bgBrush;    /* colBack, for the control and the gutter (or NULL) */
-    HBRUSH numBrush;   /* colNum, for the gutter's separator (or NULL) */
+    HBRUSH numBrush;   /* colNum, for the gutter's separator (or NULL); dotted
+                        * on grayscale, as the column indicator is */
+    HBITMAP numBmp;    /* its pattern when dotted (kept while the brush lives) */
 
     HWND gutter;      /* line numbers, left of the control (NULL: none) */
     int gutterOn;     /* shown (View_SetLineNumbers) */
@@ -1358,6 +1360,7 @@ int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
     V.colBack = GetSysColor(COLOR_WINDOW);
     V.colNum = GetSysColor(COLOR_GRAYTEXT);
     V.bgBrush = V.numBrush = NULL;
+    V.numBmp = NULL;
     V.guideBrush = NULL;   /* guideCol stays: View_SetColumnGuide may come first */
     V.guideBmp = NULL;
     V.guideSolid = NULL;
@@ -1412,7 +1415,9 @@ void View_Destroy(void)
     V.gutter = NULL;
     if (V.bgBrush) DeleteObject(V.bgBrush);
     if (V.numBrush) DeleteObject(V.numBrush);
+    if (V.numBmp) DeleteObject(V.numBmp);   /* after its brush */
     V.bgBrush = V.numBrush = NULL;
+    V.numBmp = NULL;
     DropGuide();
     Pw_Free(V.buf);
     V.buf = NULL;
@@ -1787,20 +1792,55 @@ static int GuideX(void)
     return x;
 }
 
-/* Paints the stripe's columns [left, right) of a GUIDE_PAT_H-high pattern:
- * every row, or every GUIDE_DOT_EVERY-th one when dotted. */
-static void StripePattern(HDC mem, int left, int right, HBRUSH stripe)
+/* Paints columns [left, right) of a GUIDE_PAT_H-high pattern with stripe:
+ * every row, or every GUIDE_DOT_EVERY-th one when dotted. The one rule for
+ * the indicator's and the gutter separator's dots. */
+static void StripePattern(HDC mem, int left, int right, HBRUSH stripe, int dotted)
 {
     RECT r;
     int y;
 
     r.left = left;
     r.right = right;
-    for (y = 0; y < GUIDE_PAT_H; y += V.dotted ? GUIDE_DOT_EVERY : GUIDE_PAT_H) {
+    for (y = 0; y < GUIDE_PAT_H; y += dotted ? GUIDE_DOT_EVERY : GUIDE_PAT_H) {
         r.top = y;
-        r.bottom = V.dotted ? y + 1 : GUIDE_PAT_H;
+        r.bottom = dotted ? y + 1 : GUIDE_PAT_H;
         FillRect(mem, &r, stripe);
     }
+}
+
+/* A brush of fg dots on bg (8 x GUIDE_PAT_H: the same at any x), for a
+ * vertical line drawn dotted. Its bitmap goes in *keep, to be deleted
+ * after the brush (CE may not copy it). NULL if GDI can't. */
+static HBRUSH DotBrush(HDC dc, COLORREF fg, COLORREF bg, HBITMAP *keep)
+{
+    HDC mem = CreateCompatibleDC(dc);
+    HBITMAP bmp = CreateCompatibleBitmap(dc, 8, GUIDE_PAT_H);
+    HBRUSH back = CreateSolidBrush(bg), dots = CreateSolidBrush(fg), out = NULL;
+    HGDIOBJ old;
+    RECT r;
+
+    *keep = NULL;
+    if (mem && bmp && back && dots) {
+        old = SelectObject(mem, bmp);
+        r.left = 0;
+        r.top = 0;
+        r.right = 8;
+        r.bottom = GUIDE_PAT_H;
+        FillRect(mem, &r, back);
+        StripePattern(mem, 0, 8, dots, 1);
+        SelectObject(mem, old);
+        out = CreatePatternBrush(bmp);
+        if (out) {
+            *keep = bmp;
+            bmp = NULL;
+        }
+    }
+    if (bmp) DeleteObject(bmp);
+    if (back) DeleteObject(back);
+    if (dots) DeleteObject(dots);
+    if (mem) DeleteDC(mem);
+    return out;
 }
 
 /* The background with the stripe at x. On failure, none (the plain
@@ -1831,22 +1871,14 @@ static void MakeGuide(int x)
         r.right = w;
         r.bottom = GUIDE_PAT_H;
         FillRect(mem, &r, back);
-        StripePattern(mem, x < 0 ? 0 : x, x + GUIDE_W, stripe);
+        StripePattern(mem, x < 0 ? 0 : x, x + GUIDE_W, stripe, V.dotted);
         SelectObject(mem, old);
         V.guideBrush = CreatePatternBrush(bmp);
         if (V.guideBrush) {
             V.guideBmp = bmp;   /* CE may not copy it: keep it with the brush */
             bmp = NULL;
         }
-        if (V.dotted) dots = CreateCompatibleBitmap(dc, 8, GUIDE_PAT_H);
-        if (dots) {
-            old = SelectObject(mem, dots);
-            r.right = 8;
-            FillRect(mem, &r, back);
-            StripePattern(mem, 0, 8, stripe);
-            SelectObject(mem, old);
-            rows = CreatePatternBrush(dots);
-        }
+        if (V.dotted) rows = DotBrush(dc, V.guideColor, V.colBack, &dots);
         if (rows) {
             V.guideSolid = rows;   /* the rows' stripe (PaintGuide), dotted */
             V.guideDotBmp = dots;
@@ -1902,7 +1934,8 @@ void View_SetColors(COLORREF text, COLORREF back, int plain)
     COLORREF num = plain ? text : Blend(text, back);
     HDC dc = GetDC(NULL);
     HBRUSH bg;
-    HBRUSH nb;
+    HBRUSH nb = NULL;
+    HBITMAP nbmp = NULL;
 
     /* A blend is rarely in an 8-bit palette: use the nearest that is, so
      * the separator is a solid line; but not if that is the text or the
@@ -1910,20 +1943,26 @@ void View_SetColors(COLORREF text, COLORREF back, int plain)
     if (dc && !plain) {
         COLORREF n = GetNearestColor(dc, num);
         if (n != CLR_INVALID && n != text && n != back) num = n;
-        ReleaseDC(NULL, dc);
     }
     bg = CreateSolidBrush(back);
-    nb = CreateSolidBrush(num);
+    /* Grayscale: the separator dotted, as the indicator (0.4.0.117), else
+     * solid; solid too if the dots can't be made. */
+    if (dc && plain) nb = DotBrush(dc, num, back, &nbmp);
+    if (!nb) nb = CreateSolidBrush(num);
+    if (dc) ReleaseDC(NULL, dc);   /* on every path (0.4.0.111-116 kept it when plain) */
 
     if (!bg || !nb) {   /* out of GDI memory: keep the colours we have */
         if (bg) DeleteObject(bg);
         if (nb) DeleteObject(nb);
+        if (nbmp) DeleteObject(nbmp);
         return;
     }
     if (V.bgBrush) DeleteObject(V.bgBrush);
     if (V.numBrush) DeleteObject(V.numBrush);
+    if (V.numBmp) DeleteObject(V.numBmp);   /* after its brush */
     V.bgBrush = bg;
     V.numBrush = nb;
+    V.numBmp = nbmp;
     V.colText = text;
     V.colBack = back;
     V.colNum = num;
