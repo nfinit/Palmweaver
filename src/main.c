@@ -2510,8 +2510,10 @@ static void SetFullScreen(int on)
 
 #if PW_DEBUG_TOOLS
 #define ABOUT_DEBUG L" (debug tools)"
+#define ABOUT_DEBUG_IN L", debug tools"   /* inside About's "(SH3...)" */
 #else
 #define ABOUT_DEBUG L""
+#define ABOUT_DEBUG_IN L""
 #endif
 
 #if PW_DEBUG_TOOLS
@@ -2587,13 +2589,16 @@ static HFONT g_aboutFont;   /* About's name: 12-point bold Tahoma */
 
 /*
  * About Palmweaver (IDD_ABOUT): the layout is the resource's; the
- * version and build lines and the name's font are set here. The font is
- * made outright: 2089 found one copied from the dialog's font didn't
- * take on CE.
+ * copyright, the version line ("Version 0.4.0 (SH3)") and the name's font
+ * are set here. The font is made outright: 2089 found one copied from the
+ * dialog's font didn't take on CE.
  */
+#define ABOUT_VER_CHARS 64   /* "Version 0.4.0.117 (x86 emulator, debug tools)" is 46 */
+
 static BOOL CALLBACK AboutProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     static const LOGFONTW zero;
+    wchar_t ver[ABOUT_VER_CHARS];
     LOGFONTW lf;
     RECT o, d;
     HDC dc;
@@ -2609,8 +2614,12 @@ static BOOL CALLBACK AboutProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         if (o.top < 0) o.top = 0;     /* caption on the screen */
         MoveWindow(dlg, o.left, o.top, d.right - d.left, d.bottom - d.top, FALSE);
         SetDlgItemTextW(dlg, IDC_ABOUT_COPYRIGHT, L"Copyright \x00A9 2026 NFINIT systems");
-        SetDlgItemTextW(dlg, IDC_ABOUT_VERSION, PALMWEAVER_VERSION);
-        SetDlgItemTextW(dlg, IDC_ABOUT_BUILD, ABOUT_CPU ABOUT_DEBUG);
+        /* Joined here, not as one literal: the version must stay a string
+         * of its own, which is how mkcab.py tells a build's version. */
+        Pw_StrCopy(ver, ABOUT_VER_CHARS, L"Version ");
+        Pw_StrAppend(ver, ABOUT_VER_CHARS, PALMWEAVER_VERSION);
+        Pw_StrAppend(ver, ABOUT_VER_CHARS, L" (" ABOUT_CPU ABOUT_DEBUG_IN L")");
+        SetDlgItemTextW(dlg, IDC_ABOUT_VERSION, ver);
         lf = zero;
         dc = GetDC(dlg);
         lf.lfHeight = dc ? -(12 * GetDeviceCaps(dc, LOGPIXELSY) / 72) : -16;

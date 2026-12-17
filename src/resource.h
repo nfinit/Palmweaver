@@ -164,8 +164,7 @@
 
 /* About Palmweaver (filled in by main.c). */
 #define IDC_ABOUT_TITLE         1190   /* the name, set in bold */
-#define IDC_ABOUT_VERSION       1191
-#define IDC_ABOUT_BUILD         1192   /* the processor, and "debug tools" */
+#define IDC_ABOUT_VERSION       1191   /* version, processor, "debug tools" */
 #define IDC_ABOUT_COPYRIGHT     1193   /* set in code: the (C) sign as \x00A9 */
 
 /* Manage Quick Notes (mergedlg.c). Its Location page is Options' Quick
