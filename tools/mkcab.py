@@ -9,7 +9,8 @@ decode any CE cabinet.
     mkcab.py dump CAB
 
 check, after a batch build, looks at every configuration in palmweaver.dsp
-and pwsetup.dsp: each program must be in bin/, the version in src/resource.h
+and pwsetup.dsp: each program must be in bin/ (or bin/latest/, if there is
+one: a copy of the Windows system's bin/), the version in src/resource.h
 (or VERSION), for its CPU and CE version, with the debug tools in Debug
 builds only, and have its setup DLL beside it.  It names any that are
 missing or stale and exits 1.
@@ -444,6 +445,16 @@ def configs(dsp):
     return out
 
 
+def buildfolder(folder):
+    """Where a configuration's build is here: the project's bin/CONFIG, or
+    bin/latest/CONFIG if there is a bin/latest (the builds copied from the
+    Windows system, kept apart from bin/release and the rest)."""
+    latest = os.path.join("bin", "latest")
+    if folder.startswith("bin" + os.sep) and os.path.isdir(os.path.join(ROOT, latest)):
+        folder = os.path.join(latest, folder[len("bin" + os.sep):])
+    return folder
+
+
 def projectversion():
     """PALMWEAVER_VERSION in src/resource.h."""
     with open(os.path.join(ROOT, "src", "resource.h"), encoding="latin-1") as f:
@@ -462,10 +473,12 @@ def check(args):
     skipped when not built (no SDK for them yet).
     """
     want = args.version or projectversion()
-    dlls = dict(((cpu, kind), folder) for cpu, kind, folder in configs("pwsetup.dsp"))
+    dlls = dict(((cpu, kind), buildfolder(folder))
+                for cpu, kind, folder in configs("pwsetup.dsp"))
     problems, rows, stamps = [], [], []
     for cpu, kind, folder in configs("palmweaver.dsp"):
         name = "%s %s" % (cpu, kind)
+        folder = buildfolder(folder)
         exepath = os.path.isdir(os.path.join(ROOT, folder)) and \
             findfile(os.path.join(ROOT, folder), APP + ".exe")
         if not exepath:
@@ -680,7 +693,7 @@ def main():
     rl.add_argument("--release", default=os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "..", "bin", "release"),
         help="the release folder (default: bin/release beside tools/)")
-    c = sub.add_parser("check", help="is every configuration in bin/ built, as this version")
+    c = sub.add_parser("check", help="is every configuration in bin/latest/ (or bin/) built, as this version")
     c.add_argument("version", nargs="?", help="default: PALMWEAVER_VERSION in src/resource.h")
     d = sub.add_parser("dump", help="what a CE cabinet holds")
     d.add_argument("cab")

@@ -16,7 +16,10 @@ and testing. In here, you will find:
 
 The builds take two Batch Build passes in Visual C++ (SH3, MIPS and the
 x86 emulator with the H/PC 2.0 platform selected, SH4 and ARM with H/PC Pro
-2.11), so it is easy to miss one. After copying `bin\` over:
+2.11), so it is easy to miss one. Run the 2.0 pass last: the toolkit can
+build SH3 and MIPS for 2.11 too, in the same folders. After copying the
+Windows system's `bin\` over, to `bin/` or `bin/latest/` (looked in first,
+if it exists):
 
     python3 tools/mkcab.py check
 
