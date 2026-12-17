@@ -149,5 +149,5 @@ release drops BUILD (`0.4.0`) and is tagged; the next cycle starts at
 `0.5.0.1`.
 
 Debug configurations compile in a Debug menu of diagnostic tools, and About
-says "(debug tools)" on any build that has them. Releases ship the Release
+says "Debug" after the processor on any build that has them. Releases ship the Release
 configurations. New diagnostics go in the Debug menu.

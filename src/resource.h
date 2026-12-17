@@ -22,7 +22,7 @@
  * follows the build configuration: the Debug configs define DEBUG (SH3,
  * MIPS) or _DEBUG (x86em, from the desktop template), the Release configs
  * NDEBUG. To time an optimized build, set it to 1 here
- * (or /D PW_DEBUG_TOOLS=1); a build with it on says "debug tools" in About.
+ * (or /D PW_DEBUG_TOOLS=1); a build with it on says "Debug" in About.
  */
 #ifndef PW_DEBUG_TOOLS
 #if defined(DEBUG) || defined(_DEBUG)
@@ -164,7 +164,7 @@
 
 /* About Palmweaver (filled in by main.c). */
 #define IDC_ABOUT_TITLE         1190   /* the name, set in bold */
-#define IDC_ABOUT_VERSION       1191   /* version, processor, "debug tools" */
+#define IDC_ABOUT_VERSION       1191   /* "Version 0.4.0 (SH3 Debug)" */
 #define IDC_ABOUT_COPYRIGHT     1193   /* set in code: the (C) sign as \x00A9 */
 
 /* Manage Quick Notes (mergedlg.c). Its Location page is Options' Quick

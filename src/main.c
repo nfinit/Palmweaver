@@ -2509,8 +2509,10 @@ static void SetFullScreen(int on)
 /* ---- commands --------------------------------------------------------- */
 
 #if PW_DEBUG_TOOLS
+/* mkcab.py tells a Debug build by "debug tools" in it: the fallback box
+ * below keeps it. */
 #define ABOUT_DEBUG L" (debug tools)"
-#define ABOUT_DEBUG_IN L", debug tools"   /* inside About's "(SH3...)" */
+#define ABOUT_DEBUG_IN L" Debug"   /* inside About's "(SH3...)" */
 #else
 #define ABOUT_DEBUG L""
 #define ABOUT_DEBUG_IN L""
@@ -2593,7 +2595,7 @@ static HFONT g_aboutFont;   /* About's name: 12-point bold Tahoma */
  * are set here. The font is made outright: 2089 found one copied from the
  * dialog's font didn't take on CE.
  */
-#define ABOUT_VER_CHARS 64   /* "Version 0.4.0.117 (x86 emulator, debug tools)" is 46 */
+#define ABOUT_VER_CHARS 64   /* "Version 0.4.0.117 (x86 emulator Debug)" is 39 */
 
 static BOOL CALLBACK AboutProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -2613,7 +2615,7 @@ static BOOL CALLBACK AboutProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         if (o.left < 0) o.left = 0;   /* larger than the window: keep the */
         if (o.top < 0) o.top = 0;     /* caption on the screen */
         MoveWindow(dlg, o.left, o.top, d.right - d.left, d.bottom - d.top, FALSE);
-        SetDlgItemTextW(dlg, IDC_ABOUT_COPYRIGHT, L"Copyright \x00A9 2026 NFINIT systems");
+        SetDlgItemTextW(dlg, IDC_ABOUT_COPYRIGHT, L"Copyright \x00A9 NFINIT systems 2026");
         /* Joined here, not as one literal: the version must stay a string
          * of its own, which is how mkcab.py tells a build's version. */
         Pw_StrCopy(ver, ABOUT_VER_CHARS, L"Version ");
