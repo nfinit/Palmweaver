@@ -178,22 +178,23 @@ END
  * the name (made bold in main.c) and the version and processor (set in
  * main.c); then what it is, home, credits, copyright (set in main.c) and
  * licence, one line each and no labels (owner, 2026-12-17). OK is in the
- * title bar. 182 wide (was 262, ~395 px in Tahoma 9, labelled rows): the
- * widest line, the credits, is ~160 DLU by estimate; the text is 168 wide
- * for Tahoma's widths to differ. Fits a 320x240 screen. */
-IDD_ABOUT DIALOG 0, 0, 182, 84
+ * title bar. 234 wide (~351 px in Tahoma 9, fits 480x240 with room to
+ * spare) so the credits line stays on one row with margin for Tahoma's
+ * character widths. */
+IDD_ABOUT DIALOG 0, 0, 234, 84
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_CAPTIONOKBTN
 CAPTION "About Palmweaver"
 FONT PW_DLG_FONT, "Tahoma"
 BEGIN
     ICON            IDI_PALMWEAVER, -1, 7, 7, 21, 20
-    LTEXT           "Palmweaver", IDC_ABOUT_TITLE, 35, 6, 140, 12
-    LTEXT           "", IDC_ABOUT_VERSION, 35, 21, 140, 8
+    LTEXT           "Palmweaver", IDC_ABOUT_TITLE, 35, 6, 192, 12
+    LTEXT           "", IDC_ABOUT_VERSION, 35, 21, 192, 8
     LTEXT           "A generalist text editor for Windows CE",
-                    -1, 7, 34, 168, 8
-    LTEXT           "github.com/nfinit/Palmweaver", -1, 7, 43, 168, 8
-    LTEXT           "ict@nfinit.systems, Claude Opus 4.5 and 5.5", -1, 7, 52, 168, 8
-    LTEXT           "", IDC_ABOUT_COPYRIGHT, 7, 61, 168, 8
-    LTEXT           "MIT License", -1, 7, 70, 168, 8
+                    -1, 7, 34, 220, 8
+    LTEXT           "github.com/nfinit/Palmweaver", -1, 7, 43, 220, 8
+    LTEXT           "ict@nfinit.systems, Claude Opus 4.5 and 5.5, Gemini 4 Neon",
+                    -1, 7, 52, 220, 8
+    LTEXT           "", IDC_ABOUT_COPYRIGHT, 7, 61, 220, 8
+    LTEXT           "MIT License", -1, 7, 70, 220, 8
 END
