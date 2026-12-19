@@ -19,3 +19,5 @@ CLAUDE.md
 bin/
 examples/
 archive/
+# Python bytecode (tools/)
+__pycache__/
