@@ -1,124 +1,166 @@
-Palmweaver: A Text Editor for Windows CE
-----------------------------------------
+![Intro](media/intro.png)
 
-Palmweaver is a generalist text editor for Windows CE Handheld PCs and an
-experiment in the ability of frontier LLMs to develop for niche and unusual
-platforms. The primary goal of this project is to fill a gap in CE's software
-base, which up to this point has seemed to lack a decent editor for ordinary
-plaintext between Notepad-likes and rich text document editors like Pocket Word
-and TextMaker.
+Palmweaver: A generalist text editor and notetaker for Windows CE
+-----------------------------------------------------------------
 
-Palmweaver has a number of useful features for various use cases beyond that
-of common CE Notepad clones, including:
-- Unicode (UTF-16, UTF-8) and ANSI text editing support including heuristics for BOM-less encoding
-- Fixed/proportional font toggle and size switching (currently fixed to Courier/Tahoma)
-- Togglable line number indicator
-- User-definable column width limits with toggleable visual indicator, auto-wrapping and paragraph reflowing
-- Hotkeys for quickly inserting dates, timestamps and horizontal rules
-- Large (>64K) file support
-- LF/CRLF support that preserves original file newlines on save
-- Inverse and color themes (with some support for grayscale devices)
-- Full-screen display support with all elements (toolbar, status bar, scroll bars) toggleable
-- Keyboard-friendly interface with comprehensive hotkeys and custom keyboard-driven file picker
-- Quick Note mode to quickly create/switch to dated daily note files at storage card-aware configurable locations
-- Custom multi-level undo/redo implementation for most common operations (typing, cut, paste, replace, insert) 
+**Palmweaver** is an advanced, keyboard-friendly text editor for Handheld PCs
+running Windows CE 2.0 and later, designed with an eye to modern use cases of
+these aging but still surprisingly useful devices, filling a gap in CE's extant
+software base between simple Notepad-likes and rich text document processors
+like Pocket Word and TextMaker. Palmweaver supports a number of enhanced
+features over many existing CE plaintext editors:
 
-## Keyboard shortcuts
+- Full keyboard operability, including a custom file picker
+- Full-screen view and toggleable UI elements to maximize text area and minimize
+  distraction to user preference
+- Enhancements for notetaking including card/volume-aware Quick Notes and text
+  insertion shortcuts
+- Conveniences for on-device programmers such as line number indication, 
+  enforceable column width limits and reflow tools
+- Enhanced portability and interoperability with other modern (and legacy)
+  platforms through ANSI, UTF-8, UTF-16 and Unix/Mac line ending support
+- Large file support (up to 2 MiB)
+- File safety as a key principle; Palmweaver saves files to a temporary copy
+  before replacing the original, in the exact format in which they first opened 
+  unless explicitly converted by the user using Palmweaver's built-in tools,
+  with the exception of files with mixed line endings, which are saved in their
+  most common style.
 
-Palmweaver caters to keyboard-centric workflows with a goal of ensuring you
-have to pull out a stylus as infrequently as possible. Below is a general list
-of shortcuts currently supported in addition to standard text control options:
+Palmweaver supports most common CE 2.0+ H/PCs with a resolution of 480x240 or 
+higher on the SH-3, MIPS, SH-4 and ARM architectures, with testing on real
+devices: currently the HP 620LX, HP 360LX (both SH-3) and NEC MobilePro 790
+(CE 3.0/MIPS). Palmweaver's present release binaries have not yet been tested
+on real SH-4 or ARM systems, though we are confident in their reliability.
+Likewise, Palmweaver will likely also run on Palm-size and Pocket PCs, but
+it has not been tested nor explicitly supported; its menus and dialogs are
+currently still not properly adapted to these systems. 
 
-### Conveniences
+## Distribution
 
-| Shortcut   | Function                       |
-|------------|--------------------------------|
-| `Ctrl+Q`   | Quick Note                     |
-| `Ctrl+R`   | Insert horizontal rule (`---`) |
-| `Ctrl+;`   | Insert date                    |
-| `Ctrl+'`   | Insert time                    |
-| `Ctrl+:`   | Insert date and time           |
+Palmweaver is a standalone Windows CE executable with no external dependencies,
+and can be downloaded from the latest GitHub release page as a loose binary
+in `.zip` format for directly copying to a device or packaged in a Windows CE
+`.cab` installer that additionally automates shortcut setup, associates `.txt`
+and `.md` files and cleans the device registry if Palmweaver is uninstalled.
+Uninstalling Palmweaver will return `.txt` association to any program that
+previously held it.
 
-### Navigation 
+Palmweaver binaries and installers are built for specific architectures and
+are not universal. If you're uncertain what your device needs, you can check 
+the **System** view in the Windows CE control panel to determine what type of 
+processor it uses.
 
-| Shortcut   | Function                      |
-|------------|-------------------------------|
-| `Ctrl+F`   | Find                          |
-| `Ctrl+3`   | Find Next (F3 also supported) |
-| `Ctrl+G`   | Go To Line                    |
+## Workflow enhancements
 
-### Editing 
+Palmweaver pays particular attention to a few key workflows still relevant to
+H/PCs in the modern day:
 
-| Shortcut   | Function                      |
-|------------|-------------------------------|
-| `Ctrl+H`   | Replace                       |
-| `Ctrl+Z`   | Undo                          |
-| `Ctrl+Y`   | Redo                          |
-| `Ctrl+J`   | Reflow paragraph at cursor    |
+### Notetaking
 
-### Window and display operations 
+![Quick Notes](media/quicknote.png)
 
-| Shortcut    | Function                      |
-|-------------|-------------------------------|
-| `Alt+W`     | Toggle word wrap              |
-| `Alt+L`     | Toggle line number indicator  |
-| `Alt+B`     | Toggle status bar             |
-| `Alt+S`     | Toggle scroll bars            |
-| `Alt+Enter` | Toggle full screen            |
-| `Alt+I`     | Inverse colors (any theme)    |
-| `Ctrl+W`    | Exit Palmweaver               |
+H/PCs in the 21st century remain excellent notetakers, and Palmweaver
+accommodates this niche specifically with **Quick Notes**, a feature that allows
+you to quickly access a datestamped daily file for general notetaking.
+Palmweaver's Quick Note subsystem is volume-aware, and can designate preferred
+volumes for cards in a label-agnostic manner. For those who work with multiple
+cards, or have to occasionally sacrifice PCMCIA storage for other
+peripherals, Palmweaver includes built-in utilities to migrate and merge
+Quick Notes into a single preferred path on-demand, including merging note
+files themselves.
 
-### File operations
+### Focused writing
 
-| Shortcut   | Function                      |
-|------------|-------------------------------|
-| `Ctrl+N`   | New file                      |
-| `Ctrl+O`   | Open file                     |
-| `Ctrl+S`   | Save current file             |
+![Full screen](media/fullscreen.png)
 
-## Installation and support
+All elements of Palmweaver's UI including status indicators and scrollbars
+can be readily hidden with simple keyboard shortcuts, which combined with
+full-screen editing support make it quite useful as a minimal content-focused
+writing environment, especially on larger CE devices.
 
-Palmweaver is a standalone executable that can be extracted from the release ZIP
-and dropped anywhere on your Handheld PC. Official releases currently only
-target SH3 and MIPS CE 2.0 devices, but Palmweaver will happily run on 2.11 and
-3.0 as well, and also Palm-size PCs and Pocket PCs, though it's not yet
-explicitly optimized for their narrow displays and thus you may see menu
-clipping and unsatisfactory behavior in some features such as horizontal rule
-insertion. Future releases of Palmweaver will also target CE 2.11 and thus
-support the full range of architectures, including ARM, PowerPC, SH4 and x86.
+### On-device programming
 
-## Development notes and caveats
+![Code sample](media/programming.png)
 
-Palmweaver is developed and tested step by step according to human-written
-plans and specifications, but it's important to keep in mind that it is still 
-very much an exercise in "vibe coding" in an environment unfamiliar to even the 
-latest frontier models, with many strange patterns, even some hacks, and the
-occasional bizarre edge case bug that comes with them. Palmweaver is continuously
-tested and enhanced through real-world usage and has been judged stable and 
-safe for my workflows, but this does not cover every case.
+While Windows CE does not currently have many self-hosted toolchains,
+Palmweaver is designed to support existing on-device languages (such as Pocket
+Scheme, Dialect, NS Basic and more) with accommodations including a toggleable
+line number indicator and reflow (column) limit indicator that help not only
+for writing code for local toolchains, but for other systems as well.
 
-### CE limitations
-Palmweaver not only aims to resolve a longstanding gap in CE's overall software
-base, but also that in some great quality devices running the earlier CE 2.0
-operating system like the HP 620/660LX and Cassiopeia A-10/A-11. This comes
-with some tradeoffs, especially in the realm of support for things such as
-syntax highlighting and theming, which are generally much more difficult to do
-with the available controls. We may yet find ways to further enhance Palmweaver
-in these and other areas, but it will likely take some time... and some bugs.
+### Book reading
 
-### Large file mode
-Palmweaver's large file mode is easily one of its largest and most complex
-features, working by splitting a file into 64K "pages" and then stitching them
-together invisibly as a file is navigated. This requires a lot of "moving parts"
-and thus presents a larger surface to potential edge case bugs, especially at
-page boundaries. Large file mode is mostly being built and tested for read-only
-use cases such as reading plaintext e-books and documentation, and is currently
-generally stable for this kind of workflow. Editing large files is mostly
-workable, but still slower than it should be and also may have some unexpected
-behaviors, especially in undo/redo flows. It's expected that large file mode
-will see a considerably larger amount of refactoring, optimization and further
-testing over future releases. 
+![Reading Frankenstein](media/frankenstein.png)
 
-## License
+Palmweaver's Unicode and 2 MiB large file support allows it to directly open and
+read many plaintext e-books such as those distributed by Project Gutenberg and
+other sites. This still remains one of the least developed aspects of 
+Palmweaver's feature set in current releases, but future work will aim at 
+improving the experience of navigating large files beyond simply opening them.
 
-MIT; see [LICENSE](LICENSE).
+## Interface
+
+Palmweaver is intended to present as a simple Notepad-like by default with
+additional toggleable features for power users, with UI features and strings
+regularly reviewed against official Microsoft style guides including the 1995
+Windows Interface Guidelines and 1999 Windows User Experience to ensure
+professional presentation. Palmweaver's design additionally emphasizes keyboard
+usability throughout without sacrificing a CE-native touch/graphical experience,
+though due to the constraints of common H/PC keyboards, its shortcut layout does
+deviate from Microsoft's desktop and handheld standards for the sake of
+convenience and simplicity.
+
+## AI usage
+
+Palmweaver began as an experiment with AI capabilities on unusual platforms,
+and its development flow remains mostly AI-driven. Although Palmweaver is not
+a one shot, and each release is thoroughly human-tested in both the CE SDK
+emulator under Windows NT 4.0 and a range of real devices across tens to
+hundreds of iterated builds, it is still ultimately *vibe-coded*, and may
+still have strange bugs and stranger patterns lurking in the code, as much as 
+frontier AI has improved in developing for CE since the project began.
+
+The following models have contributed to the development of Palmweaver:
+
+- **Original implementations (0.1-0.3):** Claude Opus 4.5
+- **0.3 and maintenance:** Claude Opus 4.6 and GPT-5.5
+- **0.3 review and 0.4 rewrite:** Claude Opus 5.5
+- **0.4 review:** Gemini 4 Neon, GPT-6.2 Astra and Claude Fable 5.2
+
+## Tooling, development and contribution
+
+Palmweaver is built and tested under Windows NT 4.0 and Visual C++ 6.0 with
+the relevant Windows CE SDKs, with Visual Studio project and workspace files
+provided as part of the source distribution. To begin working with Palmweaver's
+source, simply open `palmweaver.dsw` on a Windows system with Visual Studio
+and the SDKs installed. Palmweaver's Visual Studio workspace is split into
+two projects: `palmweaver.dsp` for the main application, and `pwsetup.dsp`
+for the Windows CE Setup DLL that allows for packaged cabinet installers to
+accept user input and perform automated actions such as registry cleanup on
+removal.
+
+The Palmweaver project also provides a number of developer conveniences in the
+`tools/` directory to assist with processes such as release binary collection,
+cabinet installer packaging and CE-independent testing mainly in POSIX
+environments. These tools are developed and intended mainly for use by AI
+agents, but can of course be used by human developers as well.
+
+This project welcomes any issues and pull requests, with some recommendations:
+- **Limited scope:** Please bundle fixes or features one at a time, or in small,
+  related groups
+- **Clear descriptions**
+  - *For issues:* We can highly benefit from as much context as possible,
+    including the device you're using, the version of Palmweaver and CE it's 
+    running, and any details you can recollect of what you were doing including
+    the type and size of file, its location (in memory or on a card), and the
+    chain of actions you remember performing to produce the issue including
+    keystrokes, open dialogs/menus, etc.
+  - *For contributions:* Clearly and concisely state changes as best as you can,
+    and for enhancements with visual impact, include screenshots. Pull requests
+    should pass `make test`, and also state what device(s) they were tested on.
+
+## Licensing
+
+Palmweaver is distributed under the MIT license, see the project 
+[LICENSE file](https://github.com/nfinit/Palmweaver/blob/main/LICENSE) 
+for more information.
