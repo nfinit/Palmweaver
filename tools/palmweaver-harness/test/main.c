@@ -80,6 +80,7 @@ void suite_slice_map(void);
 void suite_slice_choose(void);
 void suite_slice_sync(void);
 void suite_slice_rowlabel(void);
+void suite_bench_core(void);
 
 int main(void)
 {
@@ -142,6 +143,7 @@ int main(void)
     RUN_SUITE(suite_slice_choose);
     RUN_SUITE(suite_slice_sync);
     RUN_SUITE(suite_slice_rowlabel);
+    RUN_SUITE(suite_bench_core);
 
     fprintf(stderr, "\n%d checks, %d failures\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

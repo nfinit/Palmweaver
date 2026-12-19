@@ -1,0 +1,1731 @@
+/*
+ * bench_main.c - Palmweaver Bench (pwbench): on-device validation,
+ * storage I/O, raw CE GDI, and real EDIT/view.c performance benchmark
+ * for Windows CE 2.0 and later.
+ *
+ * Links directly against Palmweaver's own core, fileio, qnstore, and
+ * view.c sources so Palmweaver.exe remains a single monolithic binary.
+ *
+ * Constraints: C89 only, Unicode W APIs only, no CRT, CE 2.0 SDK clean,
+ * fits 480x240 and 640x240 color and grayscale screens.
+ */
+#include <windows.h>
+#include <commctrl.h>
+#include "resource.h"
+#include "benchres.h"
+#include "benchcore.h"
+#include "fileio.h"
+#include "qnstore.h"
+#include "view.h"
+
+#ifndef ICON_SMALL
+#define ICON_SMALL 0
+#endif
+#ifndef SWP_FRAMECHANGED
+#define SWP_FRAMECHANGED 0x0020
+#endif
+#ifndef CLR_INVALID
+#define CLR_INVALID 0xFFFFFFFF
+#endif
+
+#define BENCH_APP_CLASS    L"PalmweaverBenchMain"
+#define BENCH_STAGE_CLASS  L"PalmweaverBenchStage"
+#define BENCH_APP_TITLE    L"Palmweaver Bench"
+#define TASKBAR_CLASS      L"HHTaskBar"
+#define BANNER_H           18
+#define EDIT_DISPLAY_CAP   56000   /* stay safely under CE EDIT's 64K limit */
+#define GDI_TARGET_MS      200UL   /* minimum timing window for GDI loops */
+
+/* Run modes */
+#define RUN_ALL   0
+#define RUN_CORE  1
+#define RUN_GDI   2
+#define RUN_EDIT  3
+
+/* ---- application state ---------------------------------------------- */
+
+static struct {
+    HINSTANCE inst;
+    HWND main;
+    HWND cmdbar;
+    HWND output;
+    WNDPROC outputOrig;
+    HWND stage;
+
+    HFONT outFont;
+    HFONT uiFont;
+    HFONT editFont;
+    int outFontSize;
+
+    int profile;        /* BENCH_PROF_* */
+    int autoSave;       /* 1 = dump log to \ automatically after a run */
+    int useCard;        /* 1 = include storage card I/O if present */
+    int testSysColors;  /* 1 = measure SetSysColors cascade (restored immediately) */
+    int running;
+    int cancel;
+
+    int colorScreen;
+    int screenW, screenH, bpp, numColors;
+    wchar_t cardName[MAX_PATH];   /* first detected card, or "" */
+
+    wchar_t banner[128];
+    int bannerShown;
+
+    PwBenchLog log;
+    wchar_t lastLogPath[MAX_PATH];
+
+    /* Live view state while StageWndProc hosts Palmweaver's view.c */
+    int viewActive;
+    PwDoc doc;
+    PwHistory hist;
+    int docReady;
+    DWORD viewTextChanges;
+    DWORD viewCaretMoves;
+    wchar_t lastViewMsg[160];
+} B;
+
+/* ---- build target label --------------------------------------------- */
+
+static const wchar_t *BuildTargetName(void)
+{
+#if defined(_WIN32_WCE_EMULATION)
+#  if defined(DEBUG) || defined(_DEBUG)
+    return L"x86em Debug";
+#  else
+    return L"x86em Release";
+#  endif
+#elif defined(_SH3_) || defined(SH3)
+#  if defined(DEBUG) || defined(_DEBUG)
+    return L"SH3 Debug";
+#  else
+    return L"SH3 Release";
+#  endif
+#elif defined(_SH4_) || defined(SH4)
+#  if defined(DEBUG) || defined(_DEBUG)
+    return L"SH4 Debug";
+#  else
+    return L"SH4 Release";
+#  endif
+#elif defined(_MIPS_) || defined(MIPS)
+#  if defined(DEBUG) || defined(_DEBUG)
+    return L"MIPS Debug";
+#  else
+    return L"MIPS Release";
+#  endif
+#elif defined(_ARM_) || defined(ARM)
+#  if defined(DEBUG) || defined(_DEBUG)
+    return L"ARM Debug";
+#  else
+    return L"ARM Release";
+#  endif
+#elif defined(_PPC_) || defined(PPC)
+#  if defined(DEBUG) || defined(_DEBUG)
+    return L"PPC Debug";
+#  else
+    return L"PPC Release";
+#  endif
+#else
+#  if defined(DEBUG) || defined(_DEBUG)
+    return L"x86 Debug";
+#  else
+    return L"x86 Release";
+#  endif
+#endif
+}
+
+/* ---- small helpers -------------------------------------------------- */
+
+static unsigned long TickNow(void *ctx)
+{
+    (void)ctx;
+    return (unsigned long)GetTickCount();
+}
+
+static HFONT MakeMonoFont(int pxHeight)
+{
+    static const LOGFONTW zeroLf = {0};
+    LOGFONTW lf = zeroLf;
+
+    lf.lfHeight = pxHeight;
+    lf.lfWeight = FW_NORMAL;
+    lf.lfPitchAndFamily = FIXED_PITCH | FF_MODERN;
+    Pw_StrCopy(lf.lfFaceName, LF_FACESIZE, L"Courier New");
+    return CreateFontIndirectW(&lf);
+}
+
+static HFONT MakeUiFont(int pxHeight)
+{
+    static const LOGFONTW zeroLf = {0};
+    LOGFONTW lf = zeroLf;
+
+    lf.lfHeight = pxHeight;
+    lf.lfWeight = FW_NORMAL;
+    lf.lfPitchAndFamily = VARIABLE_PITCH | FF_SWISS;
+    Pw_StrCopy(lf.lfFaceName, LF_FACESIZE, L"Tahoma");
+    return CreateFontIndirectW(&lf);
+}
+
+static void SetBanner(const wchar_t *text)
+{
+    RECT rc;
+    int cbH;
+
+    Pw_StrCopy(B.banner, 128, text ? text : L"");
+    if (!B.main || !B.bannerShown) return;
+    cbH = B.cmdbar ? CommandBar_Height(B.cmdbar) : 0;
+    GetClientRect(B.main, &rc);
+    rc.top = cbH;
+    rc.bottom = cbH + BANNER_H;
+    InvalidateRect(B.main, &rc, FALSE);
+    UpdateWindow(B.main);
+}
+
+static void PaintBanner(HDC dc)
+{
+    RECT rc, r;
+    int cbH;
+    HGDIOBJ old = NULL;
+
+    if (!B.bannerShown) return;
+    cbH = B.cmdbar ? CommandBar_Height(B.cmdbar) : 0;
+    GetClientRect(B.main, &rc);
+    r.left = 0;
+    r.top = cbH;
+    r.right = rc.right;
+    r.bottom = cbH + BANNER_H;
+
+    if (B.uiFont) old = SelectObject(dc, B.uiFont);
+    SetBkColor(dc, GetSysColor(COLOR_ACTIVECAPTION));
+    SetTextColor(dc, GetSysColor(COLOR_CAPTIONTEXT));
+    ExtTextOutW(dc, 4, cbH + 2, ETO_OPAQUE | ETO_CLIPPED, &r,
+                B.banner, (UINT)lstrlenW(B.banner), NULL);
+    if (old) SelectObject(dc, old);
+}
+
+/* Drain pending messages and check for Escape cancel. Returns count pumped. */
+static int PumpAll(int maxMsgs)
+{
+    MSG msg;
+    int n = 0;
+
+    while (n < maxMsgs && PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT) {
+            B.cancel = 1;
+            PostQuitMessage((int)msg.wParam);
+            break;
+        }
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE && B.running) {
+            B.cancel = 1;
+            SetBanner(L"Cancelling after current step...");
+            continue;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+        n++;
+    }
+    return n;
+}
+
+static void ProgressCb(void *ctx, const wchar_t *stage)
+{
+    (void)ctx;
+    SetBanner(stage);
+    PumpAll(32);
+}
+
+static void Layout(void)
+{
+    RECT rc;
+    int cbH = B.cmdbar ? CommandBar_Height(B.cmdbar) : 0;
+    int top = cbH + (B.bannerShown ? BANNER_H : 0);
+    int h;
+
+    if (!B.main) return;
+    GetClientRect(B.main, &rc);
+    h = rc.bottom - top;
+    if (h < 1) h = 1;
+    if (B.output) MoveWindow(B.output, 0, top, rc.right, h, TRUE);
+    if (B.stage) MoveWindow(B.stage, 0, top, rc.right, h, TRUE);
+}
+
+static void ShowStage(int on)
+{
+    if (!B.stage || !B.output) return;
+    if (on) {
+        ShowWindow(B.output, SW_HIDE);
+        ShowWindow(B.stage, SW_SHOW);
+        UpdateWindow(B.stage);
+    } else {
+        ShowWindow(B.stage, SW_HIDE);
+        ShowWindow(B.output, SW_SHOW);
+        UpdateWindow(B.output);
+    }
+}
+
+static void ShowLogInOutput(void)
+{
+    int len;
+
+    if (!B.output || !B.log.text) return;
+    len = B.log.len;
+    if (len <= EDIT_DISPLAY_CAP) {
+        SetWindowTextW(B.output, B.log.text);
+    } else {
+        /* Show the tail (which has the summary) without hitting CE EDIT's 64K limit. */
+        SetWindowTextW(B.output, B.log.text + (len - EDIT_DISPLAY_CAP));
+    }
+    SendMessageW(B.output, EM_SETSEL, 0, 0);
+    SendMessageW(B.output, EM_SCROLLCARET, 0, 0);
+}
+
+/* ---- save detailed log file (report + CSV) -------------------------- */
+
+static int SaveLogToPath(const wchar_t *path)
+{
+    HANDLE h;
+    int st, closed;
+
+    h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    st = BenchLog_WriteUtf8(&B.log, Text_HandleWrite, (void *)h);
+    closed = CloseHandle(h);
+    return (st == PW_OK && closed) ? 1 : 0;
+}
+
+static int SaveDetailedLog(wchar_t *outPath, int outCap)
+{
+    SYSTEMTIME st;
+    wchar_t name[64];
+    wchar_t path[MAX_PATH];
+
+    GetLocalTime(&st);
+    wsprintfW(name, L"pwbench_%04d%02d%02d_%02d%02d%02d.txt",
+              (int)st.wYear, (int)st.wMonth, (int)st.wDay,
+              (int)st.wHour, (int)st.wMinute, (int)st.wSecond);
+
+    /* Primary target: device root (\), easy to grab via ActiveSync/Explorer. */
+    wsprintfW(path, L"\\%s", name);
+    if (SaveLogToPath(path)) {
+        Pw_StrCopy(outPath, outCap, path);
+        return 1;
+    }
+
+    /* Fallback 1: \Temp */
+    CreateDirectoryW(L"\\Temp", NULL);
+    wsprintfW(path, L"\\Temp\\%s", name);
+    if (SaveLogToPath(path)) {
+        Pw_StrCopy(outPath, outCap, path);
+        return 1;
+    }
+
+    /* Fallback 2: storage card root, if present */
+    if (B.cardName[0]) {
+        wsprintfW(path, L"\\%s\\%s", B.cardName, name);
+        if (SaveLogToPath(path)) {
+            Pw_StrCopy(outPath, outCap, path);
+            return 1;
+        }
+    }
+    if (outPath && outCap > 0) outPath[0] = 0;
+    return 0;
+}
+
+/* ---- system fingerprint & timer probe ------------------------------- */
+
+static void DetectHardware(void)
+{
+    HDC dc;
+    QNoteVolume vols[QN_MAX_CARDS];
+    int nCards;
+
+    B.screenW = GetSystemMetrics(SM_CXSCREEN);
+    B.screenH = GetSystemMetrics(SM_CYSCREEN);
+    B.bpp = 0;
+    B.numColors = 0;
+    B.colorScreen = 0;
+    dc = GetDC(NULL);
+    if (dc) {
+        B.bpp = GetDeviceCaps(dc, BITSPIXEL);
+        B.numColors = GetDeviceCaps(dc, NUMCOLORS);
+        B.colorScreen = (B.bpp > 4);
+        ReleaseDC(NULL, dc);
+    }
+
+    B.cardName[0] = 0;
+    nCards = Qn_ListCards(NULL, vols);
+    if (nCards > 0 && vols[0].name && vols[0].name[0]) {
+        Pw_StrCopy(B.cardName, MAX_PATH, vols[0].name);
+    }
+}
+
+static unsigned long MeasureTickStep(void)
+{
+    DWORD prev, cur, minStep = 0xFFFFFFFFUL;
+    int transitions = 0;
+    DWORD guard = GetTickCount();
+
+    prev = guard;
+    while (transitions < 5 && (GetTickCount() - guard) < 500UL) {
+        cur = GetTickCount();
+        if (cur != prev) {
+            DWORD d = cur - prev;
+            if (d < minStep) minStep = d;
+            prev = cur;
+            transitions++;
+        }
+    }
+    return (minStep == 0xFFFFFFFFUL) ? 0UL : minStep;
+}
+
+static void LogMemoryLine(const wchar_t *label)
+{
+    MEMORYSTATUS ms;
+    wchar_t val[96];
+
+    ms.dwLength = sizeof(ms);
+    GlobalMemoryStatus(&ms);
+    wsprintfW(val, L"%lu KB free / %lu KB total (%lu%% load)",
+              (unsigned long)(ms.dwAvailPhys / 1024UL),
+              (unsigned long)(ms.dwTotalPhys / 1024UL),
+              (unsigned long)ms.dwMemoryLoad);
+    BenchLog_KeyVal(&B.log, label, val);
+}
+
+static void LogSystemInfo(const wchar_t *suiteName)
+{
+    OSVERSIONINFO vi;
+    SYSTEM_INFO si;
+    LARGE_INTEGER freq;
+    QNoteVolume vols[QN_MAX_CARDS];
+    int nCards, i;
+    wchar_t buf[160];
+    unsigned long tickStep;
+
+    BenchLog_Line(&B.log, L"=== Palmweaver Bench ===");
+    wsprintfW(buf, L"%s (%s)", PALMWEAVER_VERSION, BuildTargetName());
+    BenchLog_KeyVal(&B.log, L"Palmweaver", buf);
+    BenchLog_KeyVal(&B.log, L"Suite", suiteName);
+    BenchLog_KeyVal(&B.log, L"Profile", Bench_ProfileName(B.profile));
+
+    vi.dwOSVersionInfoSize = sizeof(vi);
+    vi.szCSDVersion[0] = 0;
+    if (GetVersionEx(&vi)) {
+        if (vi.szCSDVersion[0]) {
+            wsprintfW(buf, L"Windows CE %lu.%lu (build %lu, %s)",
+                      (unsigned long)vi.dwMajorVersion,
+                      (unsigned long)vi.dwMinorVersion,
+                      (unsigned long)vi.dwBuildNumber,
+                      vi.szCSDVersion);
+        } else {
+            wsprintfW(buf, L"Windows CE %lu.%lu (build %lu)",
+                      (unsigned long)vi.dwMajorVersion,
+                      (unsigned long)vi.dwMinorVersion,
+                      (unsigned long)vi.dwBuildNumber);
+        }
+        BenchLog_KeyVal(&B.log, L"OS", buf);
+    }
+
+    GetSystemInfo(&si);
+    wsprintfW(buf, L"arch=%u type=%lu page=%lu",
+              (unsigned)si.wProcessorArchitecture,
+              (unsigned long)si.dwProcessorType,
+              (unsigned long)si.dwPageSize);
+    BenchLog_KeyVal(&B.log, L"CPU", buf);
+
+    wsprintfW(buf, L"%dx%d, %d bpp (%s, %d colors)",
+              B.screenW, B.screenH, B.bpp,
+              B.colorScreen ? L"color" : L"grayscale", B.numColors);
+    BenchLog_KeyVal(&B.log, L"Display", buf);
+
+    tickStep = MeasureTickStep();
+    if (QueryPerformanceFrequency(&freq) && freq.LowPart != 0) {
+        wsprintfW(buf, L"GetTickCount step ~%lu ms, QPC %lu Hz",
+                  tickStep, (unsigned long)freq.LowPart);
+    } else {
+        wsprintfW(buf, L"GetTickCount step ~%lu ms, QPC unavailable", tickStep);
+    }
+    BenchLog_KeyVal(&B.log, L"Clock", buf);
+
+    nCards = Qn_ListCards(NULL, vols);
+    if (nCards > 0) {
+        buf[0] = 0;
+        for (i = 0; i < nCards; i++) {
+            if (i > 0) Pw_StrAppend(buf, 160, L", ");
+            Pw_StrAppend(buf, 160, L"\\");
+            Pw_StrAppend(buf, 160, vols[i].name);
+        }
+        BenchLog_KeyVal(&B.log, L"Cards", buf);
+    } else {
+        BenchLog_KeyVal(&B.log, L"Cards", L"(none detected)");
+    }
+
+    LogMemoryLine(L"RAM start");
+}
+
+/* ---- Storage I/O benchmarks (Object Store & Storage Card) ----------- */
+
+static void BenchStorageAt(const wchar_t *modeTag, const wchar_t *filePath,
+                           const PwDoc *srcDoc, unsigned long origHash, int origLen)
+{
+    static const int encs[2] = { PW_ENC_UTF8BOM, PW_ENC_UTF16LE };
+    static const wchar_t *const encTag[2] = { L"UTF-8", L"UTF-16LE" };
+    int i;
+
+    for (i = 0; i < 2 && !B.cancel; i++) {
+        PwDoc loaded;
+        PwTextInfo info;
+        wchar_t mode[28], note[96], tempOut[MAX_PATH];
+        DWORD t0, ms, readMs, decMs;
+        HANDLE hf;
+        DWORD fsize = 0;
+        int st, ok;
+
+        wsprintfW(mode, L"%s %s", modeTag, encTag[i]);
+        wsprintfW(note, L"Storage: %s save/load...", mode);
+        SetBanner(note);
+        PumpAll(16);
+
+        DeleteFileW(filePath);
+        t0 = GetTickCount();
+        st = File_SaveSafe(filePath, srcDoc, encs[i], PW_NL_CRLF, tempOut, MAX_PATH);
+        ms = GetTickCount() - t0;
+
+        hf = CreateFileW(filePath, GENERIC_READ, FILE_SHARE_READ, NULL,
+                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (hf != INVALID_HANDLE_VALUE) {
+            fsize = GetFileSize(hf, NULL);
+            if (fsize == 0xFFFFFFFFUL) fsize = 0;
+            CloseHandle(hf);
+        }
+        ok = (st == FILE_OK && fsize > 0) ? BENCH_PASS : BENCH_FAIL;
+        wsprintfW(note, L"%lu bytes (safe .pw~)", (unsigned long)fsize);
+        BenchLog_Record(&B.log, L"Storage", L"File_SaveSafe", mode, ms,
+                        (unsigned long)fsize,
+                        Bench_KBPerSec((unsigned long)fsize, ms),
+                        L"KB/s", ok, note);
+
+        if (ok == BENCH_PASS && Doc_Init(&loaded) == PW_OK) {
+            t0 = GetTickCount();
+            st = File_Load(filePath, &loaded, &info);
+            ms = GetTickCount() - t0;
+            readMs = File_LastReadMs();
+            decMs = (ms >= readMs) ? (ms - readMs) : 0;
+            ok = (st == FILE_OK && Doc_Length(&loaded) == origLen &&
+                  Bench_HashDoc(&loaded) == origHash) ? BENCH_PASS : BENCH_FAIL;
+            wsprintfW(note, L"read %lu ms, decode %lu ms",
+                      (unsigned long)readMs, (unsigned long)decMs);
+            BenchLog_Record(&B.log, L"Storage", L"File_Load", mode, ms,
+                            (unsigned long)fsize,
+                            Bench_KBPerSec((unsigned long)fsize, ms),
+                            L"KB/s", ok, note);
+            Doc_Free(&loaded);
+        }
+        DeleteFileW(filePath);
+    }
+}
+
+static void RunStorageBench(void)
+{
+    int cLen = 0, cCap = 0;
+    wchar_t *corpus;
+    unsigned long origHash;
+    PwDoc doc;
+    wchar_t cardPath[MAX_PATH];
+
+    if (B.cancel) return;
+    BenchLog_Section(&B.log, L"Storage I/O (File_SaveSafe / File_Load)");
+
+    corpus = Bench_MakeCorpus(Bench_ProfileChars(B.profile), &cLen, &cCap);
+    if (!corpus || Doc_Init(&doc) != PW_OK) {
+        Pw_Free(corpus);
+        BenchLog_Record(&B.log, L"Storage", L"Setup", L"", 0, 0, 0, L"",
+                        BENCH_FAIL, L"out of memory");
+        return;
+    }
+    origHash = Bench_HashText(corpus, cLen);
+    if (Doc_Adopt(&doc, corpus, cLen, cCap) != PW_OK) {
+        Pw_Free(corpus);
+        Doc_Free(&doc);
+        return;
+    }
+
+    CreateDirectoryW(L"\\Temp", NULL);
+    BenchStorageAt(L"ObjStore", L"\\Temp\\pwbench_io.tmp", &doc, origHash, cLen);
+
+    if (B.useCard && B.cardName[0] && !B.cancel) {
+        wsprintfW(cardPath, L"\\%s\\pwbench_io.tmp", B.cardName);
+        BenchStorageAt(L"Card", cardPath, &doc, origHash, cLen);
+    } else if (!B.cardName[0]) {
+        BenchLog_Record(&B.log, L"Storage", L"Storage Card", L"skipped", 0, 0, 0, L"",
+                        BENCH_SKIP, L"no card detected");
+    }
+
+    Doc_Free(&doc);
+}
+
+/* ---- Raw CE GDI Microbenchmarks ------------------------------------- */
+
+static HBRUSH MakePatternBrush(HDC dc, int w, int h, COLORREF bg, COLORREF fg,
+                               int stripeX, int stripeW, int dotted, HBITMAP *keep)
+{
+    HDC mem = CreateCompatibleDC(dc);
+    HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
+    HBRUSH bBg = CreateSolidBrush(bg);
+    HBRUSH bFg = CreateSolidBrush(fg);
+    HBRUSH out = NULL;
+    HGDIOBJ old;
+    RECT r;
+    int y;
+
+    *keep = NULL;
+    if (mem && bmp && bBg && bFg) {
+        old = SelectObject(mem, bmp);
+        r.left = 0; r.top = 0; r.right = w; r.bottom = h;
+        FillRect(mem, &r, bBg);
+        r.left = stripeX;
+        r.right = stripeX + stripeW;
+        for (y = 0; y < h; y += dotted ? 2 : h) {
+            r.top = y;
+            r.bottom = dotted ? y + 1 : h;
+            FillRect(mem, &r, bFg);
+        }
+        SelectObject(mem, old);
+        out = CreatePatternBrush(bmp);
+        if (out) {
+            *keep = bmp;
+            bmp = NULL;
+        }
+    }
+    if (bmp) DeleteObject(bmp);
+    if (bBg) DeleteObject(bBg);
+    if (bFg) DeleteObject(bFg);
+    if (mem) DeleteDC(mem);
+    return out;
+}
+
+static void RunGdiBench(void)
+{
+    HDC dc, memDc;
+    RECT rc, r;
+    int sw, sh, rows, rowH, i, lineLen;
+    HFONT oldFont;
+    TEXTMETRICW tm;
+    HBRUSH bWhite, bBlack, bPat8, bPatWide;
+    HBITMAP bmpPat8 = NULL, bmpPatWide = NULL, offBmp = NULL;
+    DWORD t0, ms;
+    unsigned long reps;
+    wchar_t sampleLine[84];
+    wchar_t note[96];
+
+    if (B.cancel) return;
+    BenchLog_Section(&B.log, L"Raw CE GDI Microbenchmarks");
+
+    ShowStage(1);
+    SetBanner(L"GDI: preparing stage...");
+    PumpAll(16);
+
+    GetClientRect(B.stage, &rc);
+    sw = rc.right - rc.left;
+    sh = rc.bottom - rc.top;
+    if (sw < 16 || sh < 16) {
+        BenchLog_Record(&B.log, L"GDI", L"Stage size", L"", 0, 0, 0, L"",
+                        BENCH_FAIL, L"stage too small");
+        ShowStage(0);
+        return;
+    }
+
+    dc = GetDC(B.stage);
+    if (!dc) {
+        ShowStage(0);
+        return;
+    }
+    oldFont = B.editFont ? (HFONT)SelectObject(dc, B.editFont) : NULL;
+    GetTextMetricsW(dc, &tm);
+    rowH = tm.tmHeight > 0 ? tm.tmHeight : 14;
+    rows = sh / rowH;
+    if (rows < 1) rows = 1;
+
+    for (i = 0; i < 80; i++) {
+        sampleLine[i] = (wchar_t)(L'a' + (i % 26));
+        if (i % 8 == 7) sampleLine[i] = L' ';
+    }
+    sampleLine[80] = 0;
+    lineLen = 80;
+
+    bWhite = CreateSolidBrush(RGB(255, 255, 255));
+    bBlack = CreateSolidBrush(RGB(0, 0, 0));
+    bPat8 = MakePatternBrush(dc, 8, 8, RGB(0, 0, 0), RGB(255, 255, 255),
+                             0, 8, 1, &bmpPat8);
+    bPatWide = MakePatternBrush(dc, B.screenW + 2, 8, RGB(0, 0, 0), RGB(255, 255, 255),
+                                sw > 20 ? sw - 20 : 4, 2, !B.colorScreen, &bmpPatWide);
+
+    /* GDI-1: FillRect full stage — solid brush */
+    SetBanner(L"GDI: FillRect solid brush...");
+    reps = 0;
+    t0 = GetTickCount();
+    do {
+        FillRect(dc, &rc, (reps & 1UL) ? bWhite : bBlack);
+        reps++;
+        ms = GetTickCount() - t0;
+    } while (ms < GDI_TARGET_MS && reps < 200UL);
+    wsprintfW(note, L"%dx%d, %lu us/frame", sw, sh, Bench_UsPerOp(ms, reps));
+    BenchLog_Record(&B.log, L"GDI", L"FillRect full", L"solid brush", ms, reps,
+                    Bench_RatePerSec(reps, ms), L"fps", BENCH_PASS, note);
+    PumpAll(8);
+
+    /* GDI-2: FillRect full stage — 8x8 pattern brush (DotBrush) */
+    if (bPat8 && !B.cancel) {
+        SetBanner(L"GDI: FillRect 8x8 pattern brush...");
+        reps = 0;
+        t0 = GetTickCount();
+        do {
+            FillRect(dc, &rc, bPat8);
+            reps++;
+            ms = GetTickCount() - t0;
+        } while (ms < GDI_TARGET_MS && reps < 200UL);
+        wsprintfW(note, L"DotBrush 8x8, %lu us/frame", Bench_UsPerOp(ms, reps));
+        BenchLog_Record(&B.log, L"GDI", L"FillRect full", L"8x8 pattern", ms, reps,
+                        Bench_RatePerSec(reps, ms), L"fps", BENCH_PASS, note);
+        PumpAll(8);
+    }
+
+    /* GDI-3: FillRect full stage — screen-wide pattern brush (View_OnCtlColor guideBrush!) */
+    if (bPatWide && !B.cancel) {
+        SetBanner(L"GDI: FillRect screen-wide pattern brush...");
+        reps = 0;
+        t0 = GetTickCount();
+        do {
+            FillRect(dc, &rc, bPatWide);
+            reps++;
+            ms = GetTickCount() - t0;
+        } while (ms < GDI_TARGET_MS && reps < 100UL);
+        wsprintfW(note, L"%dx8 guideBrush, %lu us/frame", B.screenW + 2, Bench_UsPerOp(ms, reps));
+        BenchLog_Record(&B.log, L"GDI", L"FillRect full", L"wide pattern", ms, reps,
+                        Bench_RatePerSec(reps, ms), L"fps", BENCH_PASS, note);
+        PumpAll(8);
+    }
+
+    /* GDI-4: 2px vertical reflow stripe — solid vs 8x8 pattern (per-row vs 1 rect) */
+    if (!B.cancel) {
+        int gx = sw > 40 ? sw - 30 : sw / 2;
+
+        SetBanner(L"GDI: 2px stripe solid vs pattern...");
+        r.left = gx; r.right = gx + 2;
+        reps = 0;
+        t0 = GetTickCount();
+        do {
+            for (i = 0; i < rows; i++) {
+                r.top = i * rowH;
+                r.bottom = r.top + rowH;
+                FillRect(dc, &r, bBlack);
+            }
+            reps++;
+            ms = GetTickCount() - t0;
+        } while (ms < GDI_TARGET_MS && reps < 400UL);
+        wsprintfW(note, L"%d row rects, %lu us/pass", rows, Bench_UsPerOp(ms, reps));
+        BenchLog_Record(&B.log, L"GDI", L"Stripe 2px per-row", L"solid", ms, reps,
+                        Bench_RatePerSec(reps, ms), L"ops/s", BENCH_PASS, note);
+
+        if (bPat8) {
+            reps = 0;
+            t0 = GetTickCount();
+            do {
+                for (i = 0; i < rows; i++) {
+                    r.top = i * rowH;
+                    r.bottom = r.top + rowH;
+                    FillRect(dc, &r, bPat8);
+                }
+                reps++;
+                ms = GetTickCount() - t0;
+            } while (ms < GDI_TARGET_MS && reps < 400UL);
+            wsprintfW(note, L"%d row rects, %lu us/pass", rows, Bench_UsPerOp(ms, reps));
+            BenchLog_Record(&B.log, L"GDI", L"Stripe 2px per-row", L"8x8 pattern", ms, reps,
+                            Bench_RatePerSec(reps, ms), L"ops/s", BENCH_PASS, note);
+
+            r.top = 0; r.bottom = sh;
+            reps = 0;
+            t0 = GetTickCount();
+            do {
+                FillRect(dc, &r, bPat8);
+                reps++;
+                ms = GetTickCount() - t0;
+            } while (ms < GDI_TARGET_MS && reps < 400UL);
+            wsprintfW(note, L"1 full rect, %lu us/pass", Bench_UsPerOp(ms, reps));
+            BenchLog_Record(&B.log, L"GDI", L"Stripe 2px 1-rect", L"8x8 pattern", ms, reps,
+                            Bench_RatePerSec(reps, ms), L"ops/s", BENCH_PASS, note);
+        }
+        PumpAll(8);
+    }
+
+    /* GDI-5: ExtTextOutW direct to screen (Plain vs Inverse) */
+    if (!B.cancel) {
+        int inv;
+        for (inv = 0; inv < 2 && !B.cancel; inv++) {
+            SetBanner(inv ? L"GDI: ExtTextOutW direct (Inverse)..."
+                          : L"GDI: ExtTextOutW direct (Plain)...");
+            SetBkColor(dc, inv ? RGB(0, 0, 0) : RGB(255, 255, 255));
+            SetTextColor(dc, inv ? RGB(255, 255, 255) : RGB(0, 0, 0));
+            reps = 0;
+            t0 = GetTickCount();
+            do {
+                for (i = 0; i < rows; i++) {
+                    r.left = 0; r.right = sw;
+                    r.top = i * rowH; r.bottom = r.top + rowH;
+                    ExtTextOutW(dc, 2, r.top, ETO_OPAQUE | ETO_CLIPPED, &r,
+                                sampleLine, (UINT)lineLen, NULL);
+                }
+                reps++;
+                ms = GetTickCount() - t0;
+            } while (ms < GDI_TARGET_MS && reps < 100UL);
+            wsprintfW(note, L"%d rows x 80ch, %lu us/page", rows, Bench_UsPerOp(ms, reps));
+            BenchLog_Record(&B.log, L"GDI", L"ExtTextOutW direct",
+                            inv ? L"Inverse" : L"Plain", ms, reps,
+                            Bench_RatePerSec(reps, ms), L"fps", BENCH_PASS, note);
+            PumpAll(8);
+        }
+    }
+
+    /* GDI-6: Off-screen CreateCompatibleBitmap + ExtTextOutW + BitBlt (0.5 custom view path) */
+    if (!B.cancel) {
+        SetBanner(L"GDI: off-screen draw + BitBlt...");
+        memDc = CreateCompatibleDC(dc);
+        offBmp = memDc ? CreateCompatibleBitmap(dc, sw, sh) : NULL;
+        if (memDc && offBmp) {
+            HGDIOBJ oldB = SelectObject(memDc, offBmp);
+            HGDIOBJ oldF = B.editFont ? SelectObject(memDc, B.editFont) : NULL;
+            DWORD drawMs = 0, bltMs = 0, td, tb;
+
+            SetBkColor(memDc, RGB(0, 0, 0));
+            SetTextColor(memDc, RGB(255, 255, 255));
+            reps = 0;
+            t0 = GetTickCount();
+            do {
+                td = GetTickCount();
+                for (i = 0; i < rows; i++) {
+                    r.left = 0; r.right = sw;
+                    r.top = i * rowH; r.bottom = r.top + rowH;
+                    ExtTextOutW(memDc, 2, r.top, ETO_OPAQUE | ETO_CLIPPED, &r,
+                                sampleLine, (UINT)lineLen, NULL);
+                }
+                tb = GetTickCount();
+                drawMs += tb - td;
+                BitBlt(dc, 0, 0, sw, sh, memDc, 0, 0, SRCCOPY);
+                bltMs += GetTickCount() - tb;
+                reps++;
+                ms = GetTickCount() - t0;
+            } while (ms < GDI_TARGET_MS && reps < 100UL);
+
+            wsprintfW(note, L"draw %lu ms, blt %lu ms, %lu us/page",
+                      (unsigned long)drawMs, (unsigned long)bltMs,
+                      Bench_UsPerOp(ms, reps));
+            BenchLog_Record(&B.log, L"GDI", L"Offscreen + BitBlt", L"Inverse", ms, reps,
+                            Bench_RatePerSec(reps, ms), L"fps", BENCH_PASS, note);
+
+            if (oldF) SelectObject(memDc, oldF);
+            SelectObject(memDc, oldB);
+        } else {
+            BenchLog_Record(&B.log, L"GDI", L"Offscreen + BitBlt", L"", 0, 0, 0, L"",
+                            BENCH_FAIL, L"CreateCompatibleBitmap failed");
+        }
+        if (offBmp) DeleteObject(offBmp);
+        if (memDc) DeleteDC(memDc);
+        PumpAll(8);
+    }
+
+    /* GDI-7: GetTextExtentPoint32W (whole 80-char line vs single char) */
+    if (!B.cancel) {
+        SIZE sz;
+
+        SetBanner(L"GDI: GetTextExtentPoint32W...");
+        reps = 0;
+        t0 = GetTickCount();
+        do {
+            for (i = 0; i < 50; i++) GetTextExtentPoint32W(dc, sampleLine, lineLen, &sz);
+            reps += 50UL;
+            ms = GetTickCount() - t0;
+        } while (ms < GDI_TARGET_MS && reps < 5000UL);
+        BenchLog_Record(&B.log, L"GDI", L"GetTextExtent (80ch)", L"line", ms, reps,
+                        Bench_RatePerSec(reps, ms), L"ops/s", BENCH_PASS, L"");
+
+        reps = 0;
+        t0 = GetTickCount();
+        do {
+            for (i = 0; i < 200; i++) {
+                wchar_t ch = sampleLine[i & 63];
+                GetTextExtentPoint32W(dc, &ch, 1, &sz);
+            }
+            reps += 200UL;
+            ms = GetTickCount() - t0;
+        } while (ms < GDI_TARGET_MS && reps < 20000UL);
+        BenchLog_Record(&B.log, L"GDI", L"GetTextExtent (1ch)", L"char", ms, reps,
+                        Bench_RatePerSec(reps, ms), L"ops/s", BENCH_PASS, L"");
+        PumpAll(8);
+    }
+
+    /* GDI-8: Screen-to-screen BitBlt 1-row scroll + paint 1 new bottom row */
+    if (!B.cancel && rows > 2) {
+        SetBanner(L"GDI: BitBlt 1-row scroll...");
+        SetBkColor(dc, RGB(255, 255, 255));
+        SetTextColor(dc, RGB(0, 0, 0));
+        reps = 0;
+        t0 = GetTickCount();
+        do {
+            BitBlt(dc, 0, 0, sw, (rows - 1) * rowH, dc, 0, rowH, SRCCOPY);
+            r.left = 0; r.right = sw;
+            r.top = (rows - 1) * rowH; r.bottom = r.top + rowH;
+            ExtTextOutW(dc, 2, r.top, ETO_OPAQUE | ETO_CLIPPED, &r,
+                        sampleLine, (UINT)lineLen, NULL);
+            reps++;
+            ms = GetTickCount() - t0;
+        } while (ms < GDI_TARGET_MS && reps < 200UL);
+        wsprintfW(note, L"shift + 1 row, %lu us/step", Bench_UsPerOp(ms, reps));
+        BenchLog_Record(&B.log, L"GDI", L"BitBlt 1-row scroll", L"screen", ms, reps,
+                        Bench_RatePerSec(reps, ms), L"fps", BENCH_PASS, note);
+        PumpAll(8);
+    }
+
+    if (oldFont) SelectObject(dc, oldFont);
+    if (bWhite) DeleteObject(bWhite);
+    if (bBlack) DeleteObject(bBlack);
+    if (bPat8) DeleteObject(bPat8);
+    if (bmpPat8) DeleteObject(bmpPat8);
+    if (bPatWide) DeleteObject(bPatWide);
+    if (bmpPatWide) DeleteObject(bmpPatWide);
+    ReleaseDC(B.stage, dc);
+    ShowStage(0);
+}
+
+/* ---- Real EDIT & view.c Deep-Dive Benchmarks ------------------------ */
+
+/* Hooks for Palmweaver's view.c when hosted inside g_stage. */
+static int BenchViewShortcut(UINT msg, WPARAM wp)
+{
+    (void)msg; (void)wp;
+    return 0;
+}
+
+static void BenchViewTextChanged(void)
+{
+    B.viewTextChanges++;
+}
+
+static void BenchViewCaretMoved(void)
+{
+    B.viewCaretMoves++;
+}
+
+static void BenchViewProblem(int what)
+{
+    (void)what;
+}
+
+static void BenchViewMessage(const wchar_t *text)
+{
+    Pw_StrCopy(B.lastViewMsg, 160, text ? text : L"");
+}
+
+static void BenchViewFocus(int gained, HWND other)
+{
+    (void)gained; (void)other;
+}
+
+/*
+ * Wait for all synchronous paints AND posted follow-up messages (such as
+ * view.c's VIEW_GUIDE_MSG / WM_PAINT / gutter repaint) to finish, recording
+ * the immediate UpdateWindow time vs. the posted-drain settle time.
+ */
+static void SettleStage(HWND target, DWORD *outPaintMs, DWORD *outPostMs)
+{
+    DWORD t0 = GetTickCount(), t1;
+
+    if (target) UpdateWindow(target);
+    if (B.stage) UpdateWindow(B.stage);
+    t1 = GetTickCount();
+    PumpAll(256);
+    if (target) UpdateWindow(target);
+    if (B.stage) UpdateWindow(B.stage);
+    if (outPaintMs) *outPaintMs = t1 - t0;
+    if (outPostMs) *outPostMs = GetTickCount() - t1;
+}
+
+/* Part A: Raw CE EDIT slice-size scaling (2K, 4K, 8K, 16K; wrap on/off). */
+static void RunRawEditScaling(const PwDoc *doc)
+{
+    static const int sizes[4] = { 2000, 4000, 8000, 16000 };
+    int wrap, si;
+    RECT rc;
+    wchar_t *buf;
+    int bufCap = 20000;
+
+    if (B.cancel) return;
+    BenchLog_Section(&B.log, L"Raw CE EDIT Slice-Size Scaling");
+
+    buf = Pw_AllocChars(bufCap);
+    if (!buf) {
+        BenchLog_Record(&B.log, L"EDIT", L"Raw scaling setup", L"", 0, 0, 0, L"",
+                        BENCH_FAIL, L"out of memory");
+        return;
+    }
+
+    GetClientRect(B.stage, &rc);
+
+    for (wrap = 1; wrap >= 0 && !B.cancel; wrap--) {
+        for (si = 0; si < 4 && !B.cancel; si++) {
+            PwSlice sl;
+            int rlen, got, i, rows, r;
+            DWORD style, t0, msSet, msGet, msChar, msEnt, msQuery;
+            HWND ed;
+            wchar_t mode[28], note[96];
+
+            wsprintfW(mode, L"%s %dK", wrap ? L"Wrap" : L"NoWrap", sizes[si] / 1000);
+            wsprintfW(note, L"EDIT scaling: %s...", mode);
+            SetBanner(note);
+            PumpAll(16);
+
+            Slice_Choose(doc, Doc_Length(doc) / 3, sizes[si], sizes[si], &sl);
+            rlen = Slice_Render(doc, sl.start, sl.end, buf, bufCap);
+            if (rlen <= 0) continue;
+
+            style = WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL;
+            if (!wrap) style |= WS_HSCROLL | ES_AUTOHSCROLL;
+
+            ed = CreateWindowW(L"EDIT", L"", style,
+                               0, 0, 0, 0,
+                               B.stage, (HMENU)ID_BENCH_RAW, B.inst, NULL);
+            if (!ed) {
+                BenchLog_Record(&B.log, L"EDIT", L"CreateWindow EDIT", mode, 0, 0, 0, L"",
+                                BENCH_FAIL, L"create failed");
+                continue;
+            }
+            MoveWindow(ed, 0, 0, rc.right, rc.bottom, TRUE);
+            if (B.editFont) SendMessageW(ed, WM_SETFONT, (WPARAM)B.editFont, FALSE);
+            SendMessageW(ed, EM_LIMITTEXT, (WPARAM)0x7FFFFFFE, 0);
+
+            /* 1. WM_SETTEXT + paint */
+            t0 = GetTickCount();
+            SendMessageW(ed, WM_SETTEXT, 0, (LPARAM)buf);
+            UpdateWindow(ed);
+            msSet = GetTickCount() - t0;
+
+            /* 2. WM_GETTEXT (10 reads, as SyncFromControl does per key) */
+            t0 = GetTickCount();
+            got = 0;
+            for (i = 0; i < 10; i++) {
+                got = (int)SendMessageW(ed, WM_GETTEXT, (WPARAM)bufCap, (LPARAM)buf);
+            }
+            msGet = GetTickCount() - t0;
+
+            /* 3. Typing 10 chars at top-of-slice + paint */
+            SendMessageW(ed, EM_SETSEL, 10, 10);
+            t0 = GetTickCount();
+            for (i = 0; i < 10; i++) {
+                SendMessageW(ed, WM_CHAR, (WPARAM)(L'a' + (i % 26)), 1);
+                UpdateWindow(ed);
+            }
+            msChar = GetTickCount() - t0;
+
+            /* 4. Pressing Enter 5 times near top of slice (re-wrap stress) */
+            t0 = GetTickCount();
+            for (i = 0; i < 5; i++) {
+                SendMessageW(ed, WM_CHAR, (WPARAM)L'\r', 1);
+                UpdateWindow(ed);
+            }
+            msEnt = GetTickCount() - t0;
+
+            /* 5. EM_LINEINDEX + EM_LINELENGTH + EM_POSFROMCHAR sweep x 10 (StripeRows cost) */
+            rows = (int)SendMessageW(ed, EM_GETLINECOUNT, 0, 0);
+            if (rows > 18) rows = 18;
+            t0 = GetTickCount();
+            for (i = 0; i < 10; i++) {
+                for (r = 0; r < rows; r++) {
+                    int idx = (int)SendMessageW(ed, EM_LINEINDEX, (WPARAM)r, 0);
+                    int ll = (idx >= 0) ? (int)SendMessageW(ed, EM_LINELENGTH, (WPARAM)idx, 0) : 0;
+                    if (ll > 0) SendMessageW(ed, EM_POSFROMCHAR, (WPARAM)(idx + ll - 1), 0);
+                }
+            }
+            msQuery = GetTickCount() - t0;
+
+            wsprintfW(note, L"%dch, get10=%lums, ch10=%lums, ent5=%lums, qry10=%lums",
+                      got, (unsigned long)msGet, (unsigned long)msChar,
+                      (unsigned long)msEnt, (unsigned long)msQuery);
+            BenchLog_Record(&B.log, L"EDIT", L"Raw WM_SETTEXT+ops", mode, msSet,
+                            (unsigned long)got,
+                            Bench_UsPerOp(msEnt, 5UL), L"us/ent",
+                            (got == rlen) ? BENCH_PASS : BENCH_FAIL, note);
+
+            DestroyWindow(ed);
+            PumpAll(16);
+        }
+    }
+
+    Pw_Free(buf);
+}
+
+/* Part B: Real Palmweaver view.c visual-mode matrix + SetSysColors cascade. */
+static void RunViewMatrix(void)
+{
+    typedef struct ViewModeSpec {
+        const wchar_t *name;
+        int wrap;
+        int gutter;
+        int guide;
+        int inverse;
+    } ViewModeSpec;
+
+    static const ViewModeSpec modes[5] = {
+        { L"Plain",              1, 0, 0, 0 },
+        { L"Plain+Gutter",       1, 1, 0, 0 },
+        { L"Plain+Gut+Guide",    1, 1, 1, 0 },
+        { L"Inverse+Gut+Guide",  1, 1, 1, 1 },
+        { L"NoWrap+Gut+Guide",   0, 1, 1, 0 }
+    };
+
+    int cLen = 0, cCap = 0, m, i;
+    wchar_t *corpus;
+    PwViewHooks hooks;
+    RECT rc;
+    COLORREF cText, cBack, cGuide;
+    wchar_t note[96];
+
+    if (B.cancel) return;
+    ShowStage(1);
+    SetBanner(L"View: building test document...");
+    PumpAll(16);
+
+    corpus = Bench_MakeCorpus(Bench_ProfileChars(B.profile), &cLen, &cCap);
+    if (!corpus || Doc_Init(&B.doc) != PW_OK) {
+        Pw_Free(corpus);
+        ShowStage(0);
+        BenchLog_Record(&B.log, L"View", L"Setup", L"", 0, 0, 0, L"",
+                        BENCH_FAIL, L"out of memory");
+        return;
+    }
+    B.docReady = 1;
+    Hist_Init(&B.hist, 200, 256L * 1024L);
+    if (Doc_Adopt(&B.doc, corpus, cLen, cCap) != PW_OK) {
+        Pw_Free(corpus);
+        Hist_Free(&B.hist);
+        Doc_Free(&B.doc);
+        B.docReady = 0;
+        ShowStage(0);
+        return;
+    }
+
+    /* Part A first (uses the same corpus, before View_Create takes g_stage). */
+    RunRawEditScaling(&B.doc);
+    if (B.cancel) {
+        Hist_Free(&B.hist);
+        Doc_Free(&B.doc);
+        B.docReady = 0;
+        ShowStage(0);
+        return;
+    }
+
+    BenchLog_Section(&B.log, L"Real Palmweaver view.c Matrix");
+
+    hooks.shortcut = BenchViewShortcut;
+    hooks.textChanged = BenchViewTextChanged;
+    hooks.caretMoved = BenchViewCaretMoved;
+    hooks.problem = BenchViewProblem;
+    hooks.message = BenchViewMessage;
+    hooks.focus = BenchViewFocus;
+
+    GetClientRect(B.stage, &rc);
+    View_SetTabWidth(4);
+    View_SetTabSpaces(0);
+    View_SetAutoWrap(0);
+    if (!View_Create(B.stage, B.inst, ID_BENCH_VIEW, &B.doc, &B.hist,
+                     B.editFont, 1, 1, &hooks)) {
+        Hist_Free(&B.hist);
+        Doc_Free(&B.doc);
+        B.docReady = 0;
+        ShowStage(0);
+        BenchLog_Record(&B.log, L"View", L"View_Create", L"", 0, 0, 0, L"",
+                        BENCH_FAIL, L"create failed");
+        return;
+    }
+    B.viewActive = 1;
+    View_Move(0, 0, rc.right, rc.bottom);
+
+    for (m = 0; m < 5 && !B.cancel; m++) {
+        const ViewModeSpec *sp = &modes[m];
+        DWORD t0, ms, paintMs, postMs, sumPaint, sumPost, maxStep;
+        int docLen;
+        HWND ed;
+
+        wsprintfW(note, L"View [%s]: configuring...", sp->name);
+        SetBanner(note);
+        PumpAll(16);
+
+        View_SetWrap(sp->wrap);
+        View_SetLineNumbers(sp->gutter);
+        if (sp->inverse) {
+            cText = RGB(255, 255, 255);
+            cBack = RGB(0, 0, 0);
+            cGuide = B.colorScreen ? RGB(160, 0, 0) : RGB(255, 255, 255);
+        } else {
+            cText = RGB(0, 0, 0);
+            cBack = RGB(255, 255, 255);
+            cGuide = B.colorScreen ? RGB(200, 100, 100) : RGB(0, 0, 0);
+        }
+        View_SetColors(cText, cBack, !B.colorScreen);
+        View_SetColumnGuide(sp->guide ? 72 : 0, cGuide);
+        View_Reload(0);
+        ed = View_Hwnd();
+        SettleStage(ed, NULL, NULL);
+
+        /* 1. Full repaint x 5 (exact CaptCE / window-expose repaint cost) */
+        wsprintfW(note, L"View [%s]: full repaint x5...", sp->name);
+        SetBanner(note);
+        sumPaint = sumPost = maxStep = 0;
+        t0 = GetTickCount();
+        for (i = 0; i < 5 && !B.cancel; i++) {
+            DWORD step0 = GetTickCount(), stepMs;
+            InvalidateRect(ed, NULL, TRUE);
+            SettleStage(ed, &paintMs, &postMs);
+            stepMs = GetTickCount() - step0;
+            sumPaint += paintMs;
+            sumPost += postMs;
+            if (stepMs > maxStep) maxStep = stepMs;
+        }
+        ms = GetTickCount() - t0;
+        wsprintfW(note, L"paint %lums, posted %lums, max %lums",
+                  (unsigned long)sumPaint, (unsigned long)sumPost, (unsigned long)maxStep);
+        BenchLog_Record(&B.log, L"View", L"Full repaint x5", sp->name, ms, 5UL,
+                        ms / 5UL, L"ms/op", BENCH_PASS, note);
+
+        /* 2. Typing 15 chars via WM_CHAR (includes EDIT + SyncFromControl + guide) */
+        wsprintfW(note, L"View [%s]: typing 15 chars...", sp->name);
+        SetBanner(note);
+        View_SetSel(10, 10);
+        SettleStage(ed, NULL, NULL);
+        sumPaint = sumPost = maxStep = 0;
+        t0 = GetTickCount();
+        for (i = 0; i < 15 && !B.cancel; i++) {
+            DWORD step0 = GetTickCount(), stepMs;
+            SendMessageW(ed, WM_CHAR, (WPARAM)(L'a' + (i % 26)), 1);
+            SettleStage(ed, &paintMs, &postMs);
+            stepMs = GetTickCount() - step0;
+            sumPaint += paintMs;
+            sumPost += postMs;
+            if (stepMs > maxStep) maxStep = stepMs;
+        }
+        ms = GetTickCount() - t0;
+        wsprintfW(note, L"sync+paint %lums, post %lums, max %lums",
+                  (unsigned long)(ms - sumPost), (unsigned long)sumPost, (unsigned long)maxStep);
+        BenchLog_Record(&B.log, L"View", L"Type 15 chars", sp->name, ms, 15UL,
+                        ms / 15UL, L"ms/op", BENCH_PASS, note);
+
+        /* 3. Pressing Enter 5 times (re-wrap + gutter + guide) */
+        wsprintfW(note, L"View [%s]: Enter x5...", sp->name);
+        SetBanner(note);
+        sumPost = maxStep = 0;
+        t0 = GetTickCount();
+        for (i = 0; i < 5 && !B.cancel; i++) {
+            DWORD step0 = GetTickCount(), stepMs;
+            SendMessageW(ed, WM_CHAR, (WPARAM)L'\r', 1);
+            SettleStage(ed, &paintMs, &postMs);
+            stepMs = GetTickCount() - step0;
+            sumPost += postMs;
+            if (stepMs > maxStep) maxStep = stepMs;
+        }
+        ms = GetTickCount() - t0;
+        wsprintfW(note, L"post %lums, max %lums",
+                  (unsigned long)sumPost, (unsigned long)maxStep);
+        BenchLog_Record(&B.log, L"View", L"Enter x5", sp->name, ms, 5UL,
+                        ms / 5UL, L"ms/op", BENCH_PASS, note);
+
+        /* Undo edits so document stays constant across modes */
+        while (View_Undo()) {}
+        SettleStage(ed, NULL, NULL);
+
+        /* 4. Vertical scroll burst via real View_OnScroll (12 line-downs + 2 page-downs) */
+        wsprintfW(note, L"View [%s]: scroll burst...", sp->name);
+        SetBanner(note);
+        {
+            HWND sb = GetDlgItem(B.stage, 1010);   /* VIEW_SB_ID in view.c */
+            sumPost = 0;
+            t0 = GetTickCount();
+            for (i = 0; i < 12 && !B.cancel; i++) {
+                if (sb) View_OnScroll(MAKEWPARAM(SB_LINEDOWN, 0), (LPARAM)sb);
+                else SendMessageW(ed, EM_LINESCROLL, 0, 1);
+                SettleStage(ed, &paintMs, &postMs);
+                sumPost += postMs;
+            }
+            for (i = 0; i < 2 && !B.cancel; i++) {
+                if (sb) View_OnScroll(MAKEWPARAM(SB_PAGEDOWN, 0), (LPARAM)sb);
+                else SendMessageW(ed, WM_KEYDOWN, VK_NEXT, 1);
+                SettleStage(ed, &paintMs, &postMs);
+                sumPost += postMs;
+            }
+            ms = GetTickCount() - t0;
+            wsprintfW(note, L"14 scrolls, post %lums", (unsigned long)sumPost);
+            BenchLog_Record(&B.log, L"View", L"Scroll burst (14)", sp->name, ms, 14UL,
+                            ms / 14UL, L"ms/op", BENCH_PASS, note);
+        }
+
+        /* 5. Slice reload jumps across document x 5 */
+        wsprintfW(note, L"View [%s]: slice reloads x5...", sp->name);
+        SetBanner(note);
+        docLen = Doc_Length(&B.doc);
+        sumPost = 0;
+        t0 = GetTickCount();
+        for (i = 0; i < 5 && !B.cancel; i++) {
+            int pos = (int)(((unsigned long)docLen * (unsigned long)(i + 1)) / 6UL);
+            View_Reload(pos);
+            SettleStage(ed, &paintMs, &postMs);
+            sumPost += postMs;
+        }
+        ms = GetTickCount() - t0;
+        wsprintfW(note, L"5 jumps, post %lums", (unsigned long)sumPost);
+        BenchLog_Record(&B.log, L"View", L"Slice reload x5", sp->name, ms, 5UL,
+                        ms / 5UL, L"ms/op", BENCH_PASS, note);
+    }
+
+    /* Part C: Optional SetSysColors focus-cascade test (Inverse+Gut+Guide active) */
+    if (B.testSysColors && !B.cancel) {
+        int el[2];
+        COLORREF orig[2], alt[2];
+        DWORD t0, msApply, msRestore, paintMs, postMs;
+        HWND ed;
+
+        SetBanner(L"View: SetSysColors focus cascade...");
+        View_SetWrap(1);
+        View_SetLineNumbers(1);
+        View_SetColors(RGB(255, 255, 255), RGB(0, 0, 0), !B.colorScreen);
+        View_SetColumnGuide(72, B.colorScreen ? RGB(160, 0, 0) : RGB(255, 255, 255));
+        View_Reload(0);
+        ed = View_Hwnd();
+        SettleStage(ed, NULL, NULL);
+
+        el[0] = COLOR_HIGHLIGHT;
+        el[1] = COLOR_HIGHLIGHTTEXT;
+        orig[0] = GetSysColor(COLOR_HIGHLIGHT);
+        orig[1] = GetSysColor(COLOR_HIGHLIGHTTEXT);
+        alt[0] = RGB(255, 255, 255);
+        alt[1] = RGB(0, 0, 0);
+
+        t0 = GetTickCount();
+        SetSysColors(2, el, alt);
+        SettleStage(ed, &paintMs, &postMs);
+        msApply = GetTickCount() - t0;
+
+        /* Always restore original system colors immediately. */
+        t0 = GetTickCount();
+        SetSysColors(2, el, orig);
+        SettleStage(ed, &paintMs, &postMs);
+        msRestore = GetTickCount() - t0;
+
+        wsprintfW(note, L"apply %lums, restore %lums",
+                  (unsigned long)msApply, (unsigned long)msRestore);
+        BenchLog_Record(&B.log, L"View", L"SetSysColors cascade", L"Inv+Gut+Guide",
+                        msApply + msRestore, 2UL, (msApply + msRestore) / 2UL,
+                        L"ms/op", BENCH_PASS, note);
+    }
+
+    B.viewActive = 0;
+    View_Destroy();
+    Hist_Free(&B.hist);
+    Doc_Free(&B.doc);
+    B.docReady = 0;
+    ShowStage(0);
+}
+
+/* ---- top-level run orchestration ------------------------------------ */
+
+static void UpdateMenuChecks(void)
+{
+    HMENU mRun, mOpt;
+
+    if (!B.cmdbar) return;
+    mRun = CommandBar_GetMenu(B.cmdbar, 0);
+    if (!mRun) return;
+    mOpt = mRun;   /* CommandBar_GetMenu(cb, 0) returns the top menu bar */
+
+    EnableMenuItem(mOpt, IDM_RUN_ALL,  MF_BYCOMMAND | (B.running ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(mOpt, IDM_RUN_CORE, MF_BYCOMMAND | (B.running ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(mOpt, IDM_RUN_GDI,  MF_BYCOMMAND | (B.running ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(mOpt, IDM_RUN_EDIT, MF_BYCOMMAND | (B.running ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(mOpt, IDM_SAVE,     MF_BYCOMMAND | (B.running || B.log.len == 0 ? MF_GRAYED : MF_ENABLED));
+
+    CheckMenuItem(mOpt, IDM_PROF_QUICK, MF_BYCOMMAND | (B.profile == BENCH_PROF_QUICK ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(mOpt, IDM_PROF_STD,   MF_BYCOMMAND | (B.profile == BENCH_PROF_STANDARD ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(mOpt, IDM_PROF_LARGE, MF_BYCOMMAND | (B.profile == BENCH_PROF_LARGE ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(mOpt, IDM_AUTOSAVE,   MF_BYCOMMAND | (B.autoSave ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(mOpt, IDM_SYSCOLORS,  MF_BYCOMMAND | (B.testSysColors ? MF_CHECKED : MF_UNCHECKED));
+    EnableMenuItem(mOpt, IDM_CARD,      MF_BYCOMMAND | (B.cardName[0] ? MF_ENABLED : MF_GRAYED));
+    CheckMenuItem(mOpt, IDM_CARD,       MF_BYCOMMAND | (B.cardName[0] && B.useCard ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(mOpt, IDM_FONT_10,    MF_BYCOMMAND | (B.outFontSize == 10 ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(mOpt, IDM_FONT_12,    MF_BYCOMMAND | (B.outFontSize == 12 ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(mOpt, IDM_FONT_14,    MF_BYCOMMAND | (B.outFontSize == 14 ? MF_CHECKED : MF_UNCHECKED));
+}
+
+static void RunSuite(int which)
+{
+    DWORD wall0, wallMs;
+    const wchar_t *name = L"Full Suite";
+
+    if (B.running) return;
+    if (which == RUN_CORE) name = L"Core + Storage";
+    else if (which == RUN_GDI) name = L"GDI Microbenchmarks";
+    else if (which == RUN_EDIT) name = L"EDIT & view.c Deep Dive";
+
+    B.running = 1;
+    B.cancel = 0;
+    B.bannerShown = 1;
+    Layout();
+    UpdateMenuChecks();
+
+    BenchLog_Clear(&B.log);
+    DetectHardware();
+    LogSystemInfo(name);
+    ShowLogInOutput();
+
+    wall0 = GetTickCount();
+
+    if (which == RUN_ALL || which == RUN_CORE) {
+        Bench_RunCore(&B.log, B.profile, TickNow, ProgressCb, NULL);
+        if (!B.cancel) RunStorageBench();
+        ShowLogInOutput();
+    }
+    if ((which == RUN_ALL || which == RUN_GDI) && !B.cancel) {
+        RunGdiBench();
+        ShowLogInOutput();
+    }
+    if ((which == RUN_ALL || which == RUN_EDIT) && !B.cancel) {
+        RunViewMatrix();
+        ShowLogInOutput();
+    }
+
+    wallMs = GetTickCount() - wall0;
+    if (B.cancel) BenchLog_Line(&B.log, L"\r\n[Cancelled by user]");
+    BenchLog_AppendSummary(&B.log, wallMs);
+    LogMemoryLine(L"RAM end");
+
+    if (B.autoSave) {
+        wchar_t saved[MAX_PATH];
+        if (SaveDetailedLog(saved, MAX_PATH)) {
+            Pw_StrCopy(B.lastLogPath, MAX_PATH, saved);
+            BenchLog_KeyVal(&B.log, L"Log saved", saved);
+        } else {
+            BenchLog_KeyVal(&B.log, L"Log saved", L"(failed to write log)");
+        }
+    }
+
+    B.bannerShown = 0;
+    B.running = 0;
+    Layout();
+    ShowStage(0);
+    ShowLogInOutput();
+    UpdateMenuChecks();
+}
+
+/* ---- window procedures ---------------------------------------------- */
+
+static LRESULT CALLBACK OutputProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == WM_KEYDOWN) {
+        if (wp == VK_CONTROL || wp == VK_MENU || wp == VK_SHIFT) return 0;
+        if (GetKeyState(VK_CONTROL) < 0) {
+            if (wp == 'R') { PostMessageW(B.main, WM_COMMAND, IDM_RUN_ALL, 0); return 0; }
+            if (wp == 'S') { PostMessageW(B.main, WM_COMMAND, IDM_SAVE, 0); return 0; }
+        }
+        /* Allow navigation/scrolling keys; block editing keys. */
+        if (wp == VK_UP || wp == VK_DOWN || wp == VK_LEFT || wp == VK_RIGHT ||
+            wp == VK_PRIOR || wp == VK_NEXT || wp == VK_HOME || wp == VK_END) {
+            return CallWindowProcW(B.outputOrig, hwnd, msg, wp, lp);
+        }
+        return 0;
+    }
+    if (msg == WM_CHAR || msg == WM_PASTE || msg == WM_CUT || msg == WM_CLEAR) {
+        return 0;
+    }
+    return CallWindowProcW(B.outputOrig, hwnd, msg, wp, lp);
+}
+
+static LRESULT CALLBACK StageWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (B.viewActive) {
+        if (msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORSTATIC) {
+            LRESULT brush;
+            if (View_OnCtlColor(msg, wp, lp, &brush)) return brush;
+        } else if (msg == WM_VSCROLL) {
+            if (View_OnScroll(wp, lp)) return 0;
+        } else if (msg == WM_COMMAND && LOWORD(wp) == ID_BENCH_VIEW &&
+                   HIWORD(wp) == EN_CHANGE) {
+            View_OnEditChange();
+            return 0;
+        }
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static HMENU BuildMenus(void)
+{
+    HMENU bar = CreateMenu();
+    HMENU mRun = CreatePopupMenu();
+    HMENU mOpt = CreatePopupMenu();
+    HMENU mProf = CreatePopupMenu();
+    HMENU mFont = CreatePopupMenu();
+
+    AppendMenuW(mRun, MF_STRING, IDM_RUN_ALL,  L"Run &All\tCtrl+R");
+    AppendMenuW(mRun, MF_STRING, IDM_RUN_CORE, L"Run &Core + Storage");
+    AppendMenuW(mRun, MF_STRING, IDM_RUN_GDI,  L"Run &GDI Microbenchmarks");
+    AppendMenuW(mRun, MF_STRING, IDM_RUN_EDIT, L"Run &EDIT / View Deep Dive");
+    AppendMenuW(mRun, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(mRun, MF_STRING, IDM_SAVE,     L"&Save Log...\tCtrl+S");
+    AppendMenuW(mRun, MF_STRING, IDM_EXIT,     L"E&xit");
+
+    AppendMenuW(mProf, MF_STRING, IDM_PROF_QUICK, L"&Quick (64 KB)");
+    AppendMenuW(mProf, MF_STRING, IDM_PROF_STD,   L"&Standard (256 KB)");
+    AppendMenuW(mProf, MF_STRING, IDM_PROF_LARGE, L"&Large (512 KB)");
+
+    AppendMenuW(mFont, MF_STRING, IDM_FONT_10, L"&10 px");
+    AppendMenuW(mFont, MF_STRING, IDM_FONT_12, L"&12 px");
+    AppendMenuW(mFont, MF_STRING, IDM_FONT_14, L"&14 px");
+
+    AppendMenuW(mOpt, MF_POPUP, (UINT)mProf, L"&Profile");
+    AppendMenuW(mOpt, MF_STRING, IDM_AUTOSAVE,  L"&Auto-save Log to \\");
+    AppendMenuW(mOpt, MF_STRING, IDM_CARD,      L"Include &Storage Card");
+    AppendMenuW(mOpt, MF_STRING, IDM_SYSCOLORS, L"Include &SetSysColors Test");
+    AppendMenuW(mOpt, MF_POPUP, (UINT)mFont, L"Output &Font");
+
+    AppendMenuW(bar, MF_POPUP, (UINT)mRun, L"&Run");
+    AppendMenuW(bar, MF_POPUP, (UINT)mOpt, L"&Options");
+    return bar;
+}
+
+static void SetOutputFontSize(int px)
+{
+    HFONT nf = MakeMonoFont(px);
+    if (!nf) return;
+    B.outFontSize = px;
+    if (B.output) SendMessageW(B.output, WM_SETFONT, (WPARAM)nf, TRUE);
+    if (B.outFont) DeleteObject(B.outFont);
+    B.outFont = nf;
+    UpdateMenuChecks();
+}
+
+static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg) {
+    case WM_CREATE:
+        B.main = hwnd;
+        DetectHardware();
+        B.useCard = B.cardName[0] ? 1 : 0;
+
+        B.cmdbar = CommandBar_Create(B.inst, hwnd, ID_BENCH_CMDBAR);
+        if (B.cmdbar) {
+            CommandBar_InsertMenubarEx(B.cmdbar, NULL, (LPTSTR)BuildMenus(), 0);
+            CommandBar_AddAdornments(B.cmdbar, 0, 0);
+        }
+
+        B.uiFont = MakeUiFont(12);
+        B.editFont = MakeMonoFont(14);
+        B.outFontSize = 12;
+        B.outFont = MakeMonoFont(B.outFontSize);
+
+        B.output = CreateWindowW(L"EDIT", L"",
+                                 WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL,
+                                 0, 0, 10, 10, hwnd, (HMENU)ID_BENCH_OUTPUT, B.inst, NULL);
+        if (B.output) {
+            SendMessageW(B.output, EM_LIMITTEXT, (WPARAM)0x7FFFFFFE, 0);
+            if (B.outFont) SendMessageW(B.output, WM_SETFONT, (WPARAM)B.outFont, FALSE);
+            B.outputOrig = (WNDPROC)SetWindowLongW(B.output, GWL_WNDPROC, (LONG)OutputProc);
+        }
+
+        B.stage = CreateWindowW(BENCH_STAGE_CLASS, L"",
+                                WS_CHILD | WS_CLIPCHILDREN,
+                                0, 0, 10, 10, hwnd, (HMENU)ID_BENCH_STAGE, B.inst, NULL);
+
+        Layout();
+        UpdateMenuChecks();
+
+        BenchLog_Clear(&B.log);
+        LogSystemInfo(L"Ready");
+        BenchLog_Line(&B.log, L"");
+        BenchLog_Line(&B.log, L"Choose Run > Run All (Ctrl+R) to start.");
+        BenchLog_Line(&B.log, L"Press Esc during a run to cancel after the current step.");
+        BenchLog_Line(&B.log, L"Logs save as UTF-8 text + CSV to \\pwbench_*.txt.");
+        ShowLogInOutput();
+        return 0;
+
+    case WM_SIZE:
+        Layout();
+        return 0;
+
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        if (dc) {
+            PaintBanner(dc);
+            EndPaint(hwnd, &ps);
+        }
+        return 0;
+    }
+
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORSTATIC:
+        if ((HWND)lp == B.output) {
+            SetBkColor((HDC)wp, RGB(255, 255, 255));
+            SetTextColor((HDC)wp, RGB(0, 0, 0));
+            return (LRESULT)GetStockObject(WHITE_BRUSH);
+        }
+        break;
+
+    case WM_INITMENUPOPUP:
+        UpdateMenuChecks();
+        break;
+
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case IDM_RUN_ALL:  RunSuite(RUN_ALL);  return 0;
+        case IDM_RUN_CORE: RunSuite(RUN_CORE); return 0;
+        case IDM_RUN_GDI:  RunSuite(RUN_GDI);  return 0;
+        case IDM_RUN_EDIT: RunSuite(RUN_EDIT); return 0;
+        case IDM_SAVE: {
+            wchar_t saved[MAX_PATH], msgBuf[MAX_PATH + 48];
+            if (SaveDetailedLog(saved, MAX_PATH)) {
+                Pw_StrCopy(B.lastLogPath, MAX_PATH, saved);
+                wsprintfW(msgBuf, L"Saved benchmark log to:\n%s", saved);
+                MessageBoxW(hwnd, msgBuf, BENCH_APP_TITLE, MB_OK | MB_ICONINFORMATION);
+            } else {
+                MessageBoxW(hwnd, L"Could not save the benchmark log.",
+                            BENCH_APP_TITLE, MB_OK | MB_ICONERROR);
+            }
+            return 0;
+        }
+        case IDM_EXIT:
+            DestroyWindow(hwnd);
+            return 0;
+        case IDM_PROF_QUICK: B.profile = BENCH_PROF_QUICK;    UpdateMenuChecks(); return 0;
+        case IDM_PROF_STD:   B.profile = BENCH_PROF_STANDARD; UpdateMenuChecks(); return 0;
+        case IDM_PROF_LARGE: B.profile = BENCH_PROF_LARGE;    UpdateMenuChecks(); return 0;
+        case IDM_AUTOSAVE:   B.autoSave = !B.autoSave;        UpdateMenuChecks(); return 0;
+        case IDM_CARD:       B.useCard = !B.useCard;          UpdateMenuChecks(); return 0;
+        case IDM_SYSCOLORS:  B.testSysColors = !B.testSysColors; UpdateMenuChecks(); return 0;
+        case IDM_FONT_10:    SetOutputFontSize(10);           return 0;
+        case IDM_FONT_12:    SetOutputFontSize(12);           return 0;
+        case IDM_FONT_14:    SetOutputFontSize(14);           return 0;
+        }
+        break;
+
+    case WM_CLOSE:
+        if (B.running) {
+            B.cancel = 1;
+            return 0;
+        }
+        DestroyWindow(hwnd);
+        return 0;
+
+    case WM_DESTROY:
+        if (B.viewActive) {
+            B.viewActive = 0;
+            View_Destroy();
+        }
+        if (B.docReady) {
+            Hist_Free(&B.hist);
+            Doc_Free(&B.doc);
+            B.docReady = 0;
+        }
+        if (B.cmdbar) CommandBar_Destroy(B.cmdbar);
+        B.cmdbar = NULL;
+        if (B.outFont) DeleteObject(B.outFont);
+        if (B.uiFont) DeleteObject(B.uiFont);
+        if (B.editFont) DeleteObject(B.editFont);
+        B.outFont = B.uiFont = B.editFont = NULL;
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+/* Work area minus HHTaskBar (CE 2.0's SPI_GETWORKAREA can include it). */
+static void GetWorkRect(RECT *rc)
+{
+    HWND tb;
+    RECT tr;
+
+    rc->left = 0;
+    rc->top = 0;
+    rc->right = GetSystemMetrics(SM_CXSCREEN);
+    rc->bottom = GetSystemMetrics(SM_CYSCREEN);
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, rc, 0);
+    tb = FindWindowW(TASKBAR_CLASS, NULL);
+    if (tb && IsWindowVisible(tb) && GetWindowRect(tb, &tr)) {
+        if (tr.top > rc->top && tr.top < rc->bottom) rc->bottom = tr.top;
+    }
+}
+
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
+                   LPWSTR lpCmdLine, int nCmdShow)
+{
+    static const WNDCLASSW zeroWc = {0};
+    WNDCLASSW wc;
+    MSG msg;
+    HWND hwnd;
+    RECT wr;
+    LONG style;
+
+    (void)hPrevInstance;
+    (void)lpCmdLine;
+    B.inst = hInstance;
+    B.profile = BENCH_PROF_STANDARD;
+    B.autoSave = 1;
+    B.testSysColors = 1;
+
+    if (BenchLog_Init(&B.log) != PW_OK) return 1;
+    InitCommonControls();
+
+    wc = zeroWc;
+    wc.lpfnWndProc = StageWndProc;
+    wc.hInstance = hInstance;
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.lpszClassName = BENCH_STAGE_CLASS;
+    if (!RegisterClassW(&wc)) {
+        BenchLog_Free(&B.log);
+        return 1;
+    }
+
+    wc = zeroWc;
+    wc.lpfnWndProc = MainWndProc;
+    wc.hInstance = hInstance;
+    wc.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_PWBENCH));
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.lpszClassName = BENCH_APP_CLASS;
+    if (!RegisterClassW(&wc)) {
+        BenchLog_Free(&B.log);
+        return 1;
+    }
+
+    GetWorkRect(&wr);
+    hwnd = CreateWindowW(BENCH_APP_CLASS, BENCH_APP_TITLE, WS_VISIBLE,
+                         wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top,
+                         NULL, NULL, hInstance, NULL);
+    if (!hwnd) {
+        BenchLog_Free(&B.log);
+        return 1;
+    }
+
+    style = GetWindowLongW(hwnd, GWL_STYLE);
+    if (style & WS_CAPTION) {
+        SetWindowLongW(hwnd, GWL_STYLE, style & ~WS_CAPTION);
+        SetWindowPos(hwnd, NULL, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    }
+
+    SendMessageW(hwnd, WM_SETICON, ICON_SMALL,
+                 (LPARAM)LoadImage(hInstance, MAKEINTRESOURCE(IDI_PWBENCH),
+                                   IMAGE_ICON, 16, 16, 0));
+    ShowWindow(hwnd, nCmdShow);
+    UpdateWindow(hwnd);
+
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    BenchLog_Free(&B.log);
+    return (int)msg.wParam;
+}

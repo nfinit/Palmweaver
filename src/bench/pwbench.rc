@@ -1,0 +1,7 @@
+/*
+ * pwbench.rc - Resources for Palmweaver Bench.
+ */
+#include <windows.h>
+#include "benchres.h"
+
+IDI_PWBENCH ICON "palmweaver.ico"
