@@ -2533,9 +2533,9 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                 WS_CHILD | WS_CLIPCHILDREN,
                                 0, 0, 10, 10, hwnd, (HMENU)ID_BENCH_STAGE, B.inst, NULL);
 
-        /* Start screen native controls */
+        /* Start screen native controls (WS_CLIPSIBLINGS prevents ComboBox/checkbox overlap). */
         B.cbProf = CreateWindowW(L"COMBOBOX", L"",
-                                 WS_CHILD | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
+                                 WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
                                  0, 0, 10, 90, hwnd, (HMENU)ID_CTL_PROFILE, B.inst, NULL);
         if (B.cbProf) {
             if (B.uiFont) SendMessageW(B.cbProf, WM_SETFONT, (WPARAM)B.uiFont, FALSE);
@@ -2544,30 +2544,30 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             SendMessageW(B.cbProf, CB_ADDSTRING, 0, (LPARAM)L"Large (512 KB)");
         }
         B.chkCard = CreateWindowW(L"BUTTON", L"Test Storage Card (UTF-8)",
-                                  WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
+                                  WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | BS_AUTOCHECKBOX,
                                   0, 0, 10, 10, hwnd, (HMENU)ID_CTL_CARD, B.inst, NULL);
         B.chkAuto = CreateWindowW(L"BUTTON", L"Auto-save log to \\",
-                                  WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
+                                  WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | BS_AUTOCHECKBOX,
                                   0, 0, 10, 10, hwnd, (HMENU)ID_CTL_AUTOSAVE, B.inst, NULL);
         B.btnRun  = CreateWindowW(L"BUTTON", L"Run Full Benchmark",
-                                  WS_CHILD | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                                  WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | BS_DEFPUSHBUTTON,
                                   0, 0, 10, 10, hwnd, (HMENU)ID_BTN_RUN, B.inst, NULL);
         B.btnCore = CreateWindowW(L"BUTTON", L"Core Only",
-                                  WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+                                  WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | BS_PUSHBUTTON,
                                   0, 0, 10, 10, hwnd, (HMENU)ID_BTN_CORE, B.inst, NULL);
         B.btnLog1 = CreateWindowW(L"BUTTON", L"View Log",
-                                  WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+                                  WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | BS_PUSHBUTTON,
                                   0, 0, 10, 10, hwnd, (HMENU)ID_BTN_LOG1, B.inst, NULL);
 
         /* Results screen native controls */
         B.btnCopy  = CreateWindowW(L"BUTTON", L"Copy",
-                                   WS_CHILD | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                                   WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | BS_DEFPUSHBUTTON,
                                    0, 0, 10, 10, hwnd, (HMENU)ID_BTN_COPY, B.inst, NULL);
         B.btnLog2  = CreateWindowW(L"BUTTON", L"Full Log",
-                                   WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+                                   WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | BS_PUSHBUTTON,
                                    0, 0, 10, 10, hwnd, (HMENU)ID_BTN_LOG2, B.inst, NULL);
         B.btnAgain = CreateWindowW(L"BUTTON", L"Run Again (Ctrl+R)",
-                                   WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+                                   WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | BS_PUSHBUTTON,
                                    0, 0, 10, 10, hwnd, (HMENU)ID_BTN_AGAIN, B.inst, NULL);
 
         if (B.uiFont) {
@@ -2634,6 +2634,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         break;
 
     case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
         if ((HWND)lp == B.output) {
             SetBkColor((HDC)wp, RGB(255, 255, 255));
             SetTextColor((HDC)wp, RGB(0, 0, 0));
@@ -2797,6 +2798,56 @@ static void GetWorkRect(RECT *rc)
     }
 }
 
+/* Cycle focus across the active dashboard screen's controls without
+ * calling IsDialogMessageW on a non-dialog CommandBar window (which hangs
+ * in GWES on CE 2.0 when clicking BS_AUTOCHECKBOX controls). */
+static void CycleDashFocus(int back)
+{
+    HWND list[6];
+    int n = 0, i, cur = -1;
+    HWND f = GetFocus();
+
+    if (!B.hasResults) {
+        if (B.cbProf)  list[n++] = B.cbProf;
+        if (B.chkCard && IsWindowEnabled(B.chkCard)) list[n++] = B.chkCard;
+        if (B.chkAuto) list[n++] = B.chkAuto;
+        if (B.btnRun)  list[n++] = B.btnRun;
+        if (B.btnCore) list[n++] = B.btnCore;
+        if (B.btnLog1) list[n++] = B.btnLog1;
+    } else {
+        if (B.btnCopy)  list[n++] = B.btnCopy;
+        if (B.btnLog2)  list[n++] = B.btnLog2;
+        if (B.btnAgain) list[n++] = B.btnAgain;
+    }
+    if (n <= 0) return;
+    for (i = 0; i < n; i++) {
+        if (list[i] == f) {
+            cur = i;
+            break;
+        }
+    }
+    if (cur < 0) cur = 0;
+    else cur = back ? (cur + n - 1) % n : (cur + 1) % n;
+    SetFocus(list[cur]);
+}
+
+static int HandleDashReturn(HWND hwnd)
+{
+    HWND f = GetFocus();
+
+    if (f == B.cbProf && SendMessageW(B.cbProf, CB_GETDROPPEDSTATE, 0, 0)) {
+        return 0;   /* let open dropdown handle Enter */
+    }
+    if (f == B.btnRun)   { PostMessageW(hwnd, WM_COMMAND, ID_BTN_RUN, 0);   return 1; }
+    if (f == B.btnCore)  { PostMessageW(hwnd, WM_COMMAND, ID_BTN_CORE, 0);  return 1; }
+    if (f == B.btnLog1)  { PostMessageW(hwnd, WM_COMMAND, ID_BTN_LOG1, 0);  return 1; }
+    if (f == B.btnCopy)  { PostMessageW(hwnd, WM_COMMAND, ID_BTN_COPY, 0);  return 1; }
+    if (f == B.btnLog2)  { PostMessageW(hwnd, WM_COMMAND, ID_BTN_LOG2, 0);  return 1; }
+    if (f == B.btnAgain) { PostMessageW(hwnd, WM_COMMAND, ID_BTN_AGAIN, 0); return 1; }
+    PostMessageW(hwnd, WM_COMMAND, B.hasResults ? IDM_COPY_SUMMARY : IDM_RUN_ALL, 0);
+    return 1;
+}
+
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                    LPWSTR lpCmdLine, int nCmdShow)
 {
@@ -2839,7 +2890,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     }
 
     GetWorkRect(&wr);
-    hwnd = CreateWindowW(BENCH_APP_CLASS, BENCH_APP_TITLE, WS_VISIBLE,
+    hwnd = CreateWindowW(BENCH_APP_CLASS, BENCH_APP_TITLE,
+                         WS_VISIBLE | WS_CLIPCHILDREN,
                          wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top,
                          NULL, NULL, hInstance, NULL);
     if (!hwnd) {
@@ -2863,31 +2915,37 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     FocusCurrentView();
 
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
-        if (msg.message == WM_KEYDOWN && !B.running && GetKeyState(VK_CONTROL) < 0) {
-            if (msg.wParam == 'R') {
-                PostMessageW(hwnd, WM_COMMAND, IDM_RUN_ALL, 0);
-                continue;
-            }
-            if (msg.wParam == 'S') {
-                PostMessageW(hwnd, WM_COMMAND, IDM_SAVE, 0);
-                continue;
-            }
-            if (msg.wParam == 'C') {
-                int passToEdit = 0;
-                if (GetFocus() == B.output && B.viewMode == VIEW_LOG) {
-                    DWORD s = 0, e = 0;
-                    SendMessageW(B.output, EM_GETSEL, (WPARAM)&s, (LPARAM)&e);
-                    if (s != e) passToEdit = 1;
+        if (msg.message == WM_KEYDOWN && !B.running) {
+            if (GetKeyState(VK_CONTROL) < 0) {
+                if (msg.wParam == 'R') {
+                    PostMessageW(hwnd, WM_COMMAND, IDM_RUN_ALL, 0);
+                    continue;
                 }
-                if (!passToEdit) {
-                    PostMessageW(hwnd, WM_COMMAND, IDM_COPY_SUMMARY, 0);
+                if (msg.wParam == 'S') {
+                    PostMessageW(hwnd, WM_COMMAND, IDM_SAVE, 0);
+                    continue;
+                }
+                if (msg.wParam == 'C') {
+                    int passToEdit = 0;
+                    if (GetFocus() == B.output && B.viewMode == VIEW_LOG) {
+                        DWORD s = 0, e = 0;
+                        SendMessageW(B.output, EM_GETSEL, (WPARAM)&s, (LPARAM)&e);
+                        if (s != e) passToEdit = 1;
+                    }
+                    if (!passToEdit) {
+                        PostMessageW(hwnd, WM_COMMAND, IDM_COPY_SUMMARY, 0);
+                        continue;
+                    }
+                }
+            } else if (B.viewMode == VIEW_DASH && !B.stageShown) {
+                if (msg.wParam == VK_TAB) {
+                    CycleDashFocus(GetKeyState(VK_SHIFT) < 0);
+                    continue;
+                }
+                if (msg.wParam == VK_RETURN && HandleDashReturn(hwnd)) {
                     continue;
                 }
             }
-        }
-        if (B.viewMode == VIEW_DASH && !B.running && !B.stageShown &&
-            IsDialogMessageW(hwnd, &msg)) {
-            continue;
         }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
