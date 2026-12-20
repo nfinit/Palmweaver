@@ -688,7 +688,7 @@ int BenchLog_FormatBrief(const PwBenchLog *log, const PwBenchScore *sc,
 {
     const PwBenchResult *r;
     wchar_t num[24];
-    int anyHi = 0;
+    int anyEd = 0, anyIo = 0;
 
     if (!log || !sc || !dst || cap < 64) return PW_EINVAL;
     dst[0] = 0;
@@ -697,47 +697,60 @@ int BenchLog_FormatBrief(const PwBenchLog *log, const PwBenchScore *sc,
         Pw_StrAppend(dst, cap, metaLines);
     }
 
-    Pw_StrAppend(dst, cap, L"Scorecard (HP 620LX=100): ");
+    Pw_StrAppend(dst, cap, L"Score (620LX=100): ");
     AppendBriefScore(dst, cap, L"Overall ", sc->overall);
-    AppendBriefScore(dst, cap, L" | CPU ", sc->cpu);
+    Pw_StrAppend(dst, cap, L"\r\n  ");
+    AppendBriefScore(dst, cap, L"CPU ", sc->cpu);
     AppendBriefScore(dst, cap, L" | RAM ", sc->objStore);
     if (sc->card > 0UL) AppendBriefScore(dst, cap, L" | Card ", sc->card);
     AppendBriefScore(dst, cap, L" | GDI ", sc->gdi);
     AppendBriefScore(dst, cap, L" | Editor ", sc->editor);
     Pw_StrAppend(dst, cap, L"\r\n");
 
-    /* Compact real-world highlights row. */
+    /* Line 1 of highlights: Editor & display responsiveness (<= 58 chars). */
     r = FindRow(log, L"View", L"Type 15 chars", L"Inverse+Gut+Guide");
     if (r) {
-        Pw_StrAppend(dst, cap, anyHi ? L" | " : L"Highlights: ");
+        Pw_StrAppend(dst, cap, anyEd ? L" | " : L"Editor: ");
         Pw_StrAppend(dst, cap, L"Type ");
         Bench_FormatULong(r->rate, num, 24);
         Pw_StrAppend(dst, cap, num);
         Pw_StrAppend(dst, cap, L"ms");
-        anyHi = 1;
+        anyEd = 1;
     }
     r = FindRow(log, L"View", L"Scroll burst (14)", L"Inverse+Gut+Guide");
     if (r) {
-        Pw_StrAppend(dst, cap, anyHi ? L" | " : L"Highlights: ");
+        Pw_StrAppend(dst, cap, anyEd ? L" | " : L"Editor: ");
         Pw_StrAppend(dst, cap, L"Scroll ");
         Bench_FormatULong(r->rate, num, 24);
         Pw_StrAppend(dst, cap, num);
         Pw_StrAppend(dst, cap, L"ms");
-        anyHi = 1;
+        anyEd = 1;
     }
+    r = FindRow(log, L"GDI", L"BitBlt 1-row scroll", L"screen");
+    if (r) {
+        Pw_StrAppend(dst, cap, anyEd ? L" | " : L"Editor: ");
+        Pw_StrAppend(dst, cap, L"BitBlt ");
+        Bench_FormatULong(r->rate, num, 24);
+        Pw_StrAppend(dst, cap, num);
+        Pw_StrAppend(dst, cap, L" fps");
+        anyEd = 1;
+    }
+    if (anyEd) Pw_StrAppend(dst, cap, L"\r\n");
+
+    /* Line 2 of highlights: Text & storage throughput (<= 58 chars). */
     r = FindRow(log, L"TextIO", L"Text_Save (mem)", L"UTF-8 CRLF");
     if (r) {
-        Pw_StrAppend(dst, cap, anyHi ? L" | " : L"Highlights: ");
-        Pw_StrAppend(dst, cap, L"UTF-8 Save ");
+        Pw_StrAppend(dst, cap, anyIo ? L" | " : L"I/O: ");
+        Pw_StrAppend(dst, cap, L"UTF-8 ");
         Bench_FormatULong(r->rate, num, 24);
         Pw_StrAppend(dst, cap, num);
         Pw_StrAppend(dst, cap, L" KB/s");
-        anyHi = 1;
+        anyIo = 1;
     }
     r = FindRow(log, L"Storage", L"File_SaveSafe", L"ObjStore UTF-8");
     if (r) {
         const PwBenchResult *rl = FindRow(log, L"Storage", L"File_Load", L"ObjStore UTF-8");
-        Pw_StrAppend(dst, cap, anyHi ? L" | " : L"Highlights: ");
+        Pw_StrAppend(dst, cap, anyIo ? L" | " : L"I/O: ");
         Pw_StrAppend(dst, cap, L"RAM ");
         Bench_FormatULong(r->rate, num, 24);
         Pw_StrAppend(dst, cap, num);
@@ -746,13 +759,12 @@ int BenchLog_FormatBrief(const PwBenchLog *log, const PwBenchScore *sc,
             Bench_FormatULong(rl->rate, num, 24);
             Pw_StrAppend(dst, cap, num);
         }
-        Pw_StrAppend(dst, cap, L" KB/s");
-        anyHi = 1;
+        anyIo = 1;
     }
     r = FindRow(log, L"Storage", L"File_SaveSafe", L"Card UTF-8");
     if (r) {
         const PwBenchResult *rl = FindRow(log, L"Storage", L"File_Load", L"Card UTF-8");
-        Pw_StrAppend(dst, cap, anyHi ? L" | " : L"Highlights: ");
+        Pw_StrAppend(dst, cap, anyIo ? L" | " : L"I/O: ");
         Pw_StrAppend(dst, cap, L"Card ");
         Bench_FormatULong(r->rate, num, 24);
         Pw_StrAppend(dst, cap, num);
@@ -762,18 +774,11 @@ int BenchLog_FormatBrief(const PwBenchLog *log, const PwBenchScore *sc,
             Pw_StrAppend(dst, cap, num);
         }
         Pw_StrAppend(dst, cap, L" KB/s");
-        anyHi = 1;
+        anyIo = 1;
+    } else if (anyIo && FindRow(log, L"Storage", L"File_SaveSafe", L"ObjStore UTF-8")) {
+        Pw_StrAppend(dst, cap, L" KB/s");
     }
-    r = FindRow(log, L"GDI", L"BitBlt 1-row scroll", L"screen");
-    if (r) {
-        Pw_StrAppend(dst, cap, anyHi ? L" | " : L"Highlights: ");
-        Pw_StrAppend(dst, cap, L"BitBlt ");
-        Bench_FormatULong(r->rate, num, 24);
-        Pw_StrAppend(dst, cap, num);
-        Pw_StrAppend(dst, cap, L" fps");
-        anyHi = 1;
-    }
-    if (anyHi) Pw_StrAppend(dst, cap, L"\r\n");
+    if (anyIo) Pw_StrAppend(dst, cap, L"\r\n");
 
     Pw_StrAppend(dst, cap, L"Result: ");
     Bench_FormatULong((unsigned long)log->passed, num, 24);
