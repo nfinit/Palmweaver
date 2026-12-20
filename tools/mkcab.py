@@ -64,8 +64,9 @@ import time
 import zipfile
 import zlib
 
-APP = "Palmweaver"              # what the device shows and installs
+APP = "Palmweaver"              # default app: what the device shows and installs
 PROVIDER = "NFINIT systems"
+APPS = {"palmweaver": "Palmweaver", "weavemark": "Weavemark"}
 
 # Processor types, as GetSystemInfo gives them on CE (and the setup file
 # names them), by the machine type in a program's PE header.  ARM is
@@ -297,9 +298,20 @@ def linktime(exe):
     return struct.unpack_from("<I", exe, struct.unpack_from("<I", exe, 0x3C)[0] + 8)[0]
 
 
-def inspect(exe, path):
-    """A Palmweaver program's CPU name, CPU number, version and the CE
-    version it was built for, (major, minor)."""
+def hasdebug(exe):
+    """Whether a PE image carries a debug directory (VC6 Debug builds do;
+    Release builds don't)."""
+    opt = struct.unpack_from("<I", exe, 0x3C)[0] + 24
+    ndirs = struct.unpack_from("<I", exe, opt + 92)[0]
+    if ndirs <= 6:
+        return False
+    _, size = struct.unpack_from("<II", exe, opt + 144)
+    return size > 0
+
+
+def inspect(exe, path, app=APP):
+    """A Palmweaver or Weavemark program's CPU name, CPU number, version and
+    the CE version it was built for, (major, minor)."""
     machine = machineof(exe, path)
     if machine not in MACHINES:
         sys.exit("mkcab: %s is for machine %#x, not a known CE CPU" % (path, machine))
@@ -312,8 +324,11 @@ def inspect(exe, path):
     found = versions(exe)
     if len(found) != 1:
         sys.exit("mkcab: can't tell the version of %s: %s" % (path, sorted(found)))
-    if "debug tools".encode("utf-16-le") in exe:
-        sys.exit("mkcab: %s has the debug tools: not a Release build" % path)
+    if app == "Palmweaver":
+        if "debug tools".encode("utf-16-le") in exe:
+            sys.exit("mkcab: %s has the debug tools: not a Release build" % path)
+    elif hasdebug(exe):
+        sys.exit("mkcab: %s has debug info: not a Release build" % path)
     return MACHINES[machine] + (found.pop(), cever)
 
 
@@ -328,36 +343,45 @@ def checkdll(dll, dllpath, exe, exepath):
                  % ((dllpath,) + dllce + (kind, exepath) + exece))
 
 
+def resolveapp(name):
+    if not name:
+        return APP
+    key = name.lower()
+    if key not in APPS:
+        sys.exit("mkcab: unknown app %r (expected %s)" % (name, ", ".join(APPS.values())))
+    return APPS[key]
+
+
 def build(args):
-    makecab(args.exe, args.setup_dll, args.version, args.output)
+    makecab(args.exe, args.setup_dll, args.version, args.output, resolveapp(args.app))
 
 
-def makecab(exepath, dllpath, want, out=None):
+def makecab(exepath, dllpath, want, out=None, app=APP):
     """The cabinet for exepath (and setup DLL dllpath, if given), which must
     be version want; written to out. Returns out."""
     with open(exepath, "rb") as f:
         exe = f.read()
-    cpuname, cpu, version, cever = inspect(exe, exepath)
+    cpuname, cpu, version, cever = inspect(exe, exepath, app)
     if version != want:
         sys.exit("mkcab: %s is version %s, not %s" % (exepath, version, want))
-    out = out or "%s-%s-%s.cab" % (APP, version, cpuname)
+    out = out or "%s-%s-%s.cab" % (app, version, cpuname)
     when = int(os.environ.get("SOURCE_DATE_EPOCH", os.stat(exepath).st_mtime))
 
-    regs = associations()
-    data000 = setup(APP, PROVIDER, cpu, APP + ".exe", regs, cever)
+    regs = associations() if app == "Palmweaver" else ()
+    data000 = setup(app, PROVIDER, cpu, app + ".exe", regs, cever)
     # The setup file first, then the rest in descending order of number;
     # a setup DLL is .999, outside the setup file's file list.
-    entries = [(cabname(APP, 0), data000)]
+    entries = [(cabname(app, 0), data000)]
     if dllpath:
         with open(dllpath, "rb") as f:
             dll = f.read()
         checkdll(dll, dllpath, exe, exepath)
-        entries.append((cabname(APP, 999), dll))
-    cab = cabinet(entries + [(cabname(APP, 1), exe)], when)
+        entries.append((cabname(app, 999), dll))
+    cab = cabinet(entries + [(cabname(app, 1), exe)], when)
     with open(out, "wb") as f:
         f.write(cab)
     print("%s: %d bytes, %s %s %s for %s, CE %d.%d on, from %s%s"
-          % (out, len(cab), PROVIDER, APP, version, CPUNAMES[cpu], cever[0], cever[1], exepath,
+          % (out, len(cab), PROVIDER, app, version, CPUNAMES[cpu], cever[0], cever[1], exepath,
              " and " + dllpath if dllpath else ""))
     return out
 
@@ -373,18 +397,19 @@ def findfile(folder, name):
 def release(args):
     """
     For each CPU folder collect_release.bat made in RELEASE\\VERSION: the
-    installer (Palmweaver-VERSION-CPU.cab: program, setup DLL, file types,
-    shortcuts) and the bare program (Palmweaver-VERSION-CPU.zip, holding
-    CPU\\Palmweaver.exe, as 0.1 to 0.3 were). Folders of other programs
-    (x86em) are skipped. Refuses to replace a package.
+    installer (APP-VERSION-CPU.cab) and the bare program (APP-VERSION-CPU.zip,
+    holding CPU\\APP.exe). Palmweaver includes pwsetup.dll and file types;
+    Weavemark is standalone (no file types or setup DLL). Folders of other
+    programs (x86em) are skipped. Refuses to replace a package.
     """
+    app = resolveapp(args.app)
     top = os.path.join(args.release, args.version)
     if not os.path.isdir(top):
         sys.exit("mkcab: no %s: run collect_release %s first" % (top, args.version))
     jobs = []           # (exe, dll, cpu name, stem): all checked before any is made
     for cpudir in sorted(os.listdir(top)):
         folder = os.path.join(top, cpudir)
-        exepath = os.path.isdir(folder) and findfile(folder, APP + ".exe")
+        exepath = os.path.isdir(folder) and findfile(folder, app + ".exe")
         if not exepath:
             continue
         with open(exepath, "rb") as f:
@@ -392,31 +417,33 @@ def release(args):
         if machineof(exe, exepath) not in MACHINES or subsystem(exe)[0] != CE_GUI:
             print("%s: not a CE program, skipped" % folder)
             continue
-        cpuname, _, version, _ = inspect(exe, exepath)
+        cpuname, _, version, _ = inspect(exe, exepath, app)
         if version != args.version:
             sys.exit("mkcab: %s is version %s, not %s" % (exepath, version, args.version))
-        dllpath = findfile(folder, "pwsetup.dll")
-        if not dllpath:
-            sys.exit("mkcab: no pwsetup.dll in %s: build pwsetup, then collect again"
-                     % folder)
-        with open(dllpath, "rb") as f:
-            checkdll(f.read(), dllpath, exe, exepath)
-        stem = os.path.join(top, "%s-%s-%s" % (APP, args.version, cpuname))
+        dllpath = None
+        if app == "Palmweaver":
+            dllpath = findfile(folder, "pwsetup.dll")
+            if not dllpath:
+                sys.exit("mkcab: no pwsetup.dll in %s: build pwsetup, then collect again"
+                         % folder)
+            with open(dllpath, "rb") as f:
+                checkdll(f.read(), dllpath, exe, exepath)
+        stem = os.path.join(top, "%s-%s-%s" % (app, args.version, cpuname))
         for out in (stem + ".cab", stem + ".zip"):
             if os.path.exists(out):
                 sys.exit("mkcab: %s exists; not replacing it" % out)
         jobs.append((exepath, dllpath, cpuname, stem))
     for exepath, dllpath, cpuname, stem in jobs:
-        makecab(exepath, dllpath, args.version, stem + ".cab")
+        makecab(exepath, dllpath, args.version, stem + ".cab", app)
         when = time.localtime(int(os.environ.get("SOURCE_DATE_EPOCH",
                                                  os.stat(exepath).st_mtime)))
-        info = zipfile.ZipInfo("%s/%s.exe" % (cpuname, APP), when[:6])
+        info = zipfile.ZipInfo("%s/%s.exe" % (cpuname, app), when[:6])
         info.compress_type = zipfile.ZIP_DEFLATED
         with zipfile.ZipFile(stem + ".zip", "w") as z, open(exepath, "rb") as f:
             z.writestr(info, f.read())
         print("%s.zip: %d bytes" % (stem, os.path.getsize(stem + ".zip")))
     if not jobs:
-        sys.exit("mkcab: no CE program in %s" % top)
+        sys.exit("mkcab: no CE %s program in %s" % (app, top))
 
 
 # Checking a batch build.
@@ -464,29 +491,23 @@ def projectversion():
     return m.group(1)
 
 
-def check(args):
-    """
-    After a batch build: is every configuration in palmweaver.dsp and
-    pwsetup.dsp built, and is each program the version src/resource.h says,
-    for its CPU and CE version, with the debug tools in Debug only? Prints a
-    line per configuration and exits 1 on any problem. PPC and x86 are
-    skipped when not built (no SDK for them yet).
-    """
-    want = args.version or projectversion()
+def check_project(app, dsp, want, dll_dsp=None):
+    """Check every configuration of dsp in bin/latest/ (or bin/). Returns
+    (problems, stamps)."""
     dlls = dict(((cpu, kind), buildfolder(folder))
-                for cpu, kind, folder in configs("pwsetup.dsp"))
+                for cpu, kind, folder in configs(dll_dsp)) if dll_dsp else {}
     problems, rows, stamps = [], [], []
-    for cpu, kind, folder in configs("palmweaver.dsp"):
+    for cpu, kind, folder in configs(dsp):
         name = "%s %s" % (cpu, kind)
         folder = buildfolder(folder)
         exepath = os.path.isdir(os.path.join(ROOT, folder)) and \
-            findfile(os.path.join(ROOT, folder), APP + ".exe")
+            findfile(os.path.join(ROOT, folder), app + ".exe")
         if not exepath:
             if cpu in NOSDK:
                 rows.append((name, "not built (no SDK)", ""))
             else:
                 rows.append((name, "MISSING", ""))
-                problems.append("%s: no program in %s" % (name, folder))
+                problems.append("%s %s: no program in %s" % (app, name, folder))
             continue
         with open(exepath, "rb") as f:
             exe = f.read()
@@ -509,9 +530,14 @@ def check(args):
         version = found.pop() if len(found) == 1 else "?"
         if version != want:
             bad.append("version %s, not %s" % (version, want))
-        tools = "debug tools".encode("utf-16-le") in exe
-        if tools != (kind == "Debug"):
-            bad.append("debug tools in Release" if tools else "no debug tools")
+        if app == "Palmweaver":
+            tools = "debug tools".encode("utf-16-le") in exe
+            if tools != (kind == "Debug"):
+                bad.append("debug tools in Release" if tools else "no debug tools")
+        else:
+            dbg = hasdebug(exe)
+            if dbg != (kind == "Debug"):
+                bad.append("debug info in Release" if dbg else "no debug info")
         stamp = linktime(exe)
         stamps.append(stamp)
         dllnote = ""
@@ -532,10 +558,41 @@ def check(args):
                     "%Y-%m-%d %H:%M", time.gmtime(linktime(dll)))
         rows.append((name, "%s, %s, linked %s" % (version, target, time.strftime(
             "%Y-%m-%d %H:%M", time.gmtime(stamp))), dllnote))
-        problems.extend("%s: %s" % (name, b) for b in bad)
+        problems.extend("%s %s: %s" % (app, name, b) for b in bad)
     width = max(len(r[0]) for r in rows)
     for name, what, dllnote in rows:
         print("%-*s  %s%s" % (width, name, what, "; " + dllnote if dllnote else ""))
+    return problems, stamps
+
+
+def check(args):
+    """
+    After a batch build: is every configuration in palmweaver.dsp / pwsetup.dsp
+    (and weavemark.dsp, when built or selected) present and matching
+    src/resource.h? Prints a line per configuration and exits 1 on any problem.
+    PPC and x86 are skipped when not built (no SDK for them yet).
+    """
+    want = args.version or projectversion()
+    app_arg = resolveapp(args.app) if args.app else None
+    wm_dir = os.path.join(ROOT, buildfolder(os.path.join("bin", "weavemark")))
+    projects = []
+    if app_arg in (None, "Palmweaver"):
+        projects.append(("Palmweaver", "palmweaver.dsp", "pwsetup.dsp"))
+    if app_arg == "Weavemark" or (
+            app_arg is None and os.path.isfile(os.path.join(ROOT, "weavemark.dsp"))
+            and os.path.isdir(wm_dir)):
+        projects.append(("Weavemark", "weavemark.dsp", None))
+
+    problems, stamps = [], []
+    for idx, (app, dsp, dll_dsp) in enumerate(projects):
+        if len(projects) > 1:
+            if idx:
+                print()
+            print("[%s]" % app)
+        p, s = check_project(app, dsp, want, dll_dsp)
+        problems.extend(p)
+        stamps.extend(s)
+
     if stamps and max(stamps) - min(stamps) > 6 * 3600:
         print("note: the programs were linked over %.1f hours: from more than one batch?"
               % ((max(stamps) - min(stamps)) / 3600.0))
@@ -686,15 +743,18 @@ def main():
     b = sub.add_parser("build", help="a cabinet that installs EXE")
     b.add_argument("exe")
     b.add_argument("-o", "--output")
+    b.add_argument("--app", help="Palmweaver (default) or Weavemark")
     b.add_argument("--version", required=True, help="the version EXE must be")
     b.add_argument("--setup-dll", help="a setup DLL for wceload to run (.999)")
     rl = sub.add_parser("release", help="every CPU's .cab and .zip for a version")
     rl.add_argument("version")
+    rl.add_argument("--app", help="Palmweaver (default) or Weavemark")
     rl.add_argument("--release", default=os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "..", "bin", "release"),
         help="the release folder (default: bin/release beside tools/)")
     c = sub.add_parser("check", help="is every configuration in bin/latest/ (or bin/) built, as this version")
     c.add_argument("version", nargs="?", help="default: PALMWEAVER_VERSION in src/resource.h")
+    c.add_argument("--app", help="check only Palmweaver or Weavemark (default: both when present)")
     d = sub.add_parser("dump", help="what a CE cabinet holds")
     d.add_argument("cab")
     args = p.parse_args()
