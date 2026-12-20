@@ -1572,24 +1572,22 @@ static COLORREF Blend(COLORREF a, COLORREF b)
 /* ---- the column indicator ------------------------------------------ */
 
 /*
- * Two halves, both behind the text (a row whose text reaches the column
- * has no stripe there, which marks it):
+ * The column indicator is drawn behind the text (a row whose text reaches
+ * the column has no stripe there, which marks it), in two places:
  *
- *  - Below the last row: the background brush (WM_CTLCOLOREDIT, our
- *    WM_ERASEBKGND) is a pattern brush with the stripe in it, so every
- *    erase draws it, scroll blits included. The pattern is as wide as
- *    the screen plus the stripe, so its repeat never shows.
- *  - The rows: CE's EDIT fills each row's empty end with the text
- *    background colour, not the brush (620LX, 0.4.0.43: the stripe
- *    showed only below the text). So PaintGuide draws it on each
- *    visible row whose text ends before the column, after any message
- *    that may have repainted rows (one check at the end of ViewProc
- *    instead of 0.3's hunt for each trigger), and after the view's own
- *    changes (SyncSides).
+ *  - On erase (WM_ERASEBKGND): fills the clip box with solid V.bgBrush and
+ *    overdraws the 2 px stripe with V.guideSolid (solid on colour, 8x8
+ *    DotBrush when dotted). The old screen-wide background pattern brush
+ *    was dropped after 620LX pwbench showed pattern FillRects are ~16-28x
+ *    slower than solid ones; WM_CTLCOLOREDIT returns solid V.bgBrush.
+ *  - Over rows and below the last row (StripeRows / StripeBand / PaintGuide):
+ *    CE's EDIT fills each row's empty end with the text background colour,
+ *    not the brush (620LX, 0.4.0.43), and deleted trailing rows clear the
+ *    same way (0.4.0.47). StripeRows coalesces contiguous bare rows and
+ *    trailing empty space into vertical runs, one FillRect per run.
  *
- * The stripe's x moves with horizontal scrolling (word wrap off),
- * checked after each message: the brush is rebuilt and the control
- * repainted when it moves.
+ * The stripe's x moves with horizontal scrolling (word wrap off), checked
+ * after each message: the control is repainted when it moves.
  */
 
 static void DropGuide(void)
@@ -1603,9 +1601,9 @@ static void DropGuide(void)
 }
 
 /*
- * The stripe on the visible rows asked for (RequestGuide) whose text ends
- * left of it; the brush covers below the rows. Per row: its start,
- * length and last char's x, from the control. A row's end is its last
+ * The stripe on the visible rows asked for whose text ends left of it.
+ * Per row: its start, length and last char's x, from the control (or the
+ * fixed-pitch ASCII fast path in RowReachesGuide). A row's end is its last
  * char's x plus an average width (exact for fixed-width fonts; a tab
  * there may end further, over blank space only).
  */
@@ -1872,11 +1870,14 @@ static void GuideAfterEdit(void)
     rowsNow = (int)Ctl(EM_GETLINECOUNT, 0, 0);
     /* Paint the affected rows synchronously in one coalesced pass: no
      * redundant posted RequestGuide on top (if the EDIT invalidated a wider
-     * region instead of drawing directly, WM_PAINT -> StripeBand covers it). */
-    if (rowsNow != V.guideRows) {
+     * region instead of drawing directly, WM_PAINT -> StripeBand covers it).
+     * With word wrap on, an edit can reflow words down several rows of the
+     * paragraph without changing the total row count, so restripe through
+     * the visible bottom (RowReachesGuide + run merging keep this cheap). */
+    if (rowsNow != V.guideRows || V.wrap) {
         StripeRows(lo > 0 ? lo - 1 : 0, GUIDE_ROW_MAX);
     } else {
-        StripeRows(lo > 0 ? lo - 1 : 0, V.wrap ? top + 1 : top);
+        StripeRows(lo > 0 ? lo - 1 : 0, top);
     }
 }
 

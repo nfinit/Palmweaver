@@ -82,22 +82,38 @@ void suite_search_replace(void)
     Doc_Free(&d);
 }
 
-/* Compare against brute force on random docs, all flag combinations. */
+/* Compare against brute force on random docs, all flag combinations
+ * and gap positions (start, interior, end). */
 void suite_search_random(void)
 {
-    static const wchar_t alpha[] = L"aAb\n";
+    static const wchar_t alpha[] = { 'a', 'A', 'b', 0x00E9, 0x00C9, '\n' };
     PwDoc d;
-    wchar_t text[200], needle[4];
-    int round, i, len, n, from, flags, pos, wrapped, want, wantWrapped, p, j;
+    wchar_t text[200], needle[6];
+    int round, i, len, n, g, from, flags, pos, wrapped, want, wantWrapped, p, j;
 
     Rng_Seed(99UL);
     Doc_Init(&d);
-    for (round = 0; round < 3000; round++) {
+    for (round = 0; round < 4000; round++) {
         len = Rng_Next(60);
-        for (i = 0; i < len; i++) text[i] = alpha[Rng_Next(4)];
+        for (i = 0; i < len; i++) text[i] = alpha[Rng_Next(6)];
         Doc_Replace(&d, 0, Doc_Length(&d), text, len);
-        n = 1 + Rng_Next(3);
-        for (i = 0; i < n; i++) needle[i] = alpha[Rng_Next(3)];
+        /* Place the gap at start, interior, or end so ScanUp/ScanDown
+         * pre-gap, straddle, and post-gap paths are all exercised. */
+        if (len > 0) {
+            int mode = Rng_Next(8);
+            if (mode == 0) {
+                /* Gap at 0: insert then delete a dummy at start. */
+                Doc_Replace(&d, 0, 0, text, 1);
+                Doc_Replace(&d, 0, 1, NULL, 0);
+            } else if (mode < 6) {
+                /* Gap inside the document: replace one char with itself. */
+                g = Rng_Next(len);
+                Doc_Replace(&d, g, g + 1, text + g, 1);
+            }
+            /* mode 6..7: leave gap at end. */
+        }
+        n = 1 + Rng_Next(5);
+        for (i = 0; i < n; i++) needle[i] = alpha[Rng_Next(5)];
         from = Rng_Next(len + 3) - 1;
         flags = Rng_Next(8);
 
