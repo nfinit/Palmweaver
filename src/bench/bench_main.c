@@ -79,7 +79,6 @@ static struct {
     HFONT uiBold;
     HFONT titleFont;
     HFONT scoreFont;
-    HFONT smallFont;
     HFONT editFont;
     int outFontSize;
 
@@ -442,10 +441,10 @@ static void PaintStartScreen(HDC dc, int cbH, int cw, int ch)
     SetRect(&tr, m + 40, yTop, m + leftW, yTop + 18);
     DrawTextW(dc, L"Palmweaver Bench", -1, &tr, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-    SelectObject(dc, B.smallFont ? B.smallFont : B.uiFont);
+    SelectObject(dc, B.uiFont);
     SetTextColor(dc, cMuted);
     wsprintfW(sub, L"%s (%s) - Text, GDI & Storage", PALMWEAVER_VERSION, BuildTargetName());
-    SetRect(&tr, m + 40, yTop + 18, m + leftW, yTop + 33);
+    SetRect(&tr, m + 40, yTop + 18, m + leftW, yTop + 34);
     DrawTextW(dc, sub, -1, &tr, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
     /* Bottom-left etched System Info box */
@@ -540,7 +539,7 @@ static void PaintProgressScreen(HDC dc, int cbH, int cw, int ch)
         }
     }
 
-    SelectObject(dc, B.smallFont ? B.smallFont : B.uiFont);
+    SelectObject(dc, B.uiFont);
     SetTextColor(dc, B.colorScreen ? RGB(96, 96, 96) : RGB(0, 0, 0));
     SetRect(&tr, box.left + 14, box.top + 84, box.right - 14, box.top + 102);
     DrawTextW(dc, L"Press Esc to cancel after the current step.", -1, &tr,
@@ -594,9 +593,9 @@ static void PaintResultsScreen(HDC dc, int cbH, int cw, int ch)
     {
         int midY = (ovBox.top + ovBox.bottom) / 2;
 
-        SelectObject(dc, B.smallFont ? B.smallFont : B.uiBold);
+        SelectObject(dc, B.uiBold ? B.uiBold : B.uiFont);
         SetTextColor(dc, cMuted);
-        SetRect(&tr, ovBox.left + 4, ovBox.top + 8, ovBox.right - 4, ovBox.top + 22);
+        SetRect(&tr, ovBox.left + 4, ovBox.top + 6, ovBox.right - 4, ovBox.top + 22);
         DrawTextW(dc, L"OVERALL SCORE", -1, &tr, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
 
         SelectObject(dc, B.scoreFont ? B.scoreFont : B.titleFont);
@@ -609,13 +608,13 @@ static void PaintResultsScreen(HDC dc, int cbH, int cw, int ch)
         SetRect(&tr, ovBox.left + 4, midY - 26, ovBox.right - 4, midY + 14);
         DrawTextW(dc, num, -1, &tr, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
 
-        SelectObject(dc, B.smallFont ? B.smallFont : B.uiFont);
+        SelectObject(dc, B.uiFont);
         SetTextColor(dc, cMuted);
-        SetRect(&tr, ovBox.left + 4, midY + 13, ovBox.right - 4, midY + 27);
+        SetRect(&tr, ovBox.left + 4, midY + 13, ovBox.right - 4, midY + 29);
         DrawTextW(dc, L"vs. HP 620LX", -1, &tr, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
 
         /* Pass / Fail badge */
-        SetRect(&tr, ovBox.left + 12, ovBox.bottom - 24, ovBox.right - 12, ovBox.bottom - 8);
+        SetRect(&tr, ovBox.left + 8, ovBox.bottom - 24, ovBox.right - 8, ovBox.bottom - 6);
         if (B.log.failed == 0 && !B.log.oom) {
             brBadge = B.colorScreen ? CreateSolidBrush(RGB(0, 128, 0))
                                     : (HBRUSH)GetStockObject(BLACK_BRUSH);
@@ -632,7 +631,7 @@ static void PaintResultsScreen(HDC dc, int cbH, int cw, int ch)
             FillRect(dc, &tr, brBadge);
             if (B.colorScreen) DeleteObject(brBadge);
         }
-        SelectObject(dc, B.smallFont ? B.smallFont : B.uiBold);
+        SelectObject(dc, B.uiBold ? B.uiBold : B.uiFont);
         SetTextColor(dc, RGB(255, 255, 255));
         DrawTextW(dc, badge, -1, &tr, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
     }
@@ -649,9 +648,9 @@ static void PaintResultsScreen(HDC dc, int cbH, int cw, int ch)
                             : (HBRUSH)GetStockObject(WHITE_BRUSH);
 
     {
-        int innerTop = barsBox.top + 8;
-        int scaleH = 14;
-        int availH = (barsBox.bottom - 6 - scaleH) - innerTop;
+        int innerTop = barsBox.top + 6;
+        int scaleH = 16;
+        int availH = (barsBox.bottom - 4 - scaleH) - innerTop;
         int tx0 = barsBox.left + 8 + labelW + 6;
         int tx1 = barsBox.right - 8 - valW - 4;
         int trackW = tx1 - tx0;
@@ -702,19 +701,19 @@ static void PaintResultsScreen(HDC dc, int cbH, int cw, int ch)
         }
 
         /* Axis scale row underneath bars: 0  ---  100 (HP 620LX)  ---  scaleMax */
-        SelectObject(dc, B.smallFont ? B.smallFont : B.uiFont);
+        SelectObject(dc, B.uiFont);
         SetTextColor(dc, cMuted);
         rowY = barsBox.bottom - scaleH - 3;
         SetRect(&tr, tx0, rowY, tx0 + 24, rowY + scaleH);
         DrawTextW(dc, L"0", -1, &tr, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-        SetRect(&tr, refX - 48, rowY, refX + 48, rowY + scaleH);
-        if (tr.left < tx0 + 16) { tr.left = tx0 + 16; tr.right = tr.left + 96; }
-        if (tr.right > tx1 - 24) { tr.right = tx1 - 24; tr.left = tr.right - 96; }
+        SetRect(&tr, refX - 60, rowY, refX + 60, rowY + scaleH);
+        if (tr.left < tx0 + 16) { tr.left = tx0 + 16; tr.right = tr.left + 120; }
+        if (tr.right > tx1 - 28) { tr.right = tx1 - 28; tr.left = tr.right - 120; }
         DrawTextW(dc, L"100 (HP 620LX)", -1, &tr, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
 
         Bench_FormatULong(scaleMax, num, 32);
-        SetRect(&tr, tx1 - 36, rowY, tx1, rowY + scaleH);
+        SetRect(&tr, tx1 - 40, rowY, tx1, rowY + scaleH);
         DrawTextW(dc, num, -1, &tr, DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_NOPREFIX);
     }
 
@@ -727,7 +726,7 @@ static void PaintResultsScreen(HDC dc, int cbH, int cw, int ch)
     /* Right bottom: compact highlights & log filename strip */
     SetRect(&footBox, rx, yBot - footH, rx + rightW, yBot);
     DrawSunkenBox(dc, &footBox, 1);
-    SelectObject(dc, B.smallFont ? B.smallFont : B.uiFont);
+    SelectObject(dc, B.uiFont);
     SetTextColor(dc, RGB(0, 0, 0));
     SetRect(&tr, footBox.left + 6, footBox.top + 2, footBox.right - 6, footBox.bottom - 2);
     DrawTextW(dc, B.footHi[0] ? B.footHi : B.footFile, -1, &tr,
@@ -2513,7 +2512,6 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         B.uiBold = MakeUiFontEx(12, FW_BOLD);
         B.titleFont = MakeUiFontEx(16, FW_BOLD);
         B.scoreFont = MakeUiFontEx(36, FW_BOLD);
-        B.smallFont = MakeUiFont(10);
         B.editFont = MakeMonoFont(14);
         B.outFontSize = 12;
         B.outFont = MakeMonoFont(B.outFontSize);
@@ -2772,9 +2770,8 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (B.uiBold) DeleteObject(B.uiBold);
         if (B.titleFont) DeleteObject(B.titleFont);
         if (B.scoreFont) DeleteObject(B.scoreFont);
-        if (B.smallFont) DeleteObject(B.smallFont);
         if (B.editFont) DeleteObject(B.editFont);
-        B.outFont = B.uiFont = B.uiBold = B.titleFont = B.scoreFont = B.smallFont = B.editFont = NULL;
+        B.outFont = B.uiFont = B.uiBold = B.titleFont = B.scoreFont = B.editFont = NULL;
         PostQuitMessage(0);
         return 0;
     }
