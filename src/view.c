@@ -1871,11 +1871,22 @@ static void GuideAfterEdit(void)
     /* Paint the affected rows synchronously in one coalesced pass: no
      * redundant posted RequestGuide on top (if the EDIT invalidated a wider
      * region instead of drawing directly, WM_PAINT -> StripeBand covers it).
-     * With word wrap on, an edit can reflow words down several rows of the
-     * paragraph without changing the total row count, so restripe through
-     * the visible bottom (RowReachesGuide + run merging keep this cheap). */
-    if (rowsNow != V.guideRows || V.wrap) {
+     * With word wrap on and unchanged row count, words can reflow through
+     * the rest of the edited paragraph, but never past its hard newline;
+     * bound the pass to that paragraph's last row instead of the whole
+     * viewport (~20 ms/char saved on normal 1-row lines, 620LX pwbench). */
+    if (rowsNow != V.guideRows) {
         StripeRows(lo > 0 ? lo - 1 : 0, GUIDE_ROW_MAX);
+    } else if (V.wrap) {
+        int paraRow = GUIDE_ROW_MAX;
+        if (V.doc) {
+            int docPos = CtlToDoc(e);
+            int paraEnd = Doc_LineEnd(V.doc, Doc_LineFromPos(V.doc, docPos));
+            if (paraEnd > V.sl.end) paraEnd = V.sl.end;
+            paraRow = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)DocToCtl(paraEnd), 0);
+            if (paraRow < top) paraRow = top;
+        }
+        StripeRows(lo > 0 ? lo - 1 : 0, paraRow);
     } else {
         StripeRows(lo > 0 ? lo - 1 : 0, top);
     }
