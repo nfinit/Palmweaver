@@ -66,7 +66,9 @@ static struct {
 
     int colorScreen;
     int screenW, screenH, bpp, numColors;
-    wchar_t cardName[MAX_PATH];   /* first detected card, or "" */
+    wchar_t cardName[MAX_PATH];     /* detected card with most free space, or "" */
+    unsigned long cardFreeKB;       /* its free space in KB (0 if unknown) */
+    wchar_t cardsSummary[160];      /* formatted card list for header */
 
     wchar_t banner[128];
     int bannerShown;
@@ -333,11 +335,24 @@ static int SaveDetailedLog(wchar_t *outPath, int outCap)
 
 /* ---- system fingerprint & timer probe ------------------------------- */
 
+static unsigned long CardFreeKB(const wchar_t *name)
+{
+    wchar_t root[MAX_PATH];
+    ULARGE_INTEGER avail, total, freeTotal;
+
+    wsprintfW(root, L"\\%s", name);
+    avail.LowPart = avail.HighPart = 0;
+    if (!GetDiskFreeSpaceExW(root, &avail, &total, &freeTotal)) return 0;
+    if (avail.HighPart >= 1024UL) return 0xFFFFFFFFUL;
+    return (unsigned long)((avail.LowPart >> 10) | (avail.HighPart << 22));
+}
+
 static void DetectHardware(void)
 {
     HDC dc;
     QNoteVolume vols[QN_MAX_CARDS];
-    int nCards;
+    int nCards, i;
+    unsigned long bestKB = 0;
 
     B.screenW = GetSystemMetrics(SM_CXSCREEN);
     B.screenH = GetSystemMetrics(SM_CYSCREEN);
@@ -353,10 +368,25 @@ static void DetectHardware(void)
     }
 
     B.cardName[0] = 0;
+    B.cardFreeKB = 0;
+    B.cardsSummary[0] = 0;
     nCards = Qn_ListCards(NULL, vols);
-    if (nCards > 0 && vols[0].name && vols[0].name[0]) {
-        Pw_StrCopy(B.cardName, MAX_PATH, vols[0].name);
+    for (i = 0; i < nCards; i++) {
+        unsigned long fk;
+        wchar_t entry[96];
+
+        if (!vols[i].name || !vols[i].name[0]) continue;
+        fk = CardFreeKB(vols[i].name);
+        if (B.cardsSummary[0]) Pw_StrAppend(B.cardsSummary, 160, L", ");
+        wsprintfW(entry, L"\\%s (%lu KB free)", vols[i].name, fk);
+        Pw_StrAppend(B.cardsSummary, 160, entry);
+        if (!B.cardName[0] || fk > bestKB) {
+            Pw_StrCopy(B.cardName, MAX_PATH, vols[i].name);
+            bestKB = fk;
+            B.cardFreeKB = fk;
+        }
     }
+    if (!B.cardsSummary[0]) Pw_StrCopy(B.cardsSummary, 160, L"(none detected)");
 }
 
 static unsigned long MeasureTickStep(void)
@@ -397,8 +427,6 @@ static void LogSystemInfo(const wchar_t *suiteName)
     OSVERSIONINFO vi;
     SYSTEM_INFO si;
     LARGE_INTEGER freq;
-    QNoteVolume vols[QN_MAX_CARDS];
-    int nCards, i;
     wchar_t buf[160];
     unsigned long tickStep;
 
@@ -447,17 +475,10 @@ static void LogSystemInfo(const wchar_t *suiteName)
     }
     BenchLog_KeyVal(&B.log, L"Clock", buf);
 
-    nCards = Qn_ListCards(NULL, vols);
-    if (nCards > 0) {
-        buf[0] = 0;
-        for (i = 0; i < nCards; i++) {
-            if (i > 0) Pw_StrAppend(buf, 160, L", ");
-            Pw_StrAppend(buf, 160, L"\\");
-            Pw_StrAppend(buf, 160, vols[i].name);
-        }
-        BenchLog_KeyVal(&B.log, L"Cards", buf);
-    } else {
-        BenchLog_KeyVal(&B.log, L"Cards", L"(none detected)");
+    BenchLog_KeyVal(&B.log, L"Cards", B.cardsSummary);
+    if (B.cardName[0]) {
+        wsprintfW(buf, L"\\%s (%lu KB free)", B.cardName, B.cardFreeKB);
+        BenchLog_KeyVal(&B.log, L"Test card", buf);
     }
 
     LogMemoryLine(L"RAM start");
@@ -566,8 +587,17 @@ static void RunStorageBench(void)
     BenchStorageAt(L"ObjStore", L"\\Temp\\pwbench_io.tmp", &doc, origHash, cLen);
 
     if (B.useCard && B.cardName[0] && !B.cancel) {
-        wsprintfW(cardPath, L"\\%s\\pwbench_io.tmp", B.cardName);
-        BenchStorageAt(L"Card", cardPath, &doc, origHash, cLen);
+        unsigned long needKB = (unsigned long)(cLen * 2 / 1024) + 64UL;
+        if (B.cardFreeKB > 0 && B.cardFreeKB < needKB) {
+            wchar_t note[96];
+            wsprintfW(note, L"\\%s has %lu KB free (need %lu KB)",
+                      B.cardName, B.cardFreeKB, needKB);
+            BenchLog_Record(&B.log, L"Storage", L"Storage Card", L"skipped", 0, 0, 0, L"",
+                            BENCH_SKIP, note);
+        } else {
+            wsprintfW(cardPath, L"\\%s\\pwbench_io.tmp", B.cardName);
+            BenchStorageAt(L"Card", cardPath, &doc, origHash, cLen);
+        }
     } else if (!B.cardName[0]) {
         BenchLog_Record(&B.log, L"Storage", L"Storage Card", L"skipped", 0, 0, 0, L"",
                         BENCH_SKIP, L"no card detected");
@@ -1430,6 +1460,7 @@ static void RunSuite(int which)
     Layout();
     ShowStage(0);
     ShowLogInOutput();
+    if (B.output) SetFocus(B.output);
     UpdateMenuChecks();
 }
 
@@ -1561,7 +1592,19 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         BenchLog_Line(&B.log, L"Press Esc during a run to cancel after the current step.");
         BenchLog_Line(&B.log, L"Logs save as UTF-8 text + CSV to \\pwbench_*.txt.");
         ShowLogInOutput();
+        if (B.output) SetFocus(B.output);
         return 0;
+
+    case WM_SETFOCUS:
+        if (B.output && !B.running) SetFocus(B.output);
+        return 0;
+
+    case WM_KEYDOWN:
+        if (GetKeyState(VK_CONTROL) < 0) {
+            if (wp == 'R') { PostMessageW(hwnd, WM_COMMAND, IDM_RUN_ALL, 0); return 0; }
+            if (wp == 'S') { PostMessageW(hwnd, WM_COMMAND, IDM_SAVE, 0); return 0; }
+        }
+        break;
 
     case WM_SIZE:
         Layout();
@@ -1732,6 +1775,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                                    IMAGE_ICON, 16, 16, 0));
     ShowWindow(hwnd, nCmdShow);
     UpdateWindow(hwnd);
+    SetForegroundWindow(hwnd);
+    if (B.output) SetFocus(B.output);
 
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         TranslateMessage(&msg);

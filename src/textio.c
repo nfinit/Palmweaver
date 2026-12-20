@@ -631,12 +631,94 @@ int Text_Save(const PwDoc *doc, int encoding, int newline,
         n = len - pos;
         if (n > TIO_WCHUNK) n = TIO_WCHUNK;
         Doc_GetText(doc, pos, n, e->chunk);
-        for (i = 0; i < n; i++) {
-            if (e->chunk[i] == L'\n') {
-                if (newline != PW_NL_LF) Unit(e, L'\r');
-                if (newline != PW_NL_CR) Unit(e, L'\n');
-            } else {
-                Unit(e, e->chunk[i]);
+
+        if (encoding == PW_ENC_UTF8 || encoding == PW_ENC_UTF8BOM) {
+            unsigned char *out = e->out;
+            int outN = e->n;
+            for (i = 0; i < n && e->status == PW_OK; i++) {
+                wchar_t c = e->chunk[i];
+                if (!e->pendingHigh && !e->afterHigh) {
+                    if (c == L'\n') {
+                        if (newline != PW_NL_LF) out[outN++] = '\r';
+                        if (newline != PW_NL_CR) out[outN++] = '\n';
+                        if (outN >= TIO_OUTBUF) {
+                            e->n = outN;
+                            Flush(e);
+                            outN = e->n;
+                        }
+                        continue;
+                    }
+                    if ((unsigned int)c < 0x80) {
+                        out[outN++] = (unsigned char)c;
+                        if (outN >= TIO_OUTBUF) {
+                            e->n = outN;
+                            Flush(e);
+                            outN = e->n;
+                        }
+                        continue;
+                    }
+                }
+                e->n = outN;
+                if (c == L'\n') {
+                    if (newline != PW_NL_LF) Unit(e, L'\r');
+                    if (newline != PW_NL_CR) Unit(e, L'\n');
+                } else {
+                    Unit(e, c);
+                }
+                outN = e->n;
+            }
+            e->n = outN;
+        } else if (encoding == PW_ENC_UTF16LE) {
+            unsigned char *out = e->out;
+            int outN = e->n;
+            for (i = 0; i < n && e->status == PW_OK; i++) {
+                unsigned int u = (unsigned int)e->chunk[i];
+                if (!e->afterHigh) {
+                    if (u == (unsigned int)L'\n') {
+                        if (newline != PW_NL_LF) {
+                            out[outN++] = '\r';
+                            out[outN++] = 0;
+                        }
+                        if (newline != PW_NL_CR) {
+                            out[outN++] = '\n';
+                            out[outN++] = 0;
+                        }
+                        if (outN >= TIO_OUTBUF) {
+                            e->n = outN;
+                            Flush(e);
+                            outN = e->n;
+                        }
+                        continue;
+                    }
+                    if (u != PW_NUL_MARK && (u < 0xD800 || u > 0xDBFF)) {
+                        out[outN++] = (unsigned char)(u & 0xFF);
+                        out[outN++] = (unsigned char)(u >> 8);
+                        if (outN >= TIO_OUTBUF) {
+                            e->n = outN;
+                            Flush(e);
+                            outN = e->n;
+                        }
+                        continue;
+                    }
+                }
+                e->n = outN;
+                if (u == (unsigned int)L'\n') {
+                    if (newline != PW_NL_LF) Unit(e, L'\r');
+                    if (newline != PW_NL_CR) Unit(e, L'\n');
+                } else {
+                    Unit(e, (wchar_t)u);
+                }
+                outN = e->n;
+            }
+            e->n = outN;
+        } else {
+            for (i = 0; i < n && e->status == PW_OK; i++) {
+                if (e->chunk[i] == L'\n') {
+                    if (newline != PW_NL_LF) Unit(e, L'\r');
+                    if (newline != PW_NL_CR) Unit(e, L'\n');
+                } else {
+                    Unit(e, e->chunk[i]);
+                }
             }
         }
     }

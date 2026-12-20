@@ -128,9 +128,12 @@ static struct {
     int gutterOn;     /* shown (View_SetLineNumbers) */
     int gutterW;      /* its width in px while shown */
     int digitW;       /* width of one digit in the font */
+    int uniformDigits;/* 1 if '0'..'9' all measure digitW: skip GetTextExtent */
+    int fixedW;       /* char width if verified fixed-pitch ASCII, else 0 */
     int gLabels[VIEW_GUTTER_ROWS];   /* numbers on screen (0 = blank) */
     int gCount;       /* rows in gLabels; -1 = repaint everything */
     int gTop;         /* y of the first row (the control's formatting rect) */
+    int gFresh;       /* 1 while SyncGutter's UpdateWindow paints fresh gLabels */
     int gBusy;        /* re-entry guard: resizing the control re-syncs */
 
     int tabSpaces;    /* Tab inserts spaces to the next stop this wide; 0 = a tab */
@@ -677,15 +680,18 @@ static void PaintGutter(HWND g)
     RECT gr, rr, cr;
     SIZE sz;
     wchar_t t[16];
-    int r, y, n, bottom;
+    int r, y, n, bottom, textW;
 
     dc = BeginPaint(g, &ps);
     if (!dc) return;
     GetClientRect(g, &gr);
     bg = V.bgBrush ? V.bgBrush : GetSysColorBrush(COLOR_WINDOW);
     if (V.hwnd) {
-        /* Read the screen again: a plain exposure must be right too. */
-        V.gCount = GutterLabels(V.gLabels, VIEW_GUTTER_ROWS, &V.gTop);
+        /* Plain OS exposure reads from the control; SyncGutter passes fresh labels. */
+        if (!V.gFresh) {
+            V.gCount = GutterLabels(V.gLabels, VIEW_GUTTER_ROWS, &V.gTop);
+        }
+        V.gFresh = 0;
         GetClientRect(V.hwnd, &cr);
         bottom = cr.bottom;
     } else {
@@ -701,32 +707,51 @@ static void PaintGutter(HWND g)
     rr.right = gr.right - 1;          /* the last column is the separator */
     rr.top = 0;
     rr.bottom = V.gTop;
-    if (rr.bottom > rr.top) FillRect(dc, &rr, bg);
+    if (rr.bottom > rr.top && rr.bottom > ps.rcPaint.top &&
+        rr.top < ps.rcPaint.bottom && ps.rcPaint.left < rr.right) {
+        FillRect(dc, &rr, bg);
+    }
     y = V.gTop;
     for (r = 0; r < V.gCount; r++, y += V.lineHeight) {
         rr.top = y;
         rr.bottom = y + V.lineHeight;
         if (rr.bottom > bottom) rr.bottom = bottom;   /* a partly shown row */
+        if (rr.bottom <= ps.rcPaint.top) continue;
+        if (rr.top >= ps.rcPaint.bottom) break;
+        if (ps.rcPaint.left >= rr.right) continue;
         n = 0;
         t[0] = 0;
         if (V.gLabels[r] > 0) {
-            Pw_FormatInt(V.gLabels[r], t, 16);
-            n = lstrlenW(t);
+            n = Pw_FormatInt(V.gLabels[r], t, 16);
         }
-        sz.cx = 0;
-        if (n > 0) GetTextExtentPoint32W(dc, t, n, &sz);
-        ExtTextOutW(dc, gr.right - VIEW_GUTTER_RIGHT - sz.cx, y, ETO_OPAQUE | ETO_CLIPPED,
+        textW = 0;
+        if (n > 0) {
+            if (V.uniformDigits && V.digitW > 0) {
+                textW = n * V.digitW;
+            } else if (GetTextExtentPoint32W(dc, t, n, &sz)) {
+                textW = sz.cx;
+            }
+        }
+        ExtTextOutW(dc, gr.right - VIEW_GUTTER_RIGHT - textW, y, ETO_OPAQUE | ETO_CLIPPED,
                     &rr, t, (UINT)n, NULL);
     }
+    y = V.gTop + V.gCount * V.lineHeight;
     rr.top = y < bottom ? y : bottom;
     rr.bottom = gr.bottom;
-    if (rr.bottom > rr.top) FillRect(dc, &rr, bg);
+    if (rr.bottom > rr.top && rr.bottom > ps.rcPaint.top &&
+        rr.top < ps.rcPaint.bottom && ps.rcPaint.left < rr.right) {
+        FillRect(dc, &rr, bg);
+    }
 
-    rr.left = gr.right - 1;
-    rr.right = gr.right;
-    rr.top = 0;
-    rr.bottom = gr.bottom;
-    FillRect(dc, &rr, V.numBrush ? V.numBrush : GetSysColorBrush(COLOR_BTNSHADOW));
+    if (ps.rcPaint.right > gr.right - 1) {
+        rr.left = gr.right - 1;
+        rr.right = gr.right;
+        rr.top = ps.rcPaint.top;
+        rr.bottom = ps.rcPaint.bottom;
+        if (rr.bottom > rr.top) {
+            FillRect(dc, &rr, V.numBrush ? V.numBrush : GetSysColorBrush(COLOR_BTNSHADOW));
+        }
+    }
 
     if (old) SelectObject(dc, old);
     EndPaint(g, &ps);
@@ -748,15 +773,34 @@ static LRESULT CALLBACK GutterProc(HWND g, UINT msg, WPARAM wp, LPARAM lp)
 }
 
 /*
+ * Check whether labels[0..fullRows) is a pure vertical shift of
+ * V.gLabels[0..fullRows) by `delta` rows (delta > 0 = scrolled down).
+ */
+static int GutterShiftMatch(const int *labels, int fullRows, int delta)
+{
+    int r;
+
+    if (delta > 0) {
+        for (r = 0; r < fullRows - delta; r++) {
+            if (labels[r] != V.gLabels[r + delta]) return 0;
+        }
+        return 1;
+    }
+    for (r = -delta; r < fullRows; r++) {
+        if (labels[r] != V.gLabels[r + delta]) return 0;
+    }
+    return 1;
+}
+
+/*
  * Bring the gutter up to date with the screen: widen or narrow it if the
- * line count gained or lost a digit, then repaint the rows whose number
- * changed (all of them if the rows moved), at once, so it keeps step with
- * the text.
+ * line count gained or lost a digit, then scroll or repaint only the rows
+ * whose number changed, at once, so it keeps step with the text.
  */
 static void SyncGutter(void)
 {
-    int labels[VIEW_GUTTER_ROWS], n, top, r, w;
-    RECT rr;
+    int labels[VIEW_GUTTER_ROWS], n, top, r, w, changed = 0, shift = 0;
+    RECT rr, gr, cr;
 
     if (!V.gutter || !V.gutterOn || !V.hwnd || V.gBusy) return;
     V.gBusy = 1;
@@ -768,17 +812,63 @@ static void SyncGutter(void)
     }
     n = GutterLabels(labels, VIEW_GUTTER_ROWS, &top);
     if (n != V.gCount || top != V.gTop) {
+        changed = 1;
         InvalidateRect(V.gutter, NULL, FALSE);
     } else {
-        GetClientRect(V.gutter, &rr);
         for (r = 0; r < n; r++) {
-            if (labels[r] == V.gLabels[r]) continue;
-            rr.top = top + r * V.lineHeight;
-            rr.bottom = rr.top + V.lineHeight;
-            InvalidateRect(V.gutter, &rr, FALSE);
+            if (labels[r] != V.gLabels[r]) {
+                changed = 1;
+                break;
+            }
+        }
+        if (changed) {
+            GetClientRect(V.gutter, &gr);
+            GetClientRect(V.hwnd, &cr);
+            /* Pure vertical scroll: BitBlt the overlapping rows and paint
+             * only the newly exposed row(s) instead of redrawing all rows. */
+            if (V.lineHeight > 0) {
+                int fullRows = (cr.bottom - top) / V.lineHeight;
+                int d, maxD;
+                if (fullRows > n) fullRows = n;
+                maxD = fullRows / 2;
+                for (d = 1; d <= maxD; d++) {
+                    if (GutterShiftMatch(labels, fullRows, d)) { shift = d; break; }
+                    if (GutterShiftMatch(labels, fullRows, -d)) { shift = -d; break; }
+                }
+                if (shift != 0) {
+                    rr.left = 0;
+                    rr.right = gr.right - 1;
+                    rr.top = top;
+                    rr.bottom = top + fullRows * V.lineHeight;
+                    ScrollWindowEx(V.gutter, 0, -shift * V.lineHeight, &rr, &rr,
+                                   NULL, NULL, SW_INVALIDATE);
+                    if (n > fullRows && labels[fullRows] != V.gLabels[fullRows]) {
+                        rr.top = top + fullRows * V.lineHeight;
+                        rr.bottom = cr.bottom;
+                        InvalidateRect(V.gutter, &rr, FALSE);
+                    }
+                }
+            }
+            if (shift == 0) {
+                rr = gr;
+                rr.right = gr.right - 1;
+                for (r = 0; r < n; r++) {
+                    if (labels[r] == V.gLabels[r]) continue;
+                    rr.top = top + r * V.lineHeight;
+                    rr.bottom = rr.top + V.lineHeight;
+                    InvalidateRect(V.gutter, &rr, FALSE);
+                }
+            }
         }
     }
-    UpdateWindow(V.gutter);   /* PaintGutter stores what it drew */
+    if (changed) {
+        for (r = 0; r < n; r++) V.gLabels[r] = labels[r];
+        V.gCount = n;
+        V.gTop = top;
+        V.gFresh = 1;
+        UpdateWindow(V.gutter);
+        V.gFresh = 0;
+    }
     V.gBusy = 0;
 }
 
@@ -1307,14 +1397,38 @@ static HWND MakeEdit(void)
     }
 
     V.lineHeight = 0;
+    V.uniformDigits = 0;
+    V.fixedW = 0;
     dc = GetDC(h);
     if (dc) {
+        SIZE s1, s2, s3;
+        int d, same = 1;
+        wchar_t dcCh;
+
         old = V.font ? (HFONT)SelectObject(dc, V.font) : NULL;
         if (GetTextMetricsW(dc, &tm)) {
             V.lineHeight = tm.tmHeight;
             V.aveW = tm.tmAveCharWidth;
         }
-        if (GetTextExtentPoint32W(dc, L"0", 1, &digit)) V.digitW = digit.cx;
+        if (GetTextExtentPoint32W(dc, L"0", 1, &digit) && digit.cx > 0) {
+            V.digitW = digit.cx;
+            for (d = 1; d <= 9; d++) {
+                dcCh = (wchar_t)(L'0' + d);
+                if (!GetTextExtentPoint32W(dc, &dcCh, 1, &s1) || s1.cx != V.digitW) {
+                    same = 0;
+                    break;
+                }
+            }
+            V.uniformDigits = same;
+            /* Verify fixed-pitch ASCII width (skip EM_POSFROMCHAR in StripeRows). */
+            if (same && (tm.tmPitchAndFamily & TMPF_FIXED_PITCH) == 0 &&
+                GetTextExtentPoint32W(dc, L"i", 1, &s1) &&
+                GetTextExtentPoint32W(dc, L"W", 1, &s2) &&
+                GetTextExtentPoint32W(dc, L" ", 1, &s3) &&
+                s1.cx == V.digitW && s2.cx == V.digitW && s3.cx == V.digitW) {
+                V.fixedW = V.digitW;
+            }
+        }
         if (old) SelectObject(dc, old);
         ReleaseDC(h, dc);
     }
@@ -1376,6 +1490,7 @@ int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
     V.gutterOn = 1;
     V.gutterW = 0;
     V.gCount = -1;
+    V.gFresh = 0;
     V.gBusy = 0;
     V.digitW = 8;
     if (!gutterClass) {
@@ -1505,6 +1620,35 @@ static int FirstRow(int *topY)
     return first;
 }
 
+/* 1 if control row [idx, idx+len) reaches or crosses V.guideX.
+ * Fast path for verified fixed-pitch fonts with word wrap on: pure ASCII
+ * rows clear of the boundary skip EM_POSFROMCHAR (~3 ms saved per row). */
+static int RowReachesGuide(int idx, int len)
+{
+    LRESULT pos;
+
+    if (len <= 0) return 0;
+    if (V.wrap && V.fixedW > 0) {
+        int docPos = CtlToDoc(idx);
+        if (docPos + len <= V.sl.end) {
+            int k, ascii = 1;
+            for (k = 0; k < len; k++) {
+                wchar_t c = PW_DOC_AT(V.doc, docPos + k);
+                if (c < 0x20 || c > 0x7E) {
+                    ascii = 0;
+                    break;
+                }
+            }
+            if (ascii) {
+                if (EDIT_MARGIN + (len + 1) * V.fixedW <= V.guideX) return 0;
+                if (EDIT_MARGIN + (len - 1) * V.fixedW > V.guideX) return 1;
+            }
+        }
+    }
+    pos = Ctl(EM_POSFROMCHAR, (WPARAM)(idx + len - 1), 0);
+    return pos == -1 || (short)LOWORD(pos) + V.aveW > V.guideX;
+}
+
 /*
  * The stripe on control rows from..to (clipped to the visible ones) whose
  * text ends left of it. Reaching the last row, below it too: rows deleted
@@ -1522,7 +1666,6 @@ static void StripeRows(int from, int to)
     HDC dc = NULL;
     int first, last, origTo, row, idx, len, topY;
     int runTop = -1, runBot = -1, yTop, yBot, belowTop;
-    LRESULT pos;
 
     if (V.guideX < 0 || !V.guideSolid || !V.hwnd || V.lineHeight <= 0) return;
     GetClientRect(V.hwnd, &rc);
@@ -1541,23 +1684,20 @@ static void StripeRows(int from, int to)
         idx = (int)Ctl(EM_LINEINDEX, (WPARAM)row, 0);
         if (idx < 0) break;
         len = (int)Ctl(EM_LINELENGTH, (WPARAM)idx, 0);
-        if (len > 0) {
-            pos = Ctl(EM_POSFROMCHAR, (WPARAM)(idx + len - 1), 0);
-            if (pos == -1 || (short)LOWORD(pos) + V.aveW > V.guideX) {
-                /* Text reaches the column: flush any open bare run above. */
-                if (runTop >= 0) {
-                    if (!dc) {
-                        dc = GetDC(V.hwnd);
-                        if (!dc) return;
-                        HideCaret(V.hwnd);
-                    }
-                    r.top = runTop;
-                    r.bottom = runBot;
-                    FillRect(dc, &r, V.guideSolid);
-                    runTop = -1;
+        if (RowReachesGuide(idx, len)) {
+            /* Text reaches the column: flush any open bare run above. */
+            if (runTop >= 0) {
+                if (!dc) {
+                    dc = GetDC(V.hwnd);
+                    if (!dc) return;
+                    HideCaret(V.hwnd);
                 }
-                continue;
+                r.top = runTop;
+                r.bottom = runBot;
+                FillRect(dc, &r, V.guideSolid);
+                runTop = -1;
             }
+            continue;
         }
         yTop = topY + (row - first) * V.lineHeight;
         yBot = yTop + V.lineHeight;
