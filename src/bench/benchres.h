@@ -14,6 +14,15 @@
 #define ID_BENCH_STAGE   203
 #define ID_BENCH_VIEW    204
 #define ID_BENCH_RAW     205
+#define ID_CTL_PROFILE   210
+#define ID_CTL_CARD      211
+#define ID_CTL_AUTOSAVE  212
+#define ID_BTN_RUN       213
+#define ID_BTN_CORE      214
+#define ID_BTN_LOG1      215
+#define ID_BTN_COPY      216
+#define ID_BTN_LOG2      217
+#define ID_BTN_AGAIN     218
 
 /* Run menu */
 #define IDM_RUN_ALL      1001
@@ -23,6 +32,10 @@
 #define IDM_SAVE         1005
 #define IDM_EXIT         1006
 #define IDM_COPY_SUMMARY 1007
+
+/* View menu */
+#define IDM_VIEW_DASH    1201
+#define IDM_VIEW_LOG     1202
 
 /* Options menu */
 #define IDM_PROF_QUICK   1101

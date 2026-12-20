@@ -48,6 +48,10 @@
 #define RUN_GDI   2
 #define RUN_EDIT  3
 
+/* Main view modes */
+#define VIEW_DASH 0
+#define VIEW_LOG  1
+
 /* ---- application state ---------------------------------------------- */
 
 static struct {
@@ -58,10 +62,32 @@ static struct {
     WNDPROC outputOrig;
     HWND stage;
 
+    /* Native dashboard child controls */
+    HWND cbProf;
+    HWND chkCard;
+    HWND chkAuto;
+    HWND btnRun;
+    HWND btnCore;
+    HWND btnLog1;
+    HWND btnCopy;
+    HWND btnLog2;
+    HWND btnAgain;
+
+    HICON appIcon;
     HFONT outFont;
     HFONT uiFont;
+    HFONT uiBold;
+    HFONT titleFont;
+    HFONT scoreFont;
+    HFONT smallFont;
     HFONT editFont;
     int outFontSize;
+
+    int viewMode;       /* VIEW_DASH or VIEW_LOG */
+    int stageShown;     /* 1 while live GDI/View stage covers client area */
+    int hasResults;     /* 1 once a run has completed */
+    int progPct;        /* 0..100 progress during non-visual phases */
+    wchar_t phaseTitle[64];
 
     int profile;        /* BENCH_PROF_* */
     int autoSave;       /* 1 = dump log to \ automatically after a run */
@@ -75,6 +101,16 @@ static struct {
     wchar_t cardName[MAX_PATH];     /* detected card with most free space, or "" */
     unsigned long cardFreeKB;       /* its free space in KB (0 if unknown) */
     wchar_t cardsSummary[160];      /* formatted card list for header */
+
+    /* Cached hardware & footer strings for zero-API dashboard WM_PAINT */
+    wchar_t devText[96];
+    wchar_t osText[96];
+    wchar_t cpuText[96];
+    wchar_t dispText[96];
+    wchar_t memText[96];
+    wchar_t cardText[96];
+    wchar_t footHi[128];
+    wchar_t footFile[48];
 
     wchar_t banner[128];
     int bannerShown;
@@ -164,16 +200,21 @@ static HFONT MakeMonoFont(int pxHeight)
     return CreateFontIndirectW(&lf);
 }
 
-static HFONT MakeUiFont(int pxHeight)
+static HFONT MakeUiFontEx(int pxHeight, int weight)
 {
     static const LOGFONTW zeroLf = {0};
     LOGFONTW lf = zeroLf;
 
     lf.lfHeight = pxHeight;
-    lf.lfWeight = FW_NORMAL;
+    lf.lfWeight = weight;
     lf.lfPitchAndFamily = VARIABLE_PITCH | FF_SWISS;
     Pw_StrCopy(lf.lfFaceName, LF_FACESIZE, L"Tahoma");
     return CreateFontIndirectW(&lf);
+}
+
+static HFONT MakeUiFont(int pxHeight)
+{
+    return MakeUiFontEx(pxHeight, FW_NORMAL);
 }
 
 static void SetBanner(const wchar_t *text)
@@ -182,13 +223,19 @@ static void SetBanner(const wchar_t *text)
     int cbH;
 
     Pw_StrCopy(B.banner, 128, text ? text : L"");
-    if (!B.main || !B.bannerShown) return;
+    if (!B.main) return;
     cbH = B.cmdbar ? CommandBar_Height(B.cmdbar) : 0;
     GetClientRect(B.main, &rc);
-    rc.top = cbH;
-    rc.bottom = cbH + BANNER_H;
-    InvalidateRect(B.main, &rc, FALSE);
-    UpdateWindow(B.main);
+    if (B.stageShown && B.bannerShown) {
+        rc.top = cbH;
+        rc.bottom = cbH + BANNER_H;
+        InvalidateRect(B.main, &rc, FALSE);
+        UpdateWindow(B.main);
+    } else if (B.running && !B.stageShown) {
+        rc.top = cbH;
+        InvalidateRect(B.main, &rc, FALSE);
+        UpdateWindow(B.main);
+    }
 }
 
 static void PaintBanner(HDC dc)
@@ -197,7 +244,7 @@ static void PaintBanner(HDC dc)
     int cbH;
     HGDIOBJ old = NULL;
 
-    if (!B.bannerShown) return;
+    if (!B.bannerShown || !B.stageShown) return;
     cbH = B.cmdbar ? CommandBar_Height(B.cmdbar) : 0;
     GetClientRect(B.main, &rc);
     r.left = 0;
@@ -240,36 +287,473 @@ static int PumpAll(int maxMsgs)
 static void ProgressCb(void *ctx, const wchar_t *stage)
 {
     (void)ctx;
+    if (B.progPct < 45) B.progPct += 4;
     SetBanner(stage);
     PumpAll(32);
+}
+
+static void SyncStartControls(void)
+{
+    if (B.cbProf) SendMessageW(B.cbProf, CB_SETCURSEL, (WPARAM)B.profile, 0);
+    if (B.chkCard) {
+        EnableWindow(B.chkCard, B.cardName[0] ? TRUE : FALSE);
+        SendMessageW(B.chkCard, BM_SETCHECK,
+                     (WPARAM)(B.cardName[0] && B.useCard ? BST_CHECKED : BST_UNCHECKED), 0);
+    }
+    if (B.chkAuto) {
+        SendMessageW(B.chkAuto, BM_SETCHECK,
+                     (WPARAM)(B.autoSave ? BST_CHECKED : BST_UNCHECKED), 0);
+    }
+}
+
+static void FocusCurrentView(void)
+{
+    if (B.running || B.stageShown) return;
+    if (B.viewMode == VIEW_LOG) {
+        if (B.output) SetFocus(B.output);
+    } else if (!B.hasResults) {
+        if (B.btnRun) SetFocus(B.btnRun);
+    } else {
+        if (B.btnCopy) SetFocus(B.btnCopy);
+    }
+}
+
+static void SyncViewMode(void)
+{
+    int showStart = (!B.running && !B.stageShown && B.viewMode == VIEW_DASH && !B.hasResults);
+    int showRes   = (!B.running && !B.stageShown && B.viewMode == VIEW_DASH && B.hasResults);
+    int showLog   = (!B.running && !B.stageShown && B.viewMode == VIEW_LOG);
+    int swS = showStart ? SW_SHOW : SW_HIDE;
+    int swR = showRes ? SW_SHOW : SW_HIDE;
+
+    if (B.cbProf)  ShowWindow(B.cbProf,  swS);
+    if (B.chkCard) ShowWindow(B.chkCard, swS);
+    if (B.chkAuto) ShowWindow(B.chkAuto, swS);
+    if (B.btnRun)  ShowWindow(B.btnRun,  swS);
+    if (B.btnCore) ShowWindow(B.btnCore, swS);
+    if (B.btnLog1) ShowWindow(B.btnLog1, swS);
+
+    if (B.btnCopy)  ShowWindow(B.btnCopy,  swR);
+    if (B.btnLog2)  ShowWindow(B.btnLog2,  swR);
+    if (B.btnAgain) ShowWindow(B.btnAgain, swR);
+
+    if (B.output) ShowWindow(B.output, showLog ? SW_SHOW : SW_HIDE);
+    if (B.stage)  ShowWindow(B.stage, B.stageShown ? SW_SHOW : SW_HIDE);
+
+    if (showStart) SyncStartControls();
+    if (B.main && !B.stageShown) {
+        InvalidateRect(B.main, NULL, TRUE);
+        UpdateWindow(B.main);
+    }
 }
 
 static void Layout(void)
 {
     RECT rc;
     int cbH = B.cmdbar ? CommandBar_Height(B.cmdbar) : 0;
-    int top = cbH + (B.bannerShown ? BANNER_H : 0);
-    int h;
+    int top = cbH + (B.bannerShown && B.stageShown ? BANNER_H : 0);
+    int cw, ch, h, m = 8, gap = 8;
 
     if (!B.main) return;
     GetClientRect(B.main, &rc);
+    cw = rc.right;
+    ch = rc.bottom - cbH;
+    if (ch < 60) ch = 60;
     h = rc.bottom - top;
     if (h < 1) h = 1;
-    if (B.output) MoveWindow(B.output, 0, top, rc.right, h, TRUE);
-    if (B.stage) MoveWindow(B.stage, 0, top, rc.right, h, TRUE);
+
+    if (B.output) MoveWindow(B.output, 0, cbH, cw, ch, TRUE);
+    if (B.stage)  MoveWindow(B.stage, 0, top, cw, h, TRUE);
+
+    /* Start screen controls (right column: ~40% width, fits 480x240 and 640x240). */
+    {
+        int rightW = cw >= 560 ? 236 : 186;
+        int rx = cw - m - rightW;
+        int ry = cbH + m;
+        int btnH = 22;
+        int halfW = (rightW - 6) / 2;
+        int yBot = rc.bottom - m;
+        int yRow2 = yBot - btnH;
+        int yRow1 = yRow2 - 5 - btnH;
+
+        if (B.cbProf)  MoveWindow(B.cbProf,  rx + 8, ry + 22, rightW - 16, 90, TRUE);
+        if (B.chkCard) MoveWindow(B.chkCard, rx + 8, ry + 48, rightW - 16, 18, TRUE);
+        if (B.chkAuto) MoveWindow(B.chkAuto, rx + 8, ry + 68, rightW - 16, 18, TRUE);
+
+        if (B.btnRun)  MoveWindow(B.btnRun,  rx, yRow1, rightW, btnH, TRUE);
+        if (B.btnCore) MoveWindow(B.btnCore, rx, yRow2, halfW, btnH, TRUE);
+        if (B.btnLog1) MoveWindow(B.btnLog1, rx + halfW + 6, yRow2, rightW - halfW - 6, btnH, TRUE);
+    }
+
+    /* Results screen controls (left column bottom). */
+    {
+        int leftW = cw >= 560 ? 182 : 148;
+        int btnH = 22;
+        int halfW = (leftW - 6) / 2;
+        int yBot = rc.bottom - m;
+        int yAgain = yBot - btnH;
+        int yPair = yAgain - 5 - btnH;
+
+        if (B.btnCopy)  MoveWindow(B.btnCopy,  m, yPair, halfW, btnH, TRUE);
+        if (B.btnLog2)  MoveWindow(B.btnLog2,  m + halfW + 6, yPair, leftW - halfW - 6, btnH, TRUE);
+        if (B.btnAgain) MoveWindow(B.btnAgain, m, yAgain, leftW, btnH, TRUE);
+    }
+    (void)gap;
 }
 
 static void ShowStage(int on)
 {
-    if (!B.stage || !B.output) return;
-    if (on) {
-        ShowWindow(B.output, SW_HIDE);
-        ShowWindow(B.stage, SW_SHOW);
-        UpdateWindow(B.stage);
+    B.stageShown = on ? 1 : 0;
+    Layout();
+    SyncViewMode();
+    if (on && B.stage) UpdateWindow(B.stage);
+}
+
+/* ---- Native CE 2.0 graphical dashboard painting --------------------- */
+
+static void DrawSunkenBox(HDC dc, const RECT *r, int whiteFill)
+{
+    RECT tmp = *r;
+    FillRect(dc, &tmp, GetSysColorBrush(whiteFill ? COLOR_WINDOW : COLOR_3DFACE));
+    DrawEdge(dc, &tmp, EDGE_SUNKEN, BF_RECT);
+}
+
+static void PaintStartScreen(HDC dc, int cbH, int cw, int ch)
+{
+    RECT r, tr;
+    int m = 8, gap = 8;
+    int rightW = cw >= 560 ? 236 : 186;
+    int leftW = cw - m * 2 - gap - rightW;
+    int rx = m + leftW + gap;
+    int yTop = cbH + m;
+    int yBot = cbH + ch - m;
+    int btnAreaH = 22 * 2 + 5 + 6;
+    HGDIOBJ old;
+    COLORREF cText = GetSysColor(COLOR_WINDOWTEXT);
+    COLORREF cMuted = B.colorScreen ? RGB(64, 64, 64) : cText;
+    wchar_t sub[96];
+
+    SetBkMode(dc, TRANSPARENT);
+
+    /* Top-left brand header with real Palmweaver icon */
+    if (B.appIcon) DrawIcon(dc, m, yTop + 1, B.appIcon);
+    old = SelectObject(dc, B.titleFont ? B.titleFont : B.uiFont);
+    SetTextColor(dc, cText);
+    SetRect(&tr, m + 40, yTop, m + leftW, yTop + 18);
+    DrawTextW(dc, L"Palmweaver Bench", -1, &tr, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    SelectObject(dc, B.smallFont ? B.smallFont : B.uiFont);
+    SetTextColor(dc, cMuted);
+    wsprintfW(sub, L"%s (%s) - Text, GDI & Storage", PALMWEAVER_VERSION, BuildTargetName());
+    SetRect(&tr, m + 40, yTop + 18, m + leftW, yTop + 33);
+    DrawTextW(dc, sub, -1, &tr, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    /* Bottom-left etched System Info box */
+    SetRect(&r, m, yTop + 39, m + leftW, yBot);
+    DrawEdge(dc, &r, EDGE_ETCHED, BF_RECT);
+    {
+        const wchar_t *keys[5];
+        const wchar_t *vals[5];
+        int k, rowY, rowH, kw = cw >= 560 ? 58 : 50;
+
+        keys[0] = B.devText[0] ? L"Device:" : L"OS:";
+        vals[0] = B.devText[0] ? B.devText : B.osText;
+        keys[1] = L"CPU:";
+        vals[1] = B.cpuText;
+        keys[2] = L"Display:";
+        vals[2] = B.dispText;
+        keys[3] = L"Memory:";
+        vals[3] = B.memText;
+        keys[4] = L"Card:";
+        vals[4] = B.cardText;
+
+        rowH = (r.bottom - r.top - 12) / 5;
+        if (rowH < 14) rowH = 14;
+        rowY = r.top + 6;
+        for (k = 0; k < 5; k++) {
+            SelectObject(dc, B.uiBold ? B.uiBold : B.uiFont);
+            SetTextColor(dc, cMuted);
+            SetRect(&tr, r.left + 8, rowY, r.left + 8 + kw, rowY + rowH);
+            DrawTextW(dc, keys[k], -1, &tr, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+            SelectObject(dc, B.uiFont);
+            SetTextColor(dc, cText);
+            SetRect(&tr, r.left + 8 + kw, rowY, r.right - 6, rowY + rowH);
+            DrawTextW(dc, vals[k], -1, &tr, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            rowY += rowH;
+        }
+    }
+
+    /* Top-right etched Test Settings box (controls live inside it) */
+    SetRect(&r, rx, yTop, rx + rightW, yBot - btnAreaH);
+    DrawEdge(dc, &r, EDGE_ETCHED, BF_RECT);
+    SelectObject(dc, B.uiBold ? B.uiBold : B.uiFont);
+    SetTextColor(dc, cText);
+    SetRect(&tr, r.left + 8, r.top + 5, r.right - 6, r.top + 20);
+    DrawTextW(dc, L"Test Settings", -1, &tr, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    SelectObject(dc, old);
+}
+
+static void PaintProgressScreen(HDC dc, int cbH, int cw, int ch)
+{
+    RECT box, bar, fill, tr;
+    int bw = cw >= 560 ? 440 : cw - 32;
+    int bh = 112;
+    int bx = (cw - bw) / 2;
+    int by = cbH + (ch - bh) / 2;
+    int pct = B.progPct;
+    HGDIOBJ old;
+    HBRUSH fillBr;
+
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+
+    SetRect(&box, bx, by, bx + bw, by + bh);
+    DrawSunkenBox(dc, &box, 1);
+    SetBkMode(dc, TRANSPARENT);
+
+    old = SelectObject(dc, B.titleFont ? B.titleFont : B.uiBold);
+    SetTextColor(dc, B.colorScreen ? RGB(0, 0, 128) : RGB(0, 0, 0));
+    SetRect(&tr, box.left + 14, box.top + 10, box.right - 14, box.top + 30);
+    DrawTextW(dc, B.phaseTitle[0] ? B.phaseTitle : L"Running Benchmark...", -1, &tr,
+              DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    SelectObject(dc, B.uiFont);
+    SetTextColor(dc, RGB(0, 0, 0));
+    SetRect(&tr, box.left + 14, box.top + 34, box.right - 14, box.top + 52);
+    DrawTextW(dc, B.banner[0] ? B.banner : L"Preparing...", -1, &tr,
+              DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    /* Sunken progress bar */
+    SetRect(&bar, box.left + 14, box.top + 58, box.right - 14, box.top + 78);
+    DrawSunkenBox(dc, &bar, 0);
+    InflateRect(&bar, -2, -2);
+    if (pct > 0) {
+        fill = bar;
+        fill.right = bar.left + ((bar.right - bar.left) * pct) / 100;
+        fillBr = B.colorScreen ? CreateSolidBrush(RGB(0, 0, 128))
+                               : (HBRUSH)GetStockObject(BLACK_BRUSH);
+        if (fillBr) {
+            FillRect(dc, &fill, fillBr);
+            if (B.colorScreen) DeleteObject(fillBr);
+        }
+    }
+
+    SelectObject(dc, B.smallFont ? B.smallFont : B.uiFont);
+    SetTextColor(dc, B.colorScreen ? RGB(96, 96, 96) : RGB(0, 0, 0));
+    SetRect(&tr, box.left + 14, box.top + 84, box.right - 14, box.top + 102);
+    DrawTextW(dc, L"Press Esc to cancel after the current step.", -1, &tr,
+              DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    SelectObject(dc, old);
+}
+
+static void PaintResultsScreen(HDC dc, int cbH, int cw, int ch)
+{
+    RECT ovBox, barsBox, footBox, tr, track, fill;
+    int m = 8, gap = 8;
+    int leftW = cw >= 560 ? 182 : 148;
+    int rx = m + leftW + gap;
+    int rightW = cw - rx - m;
+    int yTop = cbH + m;
+    int yBot = cbH + ch - m;
+    int btnAreaH = 22 * 2 + 5 + 6;
+    int footH = 22;
+    int labelW = cw >= 560 ? 84 : 72;
+    int valW = 34;
+    unsigned long scaleMax = 200UL, maxVal = 0UL;
+    unsigned long vals[5];
+    const wchar_t *names[5];
+    int i, rowY, rowH, refX, y;
+    HGDIOBJ old;
+    HBRUSH brMain, brCard, brTrack, brBadge;
+    COLORREF cNavy = B.colorScreen ? RGB(0, 0, 128) : RGB(0, 0, 0);
+    COLORREF cMuted = B.colorScreen ? RGB(80, 80, 80) : RGB(0, 0, 0);
+    wchar_t num[32], badge[48];
+
+    vals[0] = B.lastScore.cpu;      names[0] = L"CPU / Text";
+    vals[1] = B.lastScore.objStore; names[1] = L"Object Store";
+    vals[2] = B.lastScore.card;     names[2] = L"Storage Card";
+    vals[3] = B.lastScore.gdi;      names[3] = L"Display / GDI";
+    vals[4] = B.lastScore.editor;   names[4] = L"Editor Feel";
+
+    for (i = 0; i < 5; i++) {
+        if (vals[i] > maxVal) maxVal = vals[i];
+    }
+    while (maxVal > (scaleMax * 9UL) / 10UL && scaleMax < 12800UL) {
+        scaleMax *= 2UL;
+    }
+
+    SetBkMode(dc, TRANSPARENT);
+    old = SelectObject(dc, B.uiFont);
+
+    /* Left top: Overall Score card */
+    SetRect(&ovBox, m, yTop, m + leftW, yBot - btnAreaH);
+    DrawSunkenBox(dc, &ovBox, 1);
+    {
+        int midY = (ovBox.top + ovBox.bottom) / 2;
+
+        SelectObject(dc, B.smallFont ? B.smallFont : B.uiBold);
+        SetTextColor(dc, cMuted);
+        SetRect(&tr, ovBox.left + 4, ovBox.top + 8, ovBox.right - 4, ovBox.top + 22);
+        DrawTextW(dc, L"OVERALL SCORE", -1, &tr, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+
+        SelectObject(dc, B.scoreFont ? B.scoreFont : B.titleFont);
+        SetTextColor(dc, cNavy);
+        if (B.lastScore.overall > 0UL) {
+            Bench_FormatULong(B.lastScore.overall, num, 32);
+        } else {
+            Pw_StrCopy(num, 32, L"--");
+        }
+        SetRect(&tr, ovBox.left + 4, midY - 26, ovBox.right - 4, midY + 14);
+        DrawTextW(dc, num, -1, &tr, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+
+        SelectObject(dc, B.smallFont ? B.smallFont : B.uiFont);
+        SetTextColor(dc, cMuted);
+        SetRect(&tr, ovBox.left + 4, midY + 13, ovBox.right - 4, midY + 27);
+        DrawTextW(dc, L"vs. HP 620LX", -1, &tr, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+
+        /* Pass / Fail badge */
+        SetRect(&tr, ovBox.left + 12, ovBox.bottom - 24, ovBox.right - 12, ovBox.bottom - 8);
+        if (B.log.failed == 0 && !B.log.oom) {
+            brBadge = B.colorScreen ? CreateSolidBrush(RGB(0, 128, 0))
+                                    : (HBRUSH)GetStockObject(BLACK_BRUSH);
+            wsprintfW(badge, L"%d/%d PASS  %lu.%lus", B.log.passed,
+                      B.log.passed + B.log.failed,
+                      B.lastWallMs / 1000UL, (B.lastWallMs % 1000UL) / 100UL);
+        } else {
+            brBadge = B.colorScreen ? CreateSolidBrush(RGB(160, 0, 0))
+                                    : (HBRUSH)GetStockObject(BLACK_BRUSH);
+            wsprintfW(badge, L"%d FAIL  %lu.%lus", B.log.failed,
+                      B.lastWallMs / 1000UL, (B.lastWallMs % 1000UL) / 100UL);
+        }
+        if (brBadge) {
+            FillRect(dc, &tr, brBadge);
+            if (B.colorScreen) DeleteObject(brBadge);
+        }
+        SelectObject(dc, B.smallFont ? B.smallFont : B.uiBold);
+        SetTextColor(dc, RGB(255, 255, 255));
+        DrawTextW(dc, badge, -1, &tr, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+    }
+
+    /* Right top: 5-pillar bar chart card */
+    SetRect(&barsBox, rx, yTop, rx + rightW, yBot - footH - 6);
+    DrawSunkenBox(dc, &barsBox, 1);
+
+    brMain  = B.colorScreen ? CreateSolidBrush(RGB(0, 0, 128))
+                            : (HBRUSH)GetStockObject(BLACK_BRUSH);
+    brCard  = B.colorScreen ? CreateSolidBrush(RGB(0, 102, 102))
+                            : (HBRUSH)GetStockObject(BLACK_BRUSH);
+    brTrack = B.colorScreen ? CreateSolidBrush(RGB(232, 232, 232))
+                            : (HBRUSH)GetStockObject(WHITE_BRUSH);
+
+    {
+        int innerTop = barsBox.top + 8;
+        int scaleH = 14;
+        int availH = (barsBox.bottom - 6 - scaleH) - innerTop;
+        int tx0 = barsBox.left + 8 + labelW + 6;
+        int tx1 = barsBox.right - 8 - valW - 4;
+        int trackW = tx1 - tx0;
+
+        if (trackW < 40) trackW = 40;
+        rowH = availH / 5;
+        if (rowH < 18) rowH = 18;
+        refX = tx0 + (int)(((unsigned long)trackW * 100UL) / scaleMax);
+
+        for (i = 0; i < 5; i++) {
+            int barTop, barBot;
+            rowY = innerTop + i * rowH;
+
+            SelectObject(dc, B.uiBold ? B.uiBold : B.uiFont);
+            SetTextColor(dc, RGB(0, 0, 0));
+            SetRect(&tr, barsBox.left + 6, rowY, barsBox.left + 6 + labelW, rowY + rowH);
+            DrawTextW(dc, names[i], -1, &tr, DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_NOPREFIX);
+
+            barTop = rowY + (rowH - 13) / 2;
+            barBot = barTop + 13;
+            SetRect(&track, tx0, barTop, tx1, barBot);
+            if (brTrack) FillRect(dc, &track, brTrack);
+            DrawEdge(dc, &track, EDGE_SUNKEN, BF_RECT);
+
+            if (vals[i] > 0UL) {
+                unsigned long capped = vals[i] > scaleMax ? scaleMax : vals[i];
+                int innerW = (track.right - 1) - (track.left + 1);
+                int fw = (int)(((unsigned long)innerW * capped) / scaleMax);
+                if (fw < 2) fw = 2;
+                SetRect(&fill, track.left + 1, track.top + 1, track.left + 1 + fw, track.bottom - 1);
+                FillRect(dc, &fill, (i == 2 && brCard) ? brCard : brMain);
+            }
+
+            /* Dashed 100 (HP 620LX) reference tick across the track */
+            for (y = track.top; y < track.bottom; y += 3) {
+                RECT dot;
+                SetRect(&dot, refX, y, refX + 1, y + 2 > track.bottom ? track.bottom : y + 2);
+                FillRect(dc, &dot, (HBRUSH)GetStockObject(BLACK_BRUSH));
+            }
+
+            /* Numeric score right of bar */
+            SelectObject(dc, B.uiBold ? B.uiBold : B.uiFont);
+            SetTextColor(dc, vals[i] > 0UL ? RGB(0, 0, 0) : cMuted);
+            if (vals[i] > 0UL) Bench_FormatULong(vals[i], num, 32);
+            else Pw_StrCopy(num, 32, L"N/A");
+            SetRect(&tr, tx1 + 4, rowY, barsBox.right - 6, rowY + rowH);
+            DrawTextW(dc, num, -1, &tr, DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_NOPREFIX);
+        }
+
+        /* Axis scale row underneath bars: 0  ---  100 (HP 620LX)  ---  scaleMax */
+        SelectObject(dc, B.smallFont ? B.smallFont : B.uiFont);
+        SetTextColor(dc, cMuted);
+        rowY = barsBox.bottom - scaleH - 3;
+        SetRect(&tr, tx0, rowY, tx0 + 24, rowY + scaleH);
+        DrawTextW(dc, L"0", -1, &tr, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+        SetRect(&tr, refX - 48, rowY, refX + 48, rowY + scaleH);
+        if (tr.left < tx0 + 16) { tr.left = tx0 + 16; tr.right = tr.left + 96; }
+        if (tr.right > tx1 - 24) { tr.right = tx1 - 24; tr.left = tr.right - 96; }
+        DrawTextW(dc, L"100 (HP 620LX)", -1, &tr, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+
+        Bench_FormatULong(scaleMax, num, 32);
+        SetRect(&tr, tx1 - 36, rowY, tx1, rowY + scaleH);
+        DrawTextW(dc, num, -1, &tr, DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_NOPREFIX);
+    }
+
+    if (B.colorScreen) {
+        if (brMain) DeleteObject(brMain);
+        if (brCard) DeleteObject(brCard);
+        if (brTrack) DeleteObject(brTrack);
+    }
+
+    /* Right bottom: compact highlights & log filename strip */
+    SetRect(&footBox, rx, yBot - footH, rx + rightW, yBot);
+    DrawSunkenBox(dc, &footBox, 1);
+    SelectObject(dc, B.smallFont ? B.smallFont : B.uiFont);
+    SetTextColor(dc, RGB(0, 0, 0));
+    SetRect(&tr, footBox.left + 6, footBox.top + 2, footBox.right - 6, footBox.bottom - 2);
+    DrawTextW(dc, B.footHi[0] ? B.footHi : B.footFile, -1, &tr,
+              DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    SelectObject(dc, old);
+}
+
+static void PaintDashboard(HDC dc)
+{
+    RECT rc;
+    int cbH, cw, ch;
+
+    if (B.stageShown || (!B.running && B.viewMode == VIEW_LOG)) return;
+    cbH = B.cmdbar ? CommandBar_Height(B.cmdbar) : 0;
+    GetClientRect(B.main, &rc);
+    cw = rc.right;
+    ch = rc.bottom - cbH;
+    if (ch <= 0 || cw <= 0) return;
+
+    if (B.running) {
+        PaintProgressScreen(dc, cbH, cw, ch);
+    } else if (B.hasResults) {
+        PaintResultsScreen(dc, cbH, cw, ch);
     } else {
-        ShowWindow(B.stage, SW_HIDE);
-        ShowWindow(B.output, SW_SHOW);
-        UpdateWindow(B.output);
+        PaintStartScreen(dc, cbH, cw, ch);
     }
 }
 
@@ -580,13 +1064,43 @@ static void LogSystemInfo(const wchar_t *suiteName)
               B.colorScreen ? L"color" : L"grayscale", B.numColors);
     BenchLog_KeyVal(&B.log, L"Display", buf);
 
-    /* Save a compact 3-line hardware header for Copy Summary. */
+    /* Save compact hardware lines for Dashboard & Copy Summary. */
     {
         MEMORYSTATUS mst;
         wchar_t line[160];
+        const wchar_t *cpuName = CpuDisplayName(si.wProcessorArchitecture, si.dwProcessorType);
 
         mst.dwLength = sizeof(mst);
         GlobalMemoryStatus(&mst);
+
+        B.devText[0] = 0;
+        if (oem[0]) Pw_StrCopy(B.devText, 96, oem);
+        wsprintfW(B.osText, L"Windows CE %lu.%lu (build %lu)",
+                  (unsigned long)vi.dwMajorVersion,
+                  (unsigned long)vi.dwMinorVersion,
+                  (unsigned long)vi.dwBuildNumber);
+        if (aluKops > 0) {
+            wsprintfW(B.cpuText, L"%s  (%lu.%lu Mops/s ALU)",
+                      cpuName, aluKops / 1000UL, (aluKops % 1000UL) / 100UL);
+        } else {
+            Pw_StrCopy(B.cpuText, 96, cpuName);
+        }
+        wsprintfW(B.dispText, L"%dx%d, %d bpp %s (%d colors)",
+                  B.screenW, B.screenH, B.bpp,
+                  B.colorScreen ? L"color" : L"gray", B.numColors);
+        wsprintfW(B.memText, L"%lu KB free / %lu KB total",
+                  (unsigned long)(mst.dwAvailPhys / 1024UL),
+                  (unsigned long)(mst.dwTotalPhys / 1024UL));
+        if (B.cardName[0]) {
+            if (B.cardFreeKB >= 1024UL) {
+                wsprintfW(B.cardText, L"\\%s (%lu MB free)", B.cardName, B.cardFreeKB / 1024UL);
+            } else {
+                wsprintfW(B.cardText, L"\\%s (%lu KB free)", B.cardName, B.cardFreeKB);
+            }
+        } else {
+            Pw_StrCopy(B.cardText, 96, L"(none detected)");
+        }
+
         B.briefMeta[0] = 0;
         wsprintfW(line, L"Palmweaver Bench %s (%s) - %s\r\n",
                   PALMWEAVER_VERSION, BuildTargetName(),
@@ -595,14 +1109,12 @@ static void LogSystemInfo(const wchar_t *suiteName)
         if (oem[0]) {
             wsprintfW(line, L"Device: %s | CE %lu.%lu | %s (%lu.%lu Mops/s ALU)\r\n",
                       oem, (unsigned long)vi.dwMajorVersion,
-                      (unsigned long)vi.dwMinorVersion,
-                      CpuDisplayName(si.wProcessorArchitecture, si.dwProcessorType),
+                      (unsigned long)vi.dwMinorVersion, cpuName,
                       aluKops / 1000UL, (aluKops % 1000UL) / 100UL);
         } else {
             wsprintfW(line, L"OS: Windows CE %lu.%lu | CPU: %s (%lu.%lu Mops/s ALU)\r\n",
                       (unsigned long)vi.dwMajorVersion,
-                      (unsigned long)vi.dwMinorVersion,
-                      CpuDisplayName(si.wProcessorArchitecture, si.dwProcessorType),
+                      (unsigned long)vi.dwMinorVersion, cpuName,
                       aluKops / 1000UL, (aluKops % 1000UL) / 100UL);
         }
         Pw_StrAppend(B.briefMeta, 320, line);
@@ -658,6 +1170,7 @@ static void BenchStorageAt(const wchar_t *modeTag, const wchar_t *filePath,
 
         wsprintfW(mode, L"%s %s", modeTag, encTag[i]);
         wsprintfW(note, L"Storage: %s save/load...", mode);
+        if (B.progPct < 92) B.progPct += 7;
         SetBanner(note);
         PumpAll(16);
 
@@ -725,6 +1238,7 @@ static void BenchSmallFilesAt(const wchar_t *modeTag, const wchar_t *dirPath,
 
     if (B.cancel || fileCount <= 0) return;
     wsprintfW(note, L"Storage: %s QuickNote burst (%dx2KB)...", modeTag, fileCount);
+    if (B.progPct < 94) B.progPct += 7;
     SetBanner(note);
     PumpAll(16);
 
@@ -1719,6 +2233,48 @@ static void UpdateMenuChecks(void)
     CheckMenuItem(mOpt, IDM_FONT_10,    MF_BYCOMMAND | (B.outFontSize == 10 ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(mOpt, IDM_FONT_12,    MF_BYCOMMAND | (B.outFontSize == 12 ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(mOpt, IDM_FONT_14,    MF_BYCOMMAND | (B.outFontSize == 14 ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(mOpt, IDM_VIEW_DASH,  MF_BYCOMMAND | (B.viewMode == VIEW_DASH ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(mOpt, IDM_VIEW_LOG,   MF_BYCOMMAND | (B.viewMode == VIEW_LOG  ? MF_CHECKED : MF_UNCHECKED));
+}
+
+static void BuildFooterHighlights(void)
+{
+    int i, any = 0;
+    unsigned long typeMs = 0, scrollMs = 0, utf8Save = 0, bltFps = 0;
+    wchar_t seg[40];
+
+    B.footHi[0] = 0;
+    for (i = 0; i < B.log.rowCount; i++) {
+        const PwBenchResult *r = &B.log.rows[i];
+        if (r->passed != BENCH_PASS) continue;
+        if (lstrcmpW(r->name, L"Type 15 chars") == 0 &&
+            lstrcmpW(r->mode, L"Inverse+Gut+Guide") == 0) typeMs = r->rate;
+        else if (lstrcmpW(r->name, L"Scroll burst (14)") == 0 &&
+                 lstrcmpW(r->mode, L"Inverse+Gut+Guide") == 0) scrollMs = r->rate;
+        else if (lstrcmpW(r->name, L"Text_Save (mem)") == 0 &&
+                 lstrcmpW(r->mode, L"UTF-8 CRLF") == 0) utf8Save = r->rate;
+        else if (lstrcmpW(r->name, L"BitBlt 1-row scroll") == 0 &&
+                 lstrcmpW(r->mode, L"screen") == 0) bltFps = r->rate;
+    }
+    if (typeMs > 0) {
+        wsprintfW(seg, L"Type %lums", typeMs);
+        Pw_StrAppend(B.footHi, 128, seg);
+        any = 1;
+    }
+    if (scrollMs > 0) {
+        wsprintfW(seg, any ? L" | Scroll %lums" : L"Scroll %lums", scrollMs);
+        Pw_StrAppend(B.footHi, 128, seg);
+        any = 1;
+    }
+    if (utf8Save > 0) {
+        wsprintfW(seg, any ? L" | UTF-8 %lu KB/s" : L"UTF-8 %lu KB/s", utf8Save);
+        Pw_StrAppend(B.footHi, 128, seg);
+        any = 1;
+    }
+    if (bltFps > 0) {
+        wsprintfW(seg, any ? L" | BitBlt %lufps" : L"BitBlt %lufps", bltFps);
+        Pw_StrAppend(B.footHi, 128, seg);
+    }
 }
 
 static void RunSuite(int which)
@@ -1733,8 +2289,12 @@ static void RunSuite(int which)
 
     B.running = 1;
     B.cancel = 0;
+    B.stageShown = 0;
     B.bannerShown = 1;
+    B.progPct = 4;
+    Pw_StrCopy(B.phaseTitle, 64, L"Starting Benchmark...");
     Layout();
+    SyncViewMode();
     UpdateMenuChecks();
 
     BenchLog_Clear(&B.log);
@@ -1745,8 +2305,21 @@ static void RunSuite(int which)
     wall0 = GetTickCount();
 
     if (which == RUN_ALL || which == RUN_CORE) {
+        Pw_StrCopy(B.phaseTitle, 64,
+                   which == RUN_ALL ? L"Phase 1 of 4: Core & Text Engine"
+                                    : L"Phase 1 of 2: Core & Text Engine");
+        B.progPct = 8;
+        SetBanner(L"Generating deterministic corpus...");
         Bench_RunCore(&B.log, B.profile, TickNow, ProgressCb, NULL);
-        if (!B.cancel) RunStorageBench();
+        if (!B.cancel) {
+            Pw_StrCopy(B.phaseTitle, 64,
+                       which == RUN_ALL ? L"Phase 2 of 4: Storage I/O"
+                                        : L"Phase 2 of 2: Storage I/O");
+            B.progPct = 55;
+            SetBanner(L"Testing Object Store & Storage Card...");
+            RunStorageBench();
+            B.progPct = 95;
+        }
         ShowLogInOutput();
     }
     if ((which == RUN_ALL || which == RUN_GDI) && !B.cancel) {
@@ -1766,22 +2339,28 @@ static void RunSuite(int which)
     BenchLog_AppendSummary(&B.log, wallMs);
     LogMemoryLine(L"RAM end");
 
+    B.footFile[0] = 0;
     if (B.autoSave) {
         wchar_t saved[MAX_PATH];
         if (SaveDetailedLog(saved, MAX_PATH)) {
             Pw_StrCopy(B.lastLogPath, MAX_PATH, saved);
+            Pw_StrCopy(B.footFile, 48, saved);
             BenchLog_KeyVal(&B.log, L"Log saved", saved);
         } else {
             BenchLog_KeyVal(&B.log, L"Log saved", L"(failed to write log)");
         }
     }
+    BuildFooterHighlights();
 
+    B.hasResults = (B.log.rowCount > 0);
+    B.viewMode = B.hasResults ? VIEW_DASH : VIEW_LOG;
     B.bannerShown = 0;
+    B.stageShown = 0;
     B.running = 0;
-    Layout();
-    ShowStage(0);
     ShowLogInOutput();
-    if (B.output) SetFocus(B.output);
+    Layout();
+    SyncViewMode();
+    FocusCurrentView();
     UpdateMenuChecks();
 }
 
@@ -1868,6 +2447,7 @@ static HMENU BuildMenus(void)
     HMENU bar = CreateMenu();
     HMENU mRun = CreatePopupMenu();
     HMENU mOpt = CreatePopupMenu();
+    HMENU mView = CreatePopupMenu();
     HMENU mProf = CreatePopupMenu();
     HMENU mFont = CreatePopupMenu();
 
@@ -1894,8 +2474,12 @@ static HMENU BuildMenus(void)
     AppendMenuW(mOpt, MF_STRING, IDM_SYSCOLORS, L"Include &SetSysColors Test");
     AppendMenuW(mOpt, MF_POPUP, (UINT)mFont, L"Output &Font");
 
-    AppendMenuW(bar, MF_POPUP, (UINT)mRun, L"&Run");
-    AppendMenuW(bar, MF_POPUP, (UINT)mOpt, L"&Options");
+    AppendMenuW(mView, MF_STRING, IDM_VIEW_DASH, L"&Dashboard");
+    AppendMenuW(mView, MF_STRING, IDM_VIEW_LOG,  L"&Full Log");
+
+    AppendMenuW(bar, MF_POPUP, (UINT)mRun,  L"&Run");
+    AppendMenuW(bar, MF_POPUP, (UINT)mOpt,  L"&Options");
+    AppendMenuW(bar, MF_POPUP, (UINT)mView, L"&View");
     return bar;
 }
 
@@ -1924,13 +2508,20 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             CommandBar_AddAdornments(B.cmdbar, 0, 0);
         }
 
+        B.appIcon = LoadIcon(B.inst, MAKEINTRESOURCE(IDI_PWBENCH));
         B.uiFont = MakeUiFont(12);
+        B.uiBold = MakeUiFontEx(12, FW_BOLD);
+        B.titleFont = MakeUiFontEx(16, FW_BOLD);
+        B.scoreFont = MakeUiFontEx(36, FW_BOLD);
+        B.smallFont = MakeUiFont(10);
         B.editFont = MakeMonoFont(14);
         B.outFontSize = 12;
         B.outFont = MakeMonoFont(B.outFontSize);
+        B.viewMode = VIEW_DASH;
+        B.hasResults = 0;
 
         B.output = CreateWindowW(L"EDIT", L"",
-                                 WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL,
+                                 WS_CHILD | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL,
                                  0, 0, 10, 10, hwnd, (HMENU)ID_BENCH_OUTPUT, B.inst, NULL);
         if (B.output) {
             SendMessageW(B.output, EM_LIMITTEXT, (WPARAM)0x7FFFFFFE, 0);
@@ -1942,8 +2533,55 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                 WS_CHILD | WS_CLIPCHILDREN,
                                 0, 0, 10, 10, hwnd, (HMENU)ID_BENCH_STAGE, B.inst, NULL);
 
-        Layout();
-        UpdateMenuChecks();
+        /* Start screen native controls */
+        B.cbProf = CreateWindowW(L"COMBOBOX", L"",
+                                 WS_CHILD | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
+                                 0, 0, 10, 90, hwnd, (HMENU)ID_CTL_PROFILE, B.inst, NULL);
+        if (B.cbProf) {
+            if (B.uiFont) SendMessageW(B.cbProf, WM_SETFONT, (WPARAM)B.uiFont, FALSE);
+            SendMessageW(B.cbProf, CB_ADDSTRING, 0, (LPARAM)L"Quick (64 KB)");
+            SendMessageW(B.cbProf, CB_ADDSTRING, 0, (LPARAM)L"Standard (256 KB)");
+            SendMessageW(B.cbProf, CB_ADDSTRING, 0, (LPARAM)L"Large (512 KB)");
+        }
+        B.chkCard = CreateWindowW(L"BUTTON", L"Test Storage Card (UTF-8)",
+                                  WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
+                                  0, 0, 10, 10, hwnd, (HMENU)ID_CTL_CARD, B.inst, NULL);
+        B.chkAuto = CreateWindowW(L"BUTTON", L"Auto-save log to \\",
+                                  WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
+                                  0, 0, 10, 10, hwnd, (HMENU)ID_CTL_AUTOSAVE, B.inst, NULL);
+        B.btnRun  = CreateWindowW(L"BUTTON", L"Run Full Benchmark",
+                                  WS_CHILD | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                                  0, 0, 10, 10, hwnd, (HMENU)ID_BTN_RUN, B.inst, NULL);
+        B.btnCore = CreateWindowW(L"BUTTON", L"Core Only",
+                                  WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+                                  0, 0, 10, 10, hwnd, (HMENU)ID_BTN_CORE, B.inst, NULL);
+        B.btnLog1 = CreateWindowW(L"BUTTON", L"View Log",
+                                  WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+                                  0, 0, 10, 10, hwnd, (HMENU)ID_BTN_LOG1, B.inst, NULL);
+
+        /* Results screen native controls */
+        B.btnCopy  = CreateWindowW(L"BUTTON", L"Copy",
+                                   WS_CHILD | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                                   0, 0, 10, 10, hwnd, (HMENU)ID_BTN_COPY, B.inst, NULL);
+        B.btnLog2  = CreateWindowW(L"BUTTON", L"Full Log",
+                                   WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+                                   0, 0, 10, 10, hwnd, (HMENU)ID_BTN_LOG2, B.inst, NULL);
+        B.btnAgain = CreateWindowW(L"BUTTON", L"Run Again (Ctrl+R)",
+                                   WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+                                   0, 0, 10, 10, hwnd, (HMENU)ID_BTN_AGAIN, B.inst, NULL);
+
+        if (B.uiFont) {
+            if (B.chkCard)  SendMessageW(B.chkCard,  WM_SETFONT, (WPARAM)B.uiFont, FALSE);
+            if (B.chkAuto)  SendMessageW(B.chkAuto,  WM_SETFONT, (WPARAM)B.uiFont, FALSE);
+            if (B.btnCore)  SendMessageW(B.btnCore,  WM_SETFONT, (WPARAM)B.uiFont, FALSE);
+            if (B.btnLog1)  SendMessageW(B.btnLog1,  WM_SETFONT, (WPARAM)B.uiFont, FALSE);
+            if (B.btnLog2)  SendMessageW(B.btnLog2,  WM_SETFONT, (WPARAM)B.uiFont, FALSE);
+            if (B.btnAgain) SendMessageW(B.btnAgain, WM_SETFONT, (WPARAM)B.uiFont, FALSE);
+        }
+        if (B.uiBold) {
+            if (B.btnRun)  SendMessageW(B.btnRun,  WM_SETFONT, (WPARAM)B.uiBold, FALSE);
+            if (B.btnCopy) SendMessageW(B.btnCopy, WM_SETFONT, (WPARAM)B.uiBold, FALSE);
+        }
 
         BenchLog_Clear(&B.log);
         LogSystemInfo(L"Ready");
@@ -1952,11 +2590,15 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         BenchLog_Line(&B.log, L"Press Esc during a run to cancel after the current step.");
         BenchLog_Line(&B.log, L"Logs save as UTF-8 text + CSV to \\pwbench_*.txt.");
         ShowLogInOutput();
-        if (B.output) SetFocus(B.output);
+
+        Layout();
+        SyncViewMode();
+        UpdateMenuChecks();
+        FocusCurrentView();
         return 0;
 
     case WM_SETFOCUS:
-        if (B.output && !B.running) SetFocus(B.output);
+        FocusCurrentView();
         return 0;
 
     case WM_KEYDOWN:
@@ -1969,6 +2611,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_SIZE:
         Layout();
+        InvalidateRect(hwnd, NULL, TRUE);
         return 0;
 
     case WM_PAINT: {
@@ -1976,13 +2619,13 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         HDC dc = BeginPaint(hwnd, &ps);
         if (dc) {
             PaintBanner(dc);
+            PaintDashboard(dc);
             EndPaint(hwnd, &ps);
         }
         return 0;
     }
 
     case WM_CTLCOLOREDIT:
-    case WM_CTLCOLORSTATIC:
         if ((HWND)lp == B.output) {
             SetBkColor((HDC)wp, RGB(255, 255, 255));
             SetTextColor((HDC)wp, RGB(0, 0, 0));
@@ -1990,17 +2633,79 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         break;
 
+    case WM_CTLCOLORSTATIC:
+        if ((HWND)lp == B.output) {
+            SetBkColor((HDC)wp, RGB(255, 255, 255));
+            SetTextColor((HDC)wp, RGB(0, 0, 0));
+            return (LRESULT)GetStockObject(WHITE_BRUSH);
+        }
+        SetBkColor((HDC)wp, GetSysColor(COLOR_3DFACE));
+        SetTextColor((HDC)wp, GetSysColor(COLOR_WINDOWTEXT));
+        return (LRESULT)GetSysColorBrush(COLOR_3DFACE);
+
     case WM_INITMENUPOPUP:
         UpdateMenuChecks();
         break;
 
     case WM_COMMAND:
         switch (LOWORD(wp)) {
-        case IDM_RUN_ALL:  RunSuite(RUN_ALL);  return 0;
-        case IDM_RUN_CORE: RunSuite(RUN_CORE); return 0;
+        case IDOK:
+            if (!B.running && B.viewMode == VIEW_DASH) {
+                PostMessageW(hwnd, WM_COMMAND, B.hasResults ? IDM_COPY_SUMMARY : IDM_RUN_ALL, 0);
+            }
+            return 0;
+        case IDM_RUN_ALL:
+        case ID_BTN_RUN:
+        case ID_BTN_AGAIN:
+            RunSuite(RUN_ALL);
+            return 0;
+        case IDM_RUN_CORE:
+        case ID_BTN_CORE:
+            RunSuite(RUN_CORE);
+            return 0;
         case IDM_RUN_GDI:  RunSuite(RUN_GDI);  return 0;
         case IDM_RUN_EDIT: RunSuite(RUN_EDIT); return 0;
-        case IDM_COPY_SUMMARY: {
+        case IDM_VIEW_DASH:
+            if (!B.running) {
+                B.viewMode = VIEW_DASH;
+                SyncViewMode();
+                FocusCurrentView();
+                UpdateMenuChecks();
+            }
+            return 0;
+        case IDM_VIEW_LOG:
+        case ID_BTN_LOG1:
+        case ID_BTN_LOG2:
+            if (!B.running) {
+                B.viewMode = VIEW_LOG;
+                SyncViewMode();
+                FocusCurrentView();
+                UpdateMenuChecks();
+            }
+            return 0;
+        case ID_CTL_PROFILE:
+            if (HIWORD(wp) == CBN_SELCHANGE && B.cbProf) {
+                int sel = (int)SendMessageW(B.cbProf, CB_GETCURSEL, 0, 0);
+                if (sel >= BENCH_PROF_QUICK && sel <= BENCH_PROF_LARGE) {
+                    B.profile = sel;
+                    UpdateMenuChecks();
+                }
+            }
+            return 0;
+        case ID_CTL_CARD:
+            if (B.chkCard) {
+                B.useCard = (SendMessageW(B.chkCard, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                UpdateMenuChecks();
+            }
+            return 0;
+        case ID_CTL_AUTOSAVE:
+            if (B.chkAuto) {
+                B.autoSave = (SendMessageW(B.chkAuto, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                UpdateMenuChecks();
+            }
+            return 0;
+        case IDM_COPY_SUMMARY:
+        case ID_BTN_COPY: {
             wchar_t brief[1024];
             if (B.log.rowCount > 0 &&
                 BenchLog_FormatBrief(&B.log, &B.lastScore, B.briefMeta,
@@ -2029,11 +2734,11 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDM_EXIT:
             DestroyWindow(hwnd);
             return 0;
-        case IDM_PROF_QUICK: B.profile = BENCH_PROF_QUICK;    UpdateMenuChecks(); return 0;
-        case IDM_PROF_STD:   B.profile = BENCH_PROF_STANDARD; UpdateMenuChecks(); return 0;
-        case IDM_PROF_LARGE: B.profile = BENCH_PROF_LARGE;    UpdateMenuChecks(); return 0;
-        case IDM_AUTOSAVE:   B.autoSave = !B.autoSave;        UpdateMenuChecks(); return 0;
-        case IDM_CARD:       B.useCard = !B.useCard;          UpdateMenuChecks(); return 0;
+        case IDM_PROF_QUICK: B.profile = BENCH_PROF_QUICK;    SyncStartControls(); UpdateMenuChecks(); return 0;
+        case IDM_PROF_STD:   B.profile = BENCH_PROF_STANDARD; SyncStartControls(); UpdateMenuChecks(); return 0;
+        case IDM_PROF_LARGE: B.profile = BENCH_PROF_LARGE;    SyncStartControls(); UpdateMenuChecks(); return 0;
+        case IDM_AUTOSAVE:   B.autoSave = !B.autoSave;        SyncStartControls(); UpdateMenuChecks(); return 0;
+        case IDM_CARD:       B.useCard = !B.useCard;          SyncStartControls(); UpdateMenuChecks(); return 0;
         case IDM_SYSCOLORS:  B.testSysColors = !B.testSysColors; UpdateMenuChecks(); return 0;
         case IDM_FONT_10:    SetOutputFontSize(10);           return 0;
         case IDM_FONT_12:    SetOutputFontSize(12);           return 0;
@@ -2063,8 +2768,12 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         B.cmdbar = NULL;
         if (B.outFont) DeleteObject(B.outFont);
         if (B.uiFont) DeleteObject(B.uiFont);
+        if (B.uiBold) DeleteObject(B.uiBold);
+        if (B.titleFont) DeleteObject(B.titleFont);
+        if (B.scoreFont) DeleteObject(B.scoreFont);
+        if (B.smallFont) DeleteObject(B.smallFont);
         if (B.editFont) DeleteObject(B.editFont);
-        B.outFont = B.uiFont = B.editFont = NULL;
+        B.outFont = B.uiFont = B.uiBold = B.titleFont = B.scoreFont = B.smallFont = B.editFont = NULL;
         PostQuitMessage(0);
         return 0;
     }
@@ -2122,7 +2831,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     wc.lpfnWndProc = MainWndProc;
     wc.hInstance = hInstance;
     wc.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_PWBENCH));
-    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.hbrBackground = (HBRUSH)(COLOR_3DFACE + 1);
     wc.lpszClassName = BENCH_APP_CLASS;
     if (!RegisterClassW(&wc)) {
         BenchLog_Free(&B.log);
@@ -2151,9 +2860,35 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     ShowWindow(hwnd, nCmdShow);
     UpdateWindow(hwnd);
     SetForegroundWindow(hwnd);
-    if (B.output) SetFocus(B.output);
+    FocusCurrentView();
 
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        if (msg.message == WM_KEYDOWN && !B.running && GetKeyState(VK_CONTROL) < 0) {
+            if (msg.wParam == 'R') {
+                PostMessageW(hwnd, WM_COMMAND, IDM_RUN_ALL, 0);
+                continue;
+            }
+            if (msg.wParam == 'S') {
+                PostMessageW(hwnd, WM_COMMAND, IDM_SAVE, 0);
+                continue;
+            }
+            if (msg.wParam == 'C') {
+                int passToEdit = 0;
+                if (GetFocus() == B.output && B.viewMode == VIEW_LOG) {
+                    DWORD s = 0, e = 0;
+                    SendMessageW(B.output, EM_GETSEL, (WPARAM)&s, (LPARAM)&e);
+                    if (s != e) passToEdit = 1;
+                }
+                if (!passToEdit) {
+                    PostMessageW(hwnd, WM_COMMAND, IDM_COPY_SUMMARY, 0);
+                    continue;
+                }
+            }
+        }
+        if (B.viewMode == VIEW_DASH && !B.running && !B.stageShown &&
+            IsDialogMessageW(hwnd, &msg)) {
+            continue;
+        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
