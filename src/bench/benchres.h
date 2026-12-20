@@ -1,12 +1,12 @@
 /*
- * benchres.h - Resource and command IDs for Palmweaver Bench (pwbench).
+ * benchres.h - Resource and command IDs for Weavemark.
  * Kept clear of IDOK (1) and IDCANCEL (2), per CE 2.0 CommandBar rules,
  * and prefixed to avoid colliding with src/resource.h.
  */
 #ifndef BENCHRES_H
 #define BENCHRES_H
 
-#define IDI_PWBENCH      101
+#define IDI_WEAVEMARK    101
 
 /* Child controls */
 #define ID_BENCH_CMDBAR  201

@@ -1,4 +1,4 @@
-# Microsoft Developer Studio Project File - Name="pwbench" - Package Owner=<4>
+# Microsoft Developer Studio Project File - Name="weavemark" - Package Owner=<4>
 # Microsoft Developer Studio Generated Build File, Format Version 6.00
 # ** DO NOT EDIT **
 
@@ -10,33 +10,33 @@
 # TARGTYPE "Win32 (WCE PPC) Application" 0x8401
 # TARGTYPE "Win32 (WCE x86) Application" 0x8301
 
-CFG=pwbench - Win32 (WCE SH3) Release
+CFG=weavemark - Win32 (WCE SH3) Release
 !MESSAGE This is not a valid makefile. To build this project using NMAKE,
 !MESSAGE use the Export Makefile command and run
 !MESSAGE 
-!MESSAGE NMAKE /f "pwbench.mak".
+!MESSAGE NMAKE /f "weavemark.mak".
 !MESSAGE 
 !MESSAGE You can specify a configuration when running NMAKE
 !MESSAGE by defining the macro CFG on the command line. For example:
 !MESSAGE 
-!MESSAGE NMAKE /f "pwbench.mak" CFG="pwbench - Win32 (WCE SH3) Release"
+!MESSAGE NMAKE /f "weavemark.mak" CFG="weavemark - Win32 (WCE SH3) Release"
 !MESSAGE 
 !MESSAGE Possible choices for configuration are:
 !MESSAGE 
-!MESSAGE "pwbench - Win32 (WCE SH3) Release" (based on "Win32 (WCE SH3) Application")
-!MESSAGE "pwbench - Win32 (WCE SH3) Debug" (based on "Win32 (WCE SH3) Application")
-!MESSAGE "pwbench - Win32 (WCE MIPS) Release" (based on "Win32 (WCE MIPS) Application")
-!MESSAGE "pwbench - Win32 (WCE MIPS) Debug" (based on "Win32 (WCE MIPS) Application")
-!MESSAGE "pwbench - Win32 (WCE x86em) Release" (based on "Win32 (WCE x86em) Application")
-!MESSAGE "pwbench - Win32 (WCE x86em) Debug" (based on "Win32 (WCE x86em) Application")
-!MESSAGE "pwbench - Win32 (WCE SH4) Release" (based on "Win32 (WCE SH4) Application")
-!MESSAGE "pwbench - Win32 (WCE SH4) Debug" (based on "Win32 (WCE SH4) Application")
-!MESSAGE "pwbench - Win32 (WCE ARM) Release" (based on "Win32 (WCE ARM) Application")
-!MESSAGE "pwbench - Win32 (WCE ARM) Debug" (based on "Win32 (WCE ARM) Application")
-!MESSAGE "pwbench - Win32 (WCE PPC) Release" (based on "Win32 (WCE PPC) Application")
-!MESSAGE "pwbench - Win32 (WCE PPC) Debug" (based on "Win32 (WCE PPC) Application")
-!MESSAGE "pwbench - Win32 (WCE x86) Release" (based on "Win32 (WCE x86) Application")
-!MESSAGE "pwbench - Win32 (WCE x86) Debug" (based on "Win32 (WCE x86) Application")
+!MESSAGE "weavemark - Win32 (WCE SH3) Release" (based on "Win32 (WCE SH3) Application")
+!MESSAGE "weavemark - Win32 (WCE SH3) Debug" (based on "Win32 (WCE SH3) Application")
+!MESSAGE "weavemark - Win32 (WCE MIPS) Release" (based on "Win32 (WCE MIPS) Application")
+!MESSAGE "weavemark - Win32 (WCE MIPS) Debug" (based on "Win32 (WCE MIPS) Application")
+!MESSAGE "weavemark - Win32 (WCE x86em) Release" (based on "Win32 (WCE x86em) Application")
+!MESSAGE "weavemark - Win32 (WCE x86em) Debug" (based on "Win32 (WCE x86em) Application")
+!MESSAGE "weavemark - Win32 (WCE SH4) Release" (based on "Win32 (WCE SH4) Application")
+!MESSAGE "weavemark - Win32 (WCE SH4) Debug" (based on "Win32 (WCE SH4) Application")
+!MESSAGE "weavemark - Win32 (WCE ARM) Release" (based on "Win32 (WCE ARM) Application")
+!MESSAGE "weavemark - Win32 (WCE ARM) Debug" (based on "Win32 (WCE ARM) Application")
+!MESSAGE "weavemark - Win32 (WCE PPC) Release" (based on "Win32 (WCE PPC) Application")
+!MESSAGE "weavemark - Win32 (WCE PPC) Debug" (based on "Win32 (WCE PPC) Application")
+!MESSAGE "weavemark - Win32 (WCE x86) Release" (based on "Win32 (WCE x86) Application")
+!MESSAGE "weavemark - Win32 (WCE x86) Debug" (based on "Win32 (WCE x86) Application")
 !MESSAGE 
 
 # Begin Project
@@ -45,17 +45,17 @@ CFG=pwbench - Win32 (WCE SH3) Release
 # PROP Scc_LocalPath "H/PC Ver. 2.00"
 # PROP WCE_FormatVersion "6.0"
 
-!IF  "$(CFG)" == "pwbench - Win32 (WCE SH3) Release"
+!IF  "$(CFG)" == "weavemark - Win32 (WCE SH3) Release"
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 0
-# PROP BASE Output_Dir "bin\pwbench\WCESH3Rel"
-# PROP BASE Intermediate_Dir "obj\pwbench\WCESH3Rel"
+# PROP BASE Output_Dir "bin\weavemark\WCESH3Rel"
+# PROP BASE Intermediate_Dir "obj\weavemark\WCESH3Rel"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 0
-# PROP Output_Dir "bin\pwbench\WCESH3Rel"
-# PROP Intermediate_Dir "obj\pwbench\WCESH3Rel"
+# PROP Output_Dir "bin\weavemark\WCESH3Rel"
+# PROP Intermediate_Dir "obj\weavemark\WCESH3Rel"
 # PROP Target_Dir ""
 CPP=shcl.exe
 # ADD BASE CPP /nologo /I "src" /I "src\bench" /M$(CECrt) /W3 /GX- /O2 /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "NDEBUG" /D "SHx" /D "SH3" /D "_SH3_" /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_MBCS" /c
@@ -75,17 +75,17 @@ LINK32=link.exe
 # ADD LINK32 commctrl.lib coredll.lib /nologo /machine:SH3 /nodefaultlib:"$(CENoDefaultLib)" /subsystem:$(CESubsystem) /STACK:65536,4096
 # SUBTRACT LINK32 /pdb:none /nodefaultlib
 
-!ELSEIF  "$(CFG)" == "pwbench - Win32 (WCE SH3) Debug"
+!ELSEIF  "$(CFG)" == "weavemark - Win32 (WCE SH3) Debug"
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 1
-# PROP BASE Output_Dir "bin\pwbench\WCESH3Dbg"
-# PROP BASE Intermediate_Dir "obj\pwbench\WCESH3Dbg"
+# PROP BASE Output_Dir "bin\weavemark\WCESH3Dbg"
+# PROP BASE Intermediate_Dir "obj\weavemark\WCESH3Dbg"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 1
-# PROP Output_Dir "bin\pwbench\WCESH3Dbg"
-# PROP Intermediate_Dir "obj\pwbench\WCESH3Dbg"
+# PROP Output_Dir "bin\weavemark\WCESH3Dbg"
+# PROP Intermediate_Dir "obj\weavemark\WCESH3Dbg"
 # PROP Target_Dir ""
 CPP=shcl.exe
 # ADD BASE CPP /nologo /I "src" /I "src\bench" /M$(CECrtDebug) /W3 /GX- /Zi /Od /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "DEBUG" /D "SHx" /D "SH3" /D "_SH3_" /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_MBCS" /c
@@ -105,17 +105,17 @@ LINK32=link.exe
 # ADD LINK32 commctrl.lib coredll.lib /nologo /debug /machine:SH3 /nodefaultlib:"$(CENoDefaultLib)" /subsystem:$(CESubsystem) /STACK:65536,4096
 # SUBTRACT LINK32 /pdb:none /nodefaultlib
 
-!ELSEIF  "$(CFG)" == "pwbench - Win32 (WCE MIPS) Release"
+!ELSEIF  "$(CFG)" == "weavemark - Win32 (WCE MIPS) Release"
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 0
-# PROP BASE Output_Dir "bin\pwbench\WMIPSRel"
-# PROP BASE Intermediate_Dir "obj\pwbench\WMIPSRel"
+# PROP BASE Output_Dir "bin\weavemark\WMIPSRel"
+# PROP BASE Intermediate_Dir "obj\weavemark\WMIPSRel"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 0
-# PROP Output_Dir "bin\pwbench\WMIPSRel"
-# PROP Intermediate_Dir "obj\pwbench\WMIPSRel"
+# PROP Output_Dir "bin\weavemark\WMIPSRel"
+# PROP Intermediate_Dir "obj\weavemark\WMIPSRel"
 # PROP Target_Dir ""
 CPP=clmips.exe
 # ADD BASE CPP /nologo /I "src" /I "src\bench" /M$(CECrt) /W3 /GX- /O2 /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "NDEBUG" /D "MIPS" /D "_MIPS_" /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_MBCS" /QMRWCE /c
@@ -135,17 +135,17 @@ LINK32=link.exe
 # ADD LINK32 commctrl.lib coredll.lib /nologo /machine:MIPS /nodefaultlib:"$(CENoDefaultLib)" /subsystem:$(CESubsystem) /STACK:65536,4096
 # SUBTRACT LINK32 /pdb:none /nodefaultlib
 
-!ELSEIF  "$(CFG)" == "pwbench - Win32 (WCE MIPS) Debug"
+!ELSEIF  "$(CFG)" == "weavemark - Win32 (WCE MIPS) Debug"
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 1
-# PROP BASE Output_Dir "bin\pwbench\WMIPSDbg"
-# PROP BASE Intermediate_Dir "obj\pwbench\WMIPSDbg"
+# PROP BASE Output_Dir "bin\weavemark\WMIPSDbg"
+# PROP BASE Intermediate_Dir "obj\weavemark\WMIPSDbg"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 1
-# PROP Output_Dir "bin\pwbench\WMIPSDbg"
-# PROP Intermediate_Dir "obj\pwbench\WMIPSDbg"
+# PROP Output_Dir "bin\weavemark\WMIPSDbg"
+# PROP Intermediate_Dir "obj\weavemark\WMIPSDbg"
 # PROP Target_Dir ""
 CPP=clmips.exe
 # ADD BASE CPP /nologo /I "src" /I "src\bench" /M$(CECrtDebug) /W3 /GX- /Zi /Od /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "DEBUG" /D "MIPS" /D "_MIPS_" /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_MBCS" /QMRWCE /c
@@ -165,17 +165,17 @@ LINK32=link.exe
 # ADD LINK32 commctrl.lib coredll.lib /nologo /debug /machine:MIPS /nodefaultlib:"$(CENoDefaultLib)" /subsystem:$(CESubsystem) /STACK:65536,4096
 # SUBTRACT LINK32 /pdb:none /nodefaultlib
 
-!ELSEIF  "$(CFG)" == "pwbench - Win32 (WCE x86em) Release"
+!ELSEIF  "$(CFG)" == "weavemark - Win32 (WCE x86em) Release"
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 0
-# PROP BASE Output_Dir "bin\pwbench\x86emRel"
-# PROP BASE Intermediate_Dir "obj\pwbench\x86emRel"
+# PROP BASE Output_Dir "bin\weavemark\x86emRel"
+# PROP BASE Intermediate_Dir "obj\weavemark\x86emRel"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 0
-# PROP Output_Dir "bin\pwbench\x86emRel"
-# PROP Intermediate_Dir "obj\pwbench\x86emRel"
+# PROP Output_Dir "bin\weavemark\x86emRel"
+# PROP Intermediate_Dir "obj\weavemark\x86emRel"
 # PROP Target_Dir ""
 CPP=cl.exe
 # ADD BASE CPP /nologo /I "src" /I "src\bench" /ML /W3 /GX- /O2 /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_UNICODE" /D "WIN32" /D "STRICT" /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "_WIN32_WCE_EMULATION" /D "INTERNATIONAL" /D "USA" /D "INTLMSG_CODEPAGE" /D "NDEBUG" /D "x86" /D "i486" /D "_x86_" /D "_MBCS" /c
@@ -193,17 +193,17 @@ LINK32=link.exe
 # ADD BASE LINK32 $(CEx86Corelibc) commctrl.lib coredll.lib /nologo /stack:0x10000,0x1000 /entry:"" /subsystem:windows /machine:I386 /nodefaultlib:"$(CENoDefaultLib)" /windowsce:emulation
 # ADD LINK32 $(CEx86Corelibc) commctrl.lib coredll.lib /nologo /stack:0x10000,0x1000 /entry:"" /subsystem:windows /machine:I386 /nodefaultlib:"$(CENoDefaultLib)" /windowsce:emulation
 
-!ELSEIF  "$(CFG)" == "pwbench - Win32 (WCE x86em) Debug"
+!ELSEIF  "$(CFG)" == "weavemark - Win32 (WCE x86em) Debug"
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 1
-# PROP BASE Output_Dir "bin\pwbench\x86emDbg"
-# PROP BASE Intermediate_Dir "obj\pwbench\x86emDbg"
+# PROP BASE Output_Dir "bin\weavemark\x86emDbg"
+# PROP BASE Intermediate_Dir "obj\weavemark\x86emDbg"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 1
-# PROP Output_Dir "bin\pwbench\x86emDbg"
-# PROP Intermediate_Dir "obj\pwbench\x86emDbg"
+# PROP Output_Dir "bin\weavemark\x86emDbg"
+# PROP Intermediate_Dir "obj\weavemark\x86emDbg"
 # PROP Target_Dir ""
 CPP=cl.exe
 # ADD BASE CPP /nologo /I "src" /I "src\bench" /MLd /W3 /Gm /GX- /Zi /Od /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_UNICODE" /D "WIN32" /D "STRICT" /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "_WIN32_WCE_EMULATION" /D "INTERNATIONAL" /D "USA" /D "INTLMSG_CODEPAGE" /D "_DEBUG" /D "x86" /D "i486" /D "_x86_" /D "_MBCS" /c
@@ -221,17 +221,17 @@ LINK32=link.exe
 # ADD BASE LINK32 $(CEx86Corelibc) commctrl.lib coredll.lib /nologo /stack:0x10000,0x1000 /entry:"" /subsystem:windows /debug /machine:I386 /nodefaultlib:"$(CENoDefaultLib)" /windowsce:emulation
 # ADD LINK32 $(CEx86Corelibc) commctrl.lib coredll.lib /nologo /stack:0x10000,0x1000 /entry:"" /subsystem:windows /debug /machine:I386 /nodefaultlib:"$(CENoDefaultLib)" /windowsce:emulation
 
-!ELSEIF  "$(CFG)" == "pwbench - Win32 (WCE SH4) Release"
+!ELSEIF  "$(CFG)" == "weavemark - Win32 (WCE SH4) Release"
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 0
-# PROP BASE Output_Dir "bin\pwbench\WCESH4Rel"
-# PROP BASE Intermediate_Dir "obj\pwbench\WCESH4Rel"
+# PROP BASE Output_Dir "bin\weavemark\WCESH4Rel"
+# PROP BASE Intermediate_Dir "obj\weavemark\WCESH4Rel"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 0
-# PROP Output_Dir "bin\pwbench\WCESH4Rel"
-# PROP Intermediate_Dir "obj\pwbench\WCESH4Rel"
+# PROP Output_Dir "bin\weavemark\WCESH4Rel"
+# PROP Intermediate_Dir "obj\weavemark\WCESH4Rel"
 # PROP Target_Dir ""
 CPP=shcl.exe
 # ADD BASE CPP /nologo /I "src" /I "src\bench" /Qsh4 /MC /W3 /GX- /O2 /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "NDEBUG" /D "SHx" /D "SH4" /D "_SH4_" /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_MBCS" /c
@@ -251,17 +251,17 @@ LINK32=link.exe
 # ADD LINK32 commctrl.lib coredll.lib /nologo /machine:SH4 /nodefaultlib:"$(CENoDefaultLib)" /subsystem:$(CESubsystem) /STACK:65536,4096
 # SUBTRACT LINK32 /pdb:none /nodefaultlib
 
-!ELSEIF  "$(CFG)" == "pwbench - Win32 (WCE SH4) Debug"
+!ELSEIF  "$(CFG)" == "weavemark - Win32 (WCE SH4) Debug"
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 1
-# PROP BASE Output_Dir "bin\pwbench\WCESH4Dbg"
-# PROP BASE Intermediate_Dir "obj\pwbench\WCESH4Dbg"
+# PROP BASE Output_Dir "bin\weavemark\WCESH4Dbg"
+# PROP BASE Intermediate_Dir "obj\weavemark\WCESH4Dbg"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 1
-# PROP Output_Dir "bin\pwbench\WCESH4Dbg"
-# PROP Intermediate_Dir "obj\pwbench\WCESH4Dbg"
+# PROP Output_Dir "bin\weavemark\WCESH4Dbg"
+# PROP Intermediate_Dir "obj\weavemark\WCESH4Dbg"
 # PROP Target_Dir ""
 CPP=shcl.exe
 # ADD BASE CPP /nologo /I "src" /I "src\bench" /Qsh4 /MC /W3 /GX- /Zi /Od /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "DEBUG" /D "SHx" /D "SH4" /D "_SH4_" /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_MBCS" /c
@@ -281,17 +281,17 @@ LINK32=link.exe
 # ADD LINK32 commctrl.lib coredll.lib /nologo /debug /machine:SH4 /nodefaultlib:"$(CENoDefaultLib)" /subsystem:$(CESubsystem) /STACK:65536,4096
 # SUBTRACT LINK32 /pdb:none /nodefaultlib
 
-!ELSEIF  "$(CFG)" == "pwbench - Win32 (WCE ARM) Release"
+!ELSEIF  "$(CFG)" == "weavemark - Win32 (WCE ARM) Release"
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 0
-# PROP BASE Output_Dir "bin\pwbench\WCEARMRel"
-# PROP BASE Intermediate_Dir "obj\pwbench\WCEARMRel"
+# PROP BASE Output_Dir "bin\weavemark\WCEARMRel"
+# PROP BASE Intermediate_Dir "obj\weavemark\WCEARMRel"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 0
-# PROP Output_Dir "bin\pwbench\WCEARMRel"
-# PROP Intermediate_Dir "obj\pwbench\WCEARMRel"
+# PROP Output_Dir "bin\weavemark\WCEARMRel"
+# PROP Intermediate_Dir "obj\weavemark\WCEARMRel"
 # PROP Target_Dir ""
 CPP=clarm.exe
 # ADD BASE CPP /nologo /I "src" /I "src\bench" /MC /W3 /GX- /O2 /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "NDEBUG" /D "ARM" /D "_ARM_" /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_MBCS" /c
@@ -311,17 +311,17 @@ LINK32=link.exe
 # ADD LINK32 coredll.lib commctrl.lib /nologo /machine:ARM /nodefaultlib:"$(CENoDefaultLib)" /subsystem:$(CESubsystem) /STACK:65536,4096
 # SUBTRACT LINK32 /pdb:none /nodefaultlib
 
-!ELSEIF  "$(CFG)" == "pwbench - Win32 (WCE ARM) Debug"
+!ELSEIF  "$(CFG)" == "weavemark - Win32 (WCE ARM) Debug"
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 1
-# PROP BASE Output_Dir "bin\pwbench\WCEARMDbg"
-# PROP BASE Intermediate_Dir "obj\pwbench\WCEARMDbg"
+# PROP BASE Output_Dir "bin\weavemark\WCEARMDbg"
+# PROP BASE Intermediate_Dir "obj\weavemark\WCEARMDbg"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 1
-# PROP Output_Dir "bin\pwbench\WCEARMDbg"
-# PROP Intermediate_Dir "obj\pwbench\WCEARMDbg"
+# PROP Output_Dir "bin\weavemark\WCEARMDbg"
+# PROP Intermediate_Dir "obj\weavemark\WCEARMDbg"
 # PROP Target_Dir ""
 CPP=clarm.exe
 # ADD BASE CPP /nologo /I "src" /I "src\bench" /MC /W3 /GX- /Zi /Od /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "DEBUG" /D "ARM" /D "_ARM_" /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_MBCS" /c
@@ -341,17 +341,17 @@ LINK32=link.exe
 # ADD LINK32 coredll.lib commctrl.lib /nologo /debug /machine:ARM /nodefaultlib:"$(CENoDefaultLib)" /subsystem:$(CESubsystem) /STACK:65536,4096
 # SUBTRACT LINK32 /pdb:none /nodefaultlib
 
-!ELSEIF  "$(CFG)" == "pwbench - Win32 (WCE PPC) Release"
+!ELSEIF  "$(CFG)" == "weavemark - Win32 (WCE PPC) Release"
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 0
-# PROP BASE Output_Dir "bin\pwbench\WCEPPCRel"
-# PROP BASE Intermediate_Dir "obj\pwbench\WCEPPCRel"
+# PROP BASE Output_Dir "bin\weavemark\WCEPPCRel"
+# PROP BASE Intermediate_Dir "obj\weavemark\WCEPPCRel"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 0
-# PROP Output_Dir "bin\pwbench\WCEPPCRel"
-# PROP Intermediate_Dir "obj\pwbench\WCEPPCRel"
+# PROP Output_Dir "bin\weavemark\WCEPPCRel"
+# PROP Intermediate_Dir "obj\weavemark\WCEPPCRel"
 # PROP Target_Dir ""
 CPP=clppc.exe
 # ADD BASE CPP /nologo /I "src" /I "src\bench" /M$(CECrt) /W3 /GX- /O2 /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "NDEBUG" /D "PPC" /D "_PPC_" /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_MBCS" /c
@@ -371,17 +371,17 @@ LINK32=link.exe
 # ADD LINK32 commctrl.lib coredll.lib /nologo /machine:PPC /nodefaultlib:"$(CENoDefaultLib)" /subsystem:$(CESubsystem) /STACK:65536,4096
 # SUBTRACT LINK32 /pdb:none /nodefaultlib
 
-!ELSEIF  "$(CFG)" == "pwbench - Win32 (WCE PPC) Debug"
+!ELSEIF  "$(CFG)" == "weavemark - Win32 (WCE PPC) Debug"
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 1
-# PROP BASE Output_Dir "bin\pwbench\WCEPPCDbg"
-# PROP BASE Intermediate_Dir "obj\pwbench\WCEPPCDbg"
+# PROP BASE Output_Dir "bin\weavemark\WCEPPCDbg"
+# PROP BASE Intermediate_Dir "obj\weavemark\WCEPPCDbg"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 1
-# PROP Output_Dir "bin\pwbench\WCEPPCDbg"
-# PROP Intermediate_Dir "obj\pwbench\WCEPPCDbg"
+# PROP Output_Dir "bin\weavemark\WCEPPCDbg"
+# PROP Intermediate_Dir "obj\weavemark\WCEPPCDbg"
 # PROP Target_Dir ""
 CPP=clppc.exe
 # ADD BASE CPP /nologo /I "src" /I "src\bench" /M$(CECrtDebug) /W3 /GX- /Zi /Od /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D "DEBUG" /D "PPC" /D "_PPC_" /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "_MBCS" /c
@@ -401,17 +401,17 @@ LINK32=link.exe
 # ADD LINK32 commctrl.lib coredll.lib /nologo /debug /machine:PPC /nodefaultlib:"$(CENoDefaultLib)" /subsystem:$(CESubsystem) /STACK:65536,4096
 # SUBTRACT LINK32 /pdb:none /nodefaultlib
 
-!ELSEIF  "$(CFG)" == "pwbench - Win32 (WCE x86) Release"
+!ELSEIF  "$(CFG)" == "weavemark - Win32 (WCE x86) Release"
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 0
-# PROP BASE Output_Dir "bin\pwbench\WCEX86Rel"
-# PROP BASE Intermediate_Dir "obj\pwbench\WCEX86Rel"
+# PROP BASE Output_Dir "bin\weavemark\WCEX86Rel"
+# PROP BASE Intermediate_Dir "obj\weavemark\WCEX86Rel"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 0
-# PROP Output_Dir "bin\pwbench\WCEX86Rel"
-# PROP Intermediate_Dir "obj\pwbench\WCEX86Rel"
+# PROP Output_Dir "bin\weavemark\WCEX86Rel"
+# PROP Intermediate_Dir "obj\weavemark\WCEX86Rel"
 # PROP Target_Dir ""
 CPP=cl.exe
 # ADD BASE CPP /nologo /I "src" /I "src\bench" /ML /W3 /GX- /O2 /D "x86" /D "_i386_" /D "_x86_" /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "NDEBUG" /D "i_386_" /D "_MBCS" /Gs8192 /GF  /c
@@ -431,17 +431,17 @@ LINK32=link.exe
 # ADD LINK32 $(CEx86Corelibc) commctrl.lib coredll.lib /nologo /base:"0x00010000" /machine:IX86 /nodefaultlib:"$(CENoDefaultLib)" /subsystem:$(CESubsystem) /STACK:65536,4096
 # SUBTRACT LINK32 /pdb:none /nodefaultlib
 
-!ELSEIF  "$(CFG)" == "pwbench - Win32 (WCE x86) Debug"
+!ELSEIF  "$(CFG)" == "weavemark - Win32 (WCE x86) Debug"
 
 # PROP BASE Use_MFC 0
 # PROP BASE Use_Debug_Libraries 1
-# PROP BASE Output_Dir "bin\pwbench\WCEX86Dbg"
-# PROP BASE Intermediate_Dir "obj\pwbench\WCEX86Dbg"
+# PROP BASE Output_Dir "bin\weavemark\WCEX86Dbg"
+# PROP BASE Intermediate_Dir "obj\weavemark\WCEX86Dbg"
 # PROP BASE Target_Dir ""
 # PROP Use_MFC 0
 # PROP Use_Debug_Libraries 1
-# PROP Output_Dir "bin\pwbench\WCEX86Dbg"
-# PROP Intermediate_Dir "obj\pwbench\WCEX86Dbg"
+# PROP Output_Dir "bin\weavemark\WCEX86Dbg"
+# PROP Intermediate_Dir "obj\weavemark\WCEX86Dbg"
 # PROP Target_Dir ""
 CPP=cl.exe
 # ADD BASE CPP /nologo /I "src" /I "src\bench" /MLd /W3 /GX- /Zi /Od /D "x86" /D "_i386_" /D "_x86_" /D _WIN32_WCE=$(CEVersion) /D "$(CEConfigName)" /D UNDER_CE=$(CEVersion) /D "UNICODE" /D "DEBUG" /D "i_386_" /D "_MBCS" /Gs8192 /GF  /c
@@ -465,20 +465,20 @@ LINK32=link.exe
 
 # Begin Target
 
-# Name "pwbench - Win32 (WCE SH3) Release"
-# Name "pwbench - Win32 (WCE SH3) Debug"
-# Name "pwbench - Win32 (WCE MIPS) Release"
-# Name "pwbench - Win32 (WCE MIPS) Debug"
-# Name "pwbench - Win32 (WCE x86em) Release"
-# Name "pwbench - Win32 (WCE x86em) Debug"
-# Name "pwbench - Win32 (WCE SH4) Release"
-# Name "pwbench - Win32 (WCE SH4) Debug"
-# Name "pwbench - Win32 (WCE ARM) Release"
-# Name "pwbench - Win32 (WCE ARM) Debug"
-# Name "pwbench - Win32 (WCE PPC) Release"
-# Name "pwbench - Win32 (WCE PPC) Debug"
-# Name "pwbench - Win32 (WCE x86) Release"
-# Name "pwbench - Win32 (WCE x86) Debug"
+# Name "weavemark - Win32 (WCE SH3) Release"
+# Name "weavemark - Win32 (WCE SH3) Debug"
+# Name "weavemark - Win32 (WCE MIPS) Release"
+# Name "weavemark - Win32 (WCE MIPS) Debug"
+# Name "weavemark - Win32 (WCE x86em) Release"
+# Name "weavemark - Win32 (WCE x86em) Debug"
+# Name "weavemark - Win32 (WCE SH4) Release"
+# Name "weavemark - Win32 (WCE SH4) Debug"
+# Name "weavemark - Win32 (WCE ARM) Release"
+# Name "weavemark - Win32 (WCE ARM) Debug"
+# Name "weavemark - Win32 (WCE PPC) Release"
+# Name "weavemark - Win32 (WCE PPC) Debug"
+# Name "weavemark - Win32 (WCE x86) Release"
+# Name "weavemark - Win32 (WCE x86) Debug"
 # Begin Group "Source Files"
 
 # PROP Default_Filter "cpp;c;cxx;rc;def;r;odl;idl;hpj;bat"
@@ -612,11 +612,11 @@ SOURCE=.\src\view.h
 # PROP Default_Filter "ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe"
 # Begin Source File
 
-SOURCE=.\src\palmweaver.ico
+SOURCE=.\src\bench\weavemark.ico
 # End Source File
 # Begin Source File
 
-SOURCE=.\src\bench\pwbench.rc
+SOURCE=.\src\bench\weavemark.rc
 # End Source File
 # End Group
 # End Target

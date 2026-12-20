@@ -1,6 +1,6 @@
 /*
  * benchcore.h - Portable benchmark core, synthetic corpus, and report
- * formatter for Palmweaver Bench (pwbench).
+ * formatter for Weavemark.
  *
  * Compiles both on Windows CE (VC6, C89, no CRT) and on the Linux host
  * test harness (ASan + UBSan). Contains zero Win32 UI or filesystem calls;

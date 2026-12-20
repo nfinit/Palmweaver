@@ -1,18 +1,18 @@
-# Palmweaver Bench (`pwbench`)
+# Weavemark
 
 On-device validation, storage I/O, raw CE GDI, and real `EDIT` / `view.c`
 performance benchmark for Windows CE 2.0 and later.
 
 Links directly against Palmweaver's own core, storage, and view sources
-(`src/*.c`) as a separate Visual C++ 6.0 project (`pwbench.dsp` in
+(`src/*.c`) as a separate Visual C++ 6.0 project (`weavemark.dsp` in
 `palmweaver.dsw`) so `Palmweaver.exe` remains a single standalone executable.
 
 ## Building in Visual C++ 6.0
 
 1. Open `palmweaver.dsw`.
-2. Select `pwbench` as the active project and choose your target CPU
+2. Select `weavemark` as the active project and choose your target CPU
    (SH3/MIPS/x86em on H/PC 2.0; SH4/ARM on H/PC Pro 2.11).
-3. Build. Binaries land in `bin\pwbench\<config>\pwbench.exe` (separate
+3. Build. Binaries land in `bin\weavemark\<config>\weavemark.exe` (separate
    from `bin\<config>\` so `tools\collect_release.bat` stays clean).
 
 ## What it measures
@@ -37,7 +37,7 @@ Links directly against Palmweaver's own core, storage, and view sources
     (breaking out raw `ReadFile` vs. CPU decode time) plus a `15×2 KB`
     QuickNote small-file create/save/load/delete burst.
   - Storage Card: UTF-8 only (~269 KB in Standard, inside a temporary
-    `\<card>\pwbench.tmp\` subfolder rather than the root directory) plus a
+    `\<card>\weavemark.tmp\` subfolder rather than the root directory) plus a
     gentle `8×2 KB` QuickNote burst. Uncheck `Options > Include Storage Card`
     for a pure-RAM, zero-flash-wear run.
 - **Raw CE GDI microbenchmarks (on a live visible stage):**
@@ -64,12 +64,12 @@ Links directly against Palmweaver's own core, storage, and view sources
 
 ## Scorecard & sharing
 
-At the end of each run, `pwbench` computes a **5-pillar normalized
+At the end of each run, Weavemark computes a **5-pillar normalized
 scorecard** anchored to an **HP 620LX (75 MHz Hitachi SH-3, CE 2.0) = 100**
 using pure 32-bit FPU-free geometric means over profile-independent rate
 and per-op metrics:
 
-- **CPU / Text** · **Object Store** · **Storage Card** (`N/A` if skipped) ·
+- **CPU / Text** · **Object Store** · **Storage Card** (`Skipped` if not run) ·
   **Display / GDI** · **Editor Feel** · **Overall** (non-card pillars)
 
 Use `Run > Copy Summary` (`Ctrl+C` with no text selected) to copy a
@@ -82,6 +82,6 @@ You can save a complete UTF-8 CRLF report with a machine-readable
 enable `Options > Auto-save Log to \` (off by default) to write each run
 automatically to:
 
-    \pwbench_YYYYMMDD_HHMMSS.txt
+    \weavemark_YYYYMMDD_HHMMSS.txt
 
 (falling back to `\Temp\` or the storage card root if `\` is not writable).

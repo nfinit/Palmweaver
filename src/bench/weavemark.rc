@@ -1,0 +1,7 @@
+/*
+ * weavemark.rc - Resources for Weavemark.
+ */
+#include <windows.h>
+#include "benchres.h"
+
+IDI_WEAVEMARK ICON "weavemark.ico"

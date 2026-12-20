@@ -1,6 +1,6 @@
 /*
  * benchcore.c - Portable benchmark core, synthetic corpus, and report
- * formatter for Palmweaver Bench (pwbench). See benchcore.h.
+ * formatter for Weavemark. See benchcore.h.
  */
 #include "benchcore.h"
 #include "search.h"

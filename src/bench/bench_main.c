@@ -1,5 +1,5 @@
 /*
- * bench_main.c - Palmweaver Bench (pwbench): on-device validation,
+ * bench_main.c - Weavemark: on-device validation,
  * storage I/O, raw CE GDI, and real EDIT/view.c performance benchmark
  * for Windows CE 2.0 and later.
  *
@@ -34,9 +34,9 @@
 #define SPI_GETOEMINFO 258
 #endif
 
-#define BENCH_APP_CLASS    L"PalmweaverBenchMain"
-#define BENCH_STAGE_CLASS  L"PalmweaverBenchStage"
-#define BENCH_APP_TITLE    L"Palmweaver Bench"
+#define BENCH_APP_CLASS    L"WeavemarkMain"
+#define BENCH_STAGE_CLASS  L"WeavemarkStage"
+#define BENCH_APP_TITLE    L"Weavemark"
 #define TASKBAR_CLASS      L"HHTaskBar"
 #define BANNER_H           18
 #define EDIT_DISPLAY_CAP   56000   /* stay safely under CE EDIT's 64K limit */
@@ -435,12 +435,12 @@ static void PaintStartScreen(HDC dc, int cbH, int cw, int ch)
 
     SetBkMode(dc, TRANSPARENT);
 
-    /* Top-left brand header with real Palmweaver icon */
+    /* Top-left brand header with Weavemark icon */
     if (B.appIcon) DrawIcon(dc, m, yTop + 1, B.appIcon);
     old = SelectObject(dc, B.titleFont ? B.titleFont : B.uiFont);
     SetTextColor(dc, cText);
     SetRect(&tr, m + 40, yTop, m + leftW, yTop + 18);
-    DrawTextW(dc, L"Palmweaver Bench", -1, &tr, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+    DrawTextW(dc, L"Weavemark", -1, &tr, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
     SelectObject(dc, B.uiFont);
     SetTextColor(dc, cMuted);
@@ -802,7 +802,7 @@ static int SaveDetailedLog(wchar_t *outPath, int outCap)
     wchar_t path[MAX_PATH];
 
     GetLocalTime(&st);
-    wsprintfW(name, L"pwbench_%04d%02d%02d_%02d%02d%02d.txt",
+    wsprintfW(name, L"weavemark_%04d%02d%02d_%02d%02d%02d.txt",
               (int)st.wYear, (int)st.wMonth, (int)st.wDay,
               (int)st.wHour, (int)st.wMinute, (int)st.wSecond);
 
@@ -1003,7 +1003,7 @@ static void LogSystemInfo(const wchar_t *suiteName)
     wchar_t buf[200], oem[128], plat[64];
     unsigned long tickStep, aluKops, aluMs = 0;
 
-    BenchLog_Line(&B.log, L"=== Palmweaver Bench ===");
+    BenchLog_Line(&B.log, L"=== Weavemark ===");
     wsprintfW(buf, L"%s (%s)", PALMWEAVER_VERSION, BuildTargetName());
     BenchLog_KeyVal(&B.log, L"Palmweaver", buf);
     BenchLog_KeyVal(&B.log, L"Suite", suiteName);
@@ -1109,7 +1109,7 @@ static void LogSystemInfo(const wchar_t *suiteName)
         }
 
         B.briefMeta[0] = 0;
-        wsprintfW(line, L"Palmweaver Bench %s (%s) - %s\r\n",
+        wsprintfW(line, L"Weavemark %s (%s) - %s\r\n",
                   PALMWEAVER_VERSION, BuildTargetName(),
                   Bench_ProfileName(B.profile));
         Pw_StrAppend(B.briefMeta, 320, line);
@@ -1348,8 +1348,8 @@ static void RunStorageBench(void)
     }
 
     CreateDirectoryW(L"\\Temp", NULL);
-    BenchStorageAt(L"ObjStore", L"\\Temp\\pwbench_io.tmp", &doc, origHash, cLen, 2);
-    BenchSmallFilesAt(L"ObjStore", L"\\Temp\\pwbench_qn", 15);
+    BenchStorageAt(L"ObjStore", L"\\Temp\\weavemark_io.tmp", &doc, origHash, cLen, 2);
+    BenchSmallFilesAt(L"ObjStore", L"\\Temp\\weavemark_qn", 15);
 
     if (B.useCard && B.cardName[0] && !B.cancel) {
         /* Card runs UTF-8 only + 8x2KB burst in a temp subdir to minimize flash wear. */
@@ -1362,7 +1362,7 @@ static void RunStorageBench(void)
             BenchLog_Record(&B.log, L"Storage", L"Storage Card", L"skipped", 0, 0, 0, L"",
                             BENCH_SKIP, note);
         } else {
-            wsprintfW(cardDir, L"\\%s\\pwbench.tmp", B.cardName);
+            wsprintfW(cardDir, L"\\%s\\weavemark.tmp", B.cardName);
             CreateDirectoryW(cardDir, NULL);
             wsprintfW(cardFile, L"%s\\io.tmp", cardDir);
             BenchStorageAt(L"Card", cardFile, &doc, origHash, cLen, 1);
@@ -2519,7 +2519,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             CommandBar_AddAdornments(B.cmdbar, 0, 0);
         }
 
-        B.appIcon = LoadIcon(B.inst, MAKEINTRESOURCE(IDI_PWBENCH));
+        B.appIcon = LoadIcon(B.inst, MAKEINTRESOURCE(IDI_WEAVEMARK));
         B.uiFont = MakeUiFont(12);
         B.uiBold = MakeUiFontEx(12, FW_BOLD);
         B.titleFont = MakeUiFontEx(16, FW_BOLD);
@@ -2598,7 +2598,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         BenchLog_Line(&B.log, L"");
         BenchLog_Line(&B.log, L"Choose Run > Run All (Ctrl+R) to start.");
         BenchLog_Line(&B.log, L"Press Esc during a run to cancel after the current step.");
-        BenchLog_Line(&B.log, L"Logs save as UTF-8 text + CSV to \\pwbench_*.txt.");
+        BenchLog_Line(&B.log, L"Logs save as UTF-8 text + CSV to \\weavemark_*.txt.");
         ShowLogInOutput();
 
         Layout();
@@ -2890,7 +2890,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     wc = zeroWc;
     wc.lpfnWndProc = MainWndProc;
     wc.hInstance = hInstance;
-    wc.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_PWBENCH));
+    wc.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_WEAVEMARK));
     wc.hbrBackground = (HBRUSH)(COLOR_3DFACE + 1);
     wc.lpszClassName = BENCH_APP_CLASS;
     if (!RegisterClassW(&wc)) {
@@ -2916,7 +2916,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     }
 
     SendMessageW(hwnd, WM_SETICON, ICON_SMALL,
-                 (LPARAM)LoadImage(hInstance, MAKEINTRESOURCE(IDI_PWBENCH),
+                 (LPARAM)LoadImage(hInstance, MAKEINTRESOURCE(IDI_WEAVEMARK),
                                    IMAGE_ICON, 16, 16, 0));
     ShowWindow(hwnd, nCmdShow);
     UpdateWindow(hwnd);

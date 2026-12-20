@@ -27,7 +27,7 @@ Package=<4>
 
 ###############################################################################
 
-Project: "pwbench"=".\pwbench.dsp" - Package Owner=<4>
+Project: "weavemark"=".\weavemark.dsp" - Package Owner=<4>
 
 Package=<5>
 {{{
