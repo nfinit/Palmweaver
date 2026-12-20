@@ -22,6 +22,7 @@
 #define IDM_RUN_EDIT     1004
 #define IDM_SAVE         1005
 #define IDM_EXIT         1006
+#define IDM_COPY_SUMMARY 1007
 
 /* Options menu */
 #define IDM_PROF_QUICK   1101

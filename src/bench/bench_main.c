@@ -80,6 +80,9 @@ static struct {
     int bannerShown;
 
     PwBenchLog log;
+    PwBenchScore lastScore;
+    unsigned long lastWallMs;
+    wchar_t briefMeta[320];
     wchar_t lastLogPath[MAX_PATH];
 
     /* Live view state while StageWndProc hosts Palmweaver's view.c */
@@ -537,6 +540,8 @@ static void LogSystemInfo(const wchar_t *suiteName)
     }
 
     vi.dwOSVersionInfoSize = sizeof(vi);
+    vi.dwMajorVersion = 0;
+    vi.dwMinorVersion = 0;
     vi.szCSDVersion[0] = 0;
     if (GetVersionEx(&vi)) {
         if (vi.szCSDVersion[0]) {
@@ -565,18 +570,48 @@ static void LogSystemInfo(const wchar_t *suiteName)
 
     aluKops = MeasureAluOpsPerMs(&aluMs);
     if (aluKops > 0) {
-        /* 16 dependent ALU ops + ~2 loop/branch cycles = ~18 cycles/16 ops (9/8). */
-        unsigned long estMhz = (aluKops / 8000UL) * 9UL +
-                               (((aluKops % 8000UL) * 9UL) + 4000UL) / 8000UL;
-        wsprintfW(buf, L"~%lu MHz est. (%lu.%lu Mops/s ALU, %lu ms)",
-                  estMhz, aluKops / 1000UL, (aluKops % 1000UL) / 100UL, aluMs);
-        BenchLog_KeyVal(&B.log, L"CPU speed", buf);
+        wsprintfW(buf, L"%lu.%lu Mops/s (%lu ms)",
+                  aluKops / 1000UL, (aluKops % 1000UL) / 100UL, aluMs);
+        BenchLog_KeyVal(&B.log, L"CPU ALU", buf);
     }
 
     wsprintfW(buf, L"%dx%d, %d bpp (%s, %d colors)",
               B.screenW, B.screenH, B.bpp,
               B.colorScreen ? L"color" : L"grayscale", B.numColors);
     BenchLog_KeyVal(&B.log, L"Display", buf);
+
+    /* Save a compact 3-line hardware header for Copy Summary. */
+    {
+        MEMORYSTATUS mst;
+        wchar_t line[160];
+
+        mst.dwLength = sizeof(mst);
+        GlobalMemoryStatus(&mst);
+        B.briefMeta[0] = 0;
+        wsprintfW(line, L"Palmweaver Bench %s (%s) - %s\r\n",
+                  PALMWEAVER_VERSION, BuildTargetName(),
+                  Bench_ProfileName(B.profile));
+        Pw_StrAppend(B.briefMeta, 320, line);
+        if (oem[0]) {
+            wsprintfW(line, L"Device: %s | CE %lu.%lu | %s (%lu.%lu Mops/s ALU)\r\n",
+                      oem, (unsigned long)vi.dwMajorVersion,
+                      (unsigned long)vi.dwMinorVersion,
+                      CpuDisplayName(si.wProcessorArchitecture, si.dwProcessorType),
+                      aluKops / 1000UL, (aluKops % 1000UL) / 100UL);
+        } else {
+            wsprintfW(line, L"OS: Windows CE %lu.%lu | CPU: %s (%lu.%lu Mops/s ALU)\r\n",
+                      (unsigned long)vi.dwMajorVersion,
+                      (unsigned long)vi.dwMinorVersion,
+                      CpuDisplayName(si.wProcessorArchitecture, si.dwProcessorType),
+                      aluKops / 1000UL, (aluKops % 1000UL) / 100UL);
+        }
+        Pw_StrAppend(B.briefMeta, 320, line);
+        wsprintfW(line, L"Display: %dx%d %dbpp %s | RAM: %lu KB\r\n",
+                  B.screenW, B.screenH, B.bpp,
+                  B.colorScreen ? L"color" : L"gray",
+                  (unsigned long)(mst.dwTotalPhys / 1024UL));
+        Pw_StrAppend(B.briefMeta, 320, line);
+    }
 
     tickStep = MeasureTickStep();
     if (QueryPerformanceFrequency(&freq) && freq.LowPart != 0) {
@@ -1670,6 +1705,8 @@ static void UpdateMenuChecks(void)
     EnableMenuItem(mOpt, IDM_RUN_CORE, MF_BYCOMMAND | (B.running ? MF_GRAYED : MF_ENABLED));
     EnableMenuItem(mOpt, IDM_RUN_GDI,  MF_BYCOMMAND | (B.running ? MF_GRAYED : MF_ENABLED));
     EnableMenuItem(mOpt, IDM_RUN_EDIT, MF_BYCOMMAND | (B.running ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(mOpt, IDM_COPY_SUMMARY,
+                   MF_BYCOMMAND | (B.running || B.log.rowCount == 0 ? MF_GRAYED : MF_ENABLED));
     EnableMenuItem(mOpt, IDM_SAVE,     MF_BYCOMMAND | (B.running || B.log.len == 0 ? MF_GRAYED : MF_ENABLED));
 
     CheckMenuItem(mOpt, IDM_PROF_QUICK, MF_BYCOMMAND | (B.profile == BENCH_PROF_QUICK ? MF_CHECKED : MF_UNCHECKED));
@@ -1722,7 +1759,10 @@ static void RunSuite(int which)
     }
 
     wallMs = GetTickCount() - wall0;
+    B.lastWallMs = wallMs;
     if (B.cancel) BenchLog_Line(&B.log, L"\r\n[Cancelled by user]");
+    BenchLog_ComputeScore(&B.log, &B.lastScore);
+    BenchLog_AppendScorecard(&B.log, &B.lastScore);
     BenchLog_AppendSummary(&B.log, wallMs);
     LogMemoryLine(L"RAM end");
 
@@ -1745,6 +1785,37 @@ static void RunSuite(int which)
     UpdateMenuChecks();
 }
 
+static int CopyTextToClipboard(HWND hwnd, const wchar_t *text)
+{
+    int chars;
+    HLOCAL hMem;
+    wchar_t *dst;
+
+    if (!text || !text[0]) return 0;
+    chars = lstrlenW(text);
+    hMem = LocalAlloc(LMEM_MOVEABLE, (UINT)(chars + 1) * sizeof(wchar_t));
+    if (!hMem) return 0;
+    dst = (wchar_t *)LocalLock(hMem);
+    if (!dst) {
+        LocalFree(hMem);
+        return 0;
+    }
+    Pw_CopyW(dst, text, chars + 1);
+    LocalUnlock(hMem);
+    if (!OpenClipboard(hwnd)) {
+        LocalFree(hMem);
+        return 0;
+    }
+    EmptyClipboard();
+    if (!SetClipboardData(CF_UNICODETEXT, hMem)) {
+        CloseClipboard();
+        LocalFree(hMem);
+        return 0;
+    }
+    CloseClipboard();
+    return 1;
+}
+
 /* ---- window procedures ---------------------------------------------- */
 
 static LRESULT CALLBACK OutputProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -1754,6 +1825,13 @@ static LRESULT CALLBACK OutputProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (GetKeyState(VK_CONTROL) < 0) {
             if (wp == 'R') { PostMessageW(B.main, WM_COMMAND, IDM_RUN_ALL, 0); return 0; }
             if (wp == 'S') { PostMessageW(B.main, WM_COMMAND, IDM_SAVE, 0); return 0; }
+            if (wp == 'C') {
+                DWORD s = 0, e = 0;
+                CallWindowProcW(B.outputOrig, hwnd, EM_GETSEL, (WPARAM)&s, (LPARAM)&e);
+                if (s != e) return CallWindowProcW(B.outputOrig, hwnd, msg, wp, lp);
+                PostMessageW(B.main, WM_COMMAND, IDM_COPY_SUMMARY, 0);
+                return 0;
+            }
         }
         /* Allow navigation/scrolling keys; block editing keys. */
         if (wp == VK_UP || wp == VK_DOWN || wp == VK_LEFT || wp == VK_RIGHT ||
@@ -1798,8 +1876,9 @@ static HMENU BuildMenus(void)
     AppendMenuW(mRun, MF_STRING, IDM_RUN_GDI,  L"Run &GDI Microbenchmarks");
     AppendMenuW(mRun, MF_STRING, IDM_RUN_EDIT, L"Run &EDIT / View Deep Dive");
     AppendMenuW(mRun, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(mRun, MF_STRING, IDM_SAVE,     L"&Save Log...\tCtrl+S");
-    AppendMenuW(mRun, MF_STRING, IDM_EXIT,     L"E&xit");
+    AppendMenuW(mRun, MF_STRING, IDM_COPY_SUMMARY, L"&Copy Summary\tCtrl+C");
+    AppendMenuW(mRun, MF_STRING, IDM_SAVE,         L"&Save Log...\tCtrl+S");
+    AppendMenuW(mRun, MF_STRING, IDM_EXIT,         L"E&xit");
 
     AppendMenuW(mProf, MF_STRING, IDM_PROF_QUICK, L"&Quick (64 KB)");
     AppendMenuW(mProf, MF_STRING, IDM_PROF_STD,   L"&Standard (256 KB)");
@@ -1884,6 +1963,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (GetKeyState(VK_CONTROL) < 0) {
             if (wp == 'R') { PostMessageW(hwnd, WM_COMMAND, IDM_RUN_ALL, 0); return 0; }
             if (wp == 'S') { PostMessageW(hwnd, WM_COMMAND, IDM_SAVE, 0); return 0; }
+            if (wp == 'C') { PostMessageW(hwnd, WM_COMMAND, IDM_COPY_SUMMARY, 0); return 0; }
         }
         break;
 
@@ -1920,6 +2000,20 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDM_RUN_CORE: RunSuite(RUN_CORE); return 0;
         case IDM_RUN_GDI:  RunSuite(RUN_GDI);  return 0;
         case IDM_RUN_EDIT: RunSuite(RUN_EDIT); return 0;
+        case IDM_COPY_SUMMARY: {
+            wchar_t brief[1024];
+            if (B.log.rowCount > 0 &&
+                BenchLog_FormatBrief(&B.log, &B.lastScore, B.briefMeta,
+                                     B.lastWallMs, brief, 1024) == PW_OK &&
+                CopyTextToClipboard(hwnd, brief)) {
+                MessageBoxW(hwnd, brief, L"Summary Copied to Clipboard",
+                            MB_OK | MB_ICONINFORMATION);
+            } else {
+                MessageBoxW(hwnd, L"Run a benchmark first to copy a summary.",
+                            BENCH_APP_TITLE, MB_OK | MB_ICONINFORMATION);
+            }
+            return 0;
+        }
         case IDM_SAVE: {
             wchar_t saved[MAX_PATH], msgBuf[MAX_PATH + 48];
             if (SaveDetailedLog(saved, MAX_PATH)) {

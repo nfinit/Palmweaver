@@ -80,8 +80,33 @@ int  BenchLog_Record(PwBenchLog *log, const wchar_t *category,
                      unsigned long rate, const wchar_t *unit,
                      int passed, const wchar_t *notes);
 
+/* Normalized 5-pillar scorecard anchored to HP 620LX (75 MHz SH-3, CE 2.0) = 100.
+ * Zero means that pillar did not run (partial suite or flash-safe skip). */
+typedef struct PwBenchScore {
+    unsigned long overall;      /* geometric mean of available non-card pillars */
+    unsigned long cpu;          /* Core + TextIO + Search + Layout */
+    unsigned long objStore;     /* Object Store (RAM) Save/Load + QuickNote */
+    unsigned long card;         /* Storage Card UTF-8 Save/Load + QuickNote */
+    unsigned long gdi;          /* Raw CE GDI FillRect / Stripe / Text / BitBlt */
+    unsigned long editor;       /* Real view.c typing / wrap+BS / scroll / repaint */
+    int cpuN;
+    int objN;
+    int cardN;
+    int gdiN;
+    int editorN;
+    int overallPillars;
+} PwBenchScore;
+
 /* Append the final pass/fail + category breakdown summary to log->text. */
 int  BenchLog_AppendSummary(PwBenchLog *log, unsigned long totalWallMs);
+
+/* Compute and append the normalized scorecard (HP 620LX = 100). */
+unsigned long Bench_GeoMean(const unsigned long *vals, int count);
+void BenchLog_ComputeScore(const PwBenchLog *log, PwBenchScore *out);
+int  BenchLog_AppendScorecard(PwBenchLog *log, const PwBenchScore *sc);
+int  BenchLog_FormatBrief(const PwBenchLog *log, const PwBenchScore *sc,
+                          const wchar_t *metaLines, unsigned long wallMs,
+                          wchar_t *dst, int cap);
 
 /* Write the full report (human-readable text + machine-readable CSV block)
  * as UTF-8 with CRLF line endings via writeFn. Returns PW_OK or PW_EIO. */

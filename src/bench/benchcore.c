@@ -421,6 +421,380 @@ int BenchLog_AppendSummary(PwBenchLog *log, unsigned long totalWallMs)
     return log->oom ? PW_ENOMEM : PW_OK;
 }
 
+/* ---- normalized scorecard (pure 32-bit integer geometric mean) ------ */
+
+/* Q8 log2(1 + i/16) and Q10 2^(i/16) tables for FPU-free geometric mean. */
+static const unsigned short g_log2Q8[17] = {
+      0,  22,  44,  63,  82, 100, 118, 134,
+    150, 165, 179, 193, 207, 220, 232, 244, 256
+};
+static const unsigned short g_exp2Q10[17] = {
+    1024, 1069, 1117, 1166, 1218, 1272, 1328, 1387,
+    1448, 1512, 1579, 1649, 1722, 1798, 1878, 1961, 2048
+};
+
+static unsigned long Log2Q8(unsigned long v)
+{
+    unsigned long k = 0, tmp = v, f8, idx, rem, frac;
+
+    if (v <= 1UL) return 0UL;
+    while (tmp > 1UL) {
+        tmp >>= 1;
+        k++;
+    }
+    if (k >= 8UL) f8 = (v >> (k - 8UL)) & 0xFFUL;
+    else f8 = (v << (8UL - k)) & 0xFFUL;
+    idx = f8 >> 4;
+    rem = f8 & 15UL;
+    frac = (unsigned long)g_log2Q8[idx] +
+           (((unsigned long)(g_log2Q8[idx + 1] - g_log2Q8[idx]) * rem) + 8UL) / 16UL;
+    return (k << 8) + frac;
+}
+
+static unsigned long Exp2Q8(unsigned long q8)
+{
+    unsigned long k = q8 >> 8;
+    unsigned long f8 = q8 & 0xFFUL;
+    unsigned long idx = f8 >> 4;
+    unsigned long rem = f8 & 15UL;
+    unsigned long mQ10;
+
+    if (k > 20UL) k = 20UL;
+    mQ10 = (unsigned long)g_exp2Q10[idx] +
+           (((unsigned long)(g_exp2Q10[idx + 1] - g_exp2Q10[idx]) * rem) + 8UL) / 16UL;
+    if (k >= 10UL) return mQ10 << (k - 10UL);
+    return (mQ10 + (1UL << (9UL - k))) >> (10UL - k);
+}
+
+unsigned long Bench_GeoMean(const unsigned long *vals, int count)
+{
+    unsigned long sumQ8 = 0;
+    int i, n = 0;
+
+    if (!vals || count <= 0) return 0UL;
+    for (i = 0; i < count; i++) {
+        if (vals[i] > 0UL) {
+            sumQ8 += Log2Q8(vals[i]);
+            n++;
+        }
+    }
+    if (n == 0) return 0UL;
+    return Exp2Q8((sumQ8 + (unsigned long)(n / 2)) / (unsigned long)n);
+}
+
+static unsigned long RatioHigher(unsigned long val, unsigned long ref)
+{
+    unsigned long r;
+    if (val == 0UL || ref == 0UL) return 0UL;
+    if (val <= 42949672UL) r = (val * 100UL + ref / 2UL) / ref;
+    else r = (val / ref) * 100UL;
+    if (r < 1UL) r = 1UL;
+    if (r > 100000UL) r = 100000UL;
+    return r;
+}
+
+static unsigned long RatioLower(unsigned long val, unsigned long ref)
+{
+    unsigned long r;
+    if (val == 0UL || ref == 0UL) return 0UL;
+    if (ref <= 42949672UL) r = (ref * 100UL + val / 2UL) / val;
+    else r = (ref / val) * 100UL;
+    if (r < 1UL) r = 1UL;
+    if (r > 100000UL) r = 100000UL;
+    return r;
+}
+
+static const PwBenchResult *FindRow(const PwBenchLog *log, const wchar_t *cat,
+                                    const wchar_t *name, const wchar_t *mode)
+{
+    int i;
+    for (i = 0; i < log->rowCount; i++) {
+        const PwBenchResult *r = &log->rows[i];
+        if (r->passed != BENCH_PASS) continue;
+        if (!StrEqW(r->category, cat)) continue;
+        if (!StrEqW(r->name, name)) continue;
+        if (mode && !StrEqW(r->mode, mode)) continue;
+        return r;
+    }
+    return NULL;
+}
+
+static void AddRateScore(const PwBenchLog *log, const wchar_t *cat,
+                         const wchar_t *name, const wchar_t *mode,
+                         unsigned long refRate, int higherIsBetter,
+                         unsigned long *arr, int *n, int cap)
+{
+    const PwBenchResult *r;
+    unsigned long ratio;
+
+    if (*n >= cap) return;
+    r = FindRow(log, cat, name, mode);
+    if (!r || r->rate == 0UL) return;
+    ratio = higherIsBetter ? RatioHigher(r->rate, refRate)
+                           : RatioLower(r->rate, refRate);
+    if (ratio > 0UL) arr[(*n)++] = ratio;
+}
+
+static void AddUsOpScore(const PwBenchLog *log, const wchar_t *cat,
+                         const wchar_t *name, const wchar_t *mode,
+                         unsigned long refUsOp,
+                         unsigned long *arr, int *n, int cap)
+{
+    const PwBenchResult *r;
+    unsigned long us, ratio;
+
+    if (*n >= cap) return;
+    r = FindRow(log, cat, name, mode);
+    if (!r || r->ms == 0UL || r->ops == 0UL) return;
+    us = Bench_UsPerOp(r->ms, r->ops);
+    if (us == 0UL) us = 1UL;
+    ratio = RatioLower(us, refUsOp);
+    if (ratio > 0UL) arr[(*n)++] = ratio;
+}
+
+/*
+ * Reference baselines anchored to HP 620LX (75 MHz Hitachi SH-3, CE 2.0,
+ * 640x240 8 bpp, Palmweaver 0.4.1.6 Standard profile) = 100.
+ * All inputs are rate- or per-op-normalized so Quick/Standard/Large
+ * profiles produce comparable scores.
+ */
+void BenchLog_ComputeScore(const PwBenchLog *log, PwBenchScore *out)
+{
+    unsigned long cpuV[12], objV[4], cardV[4], gdiV[6], edV[10], ovV[4];
+    int ovN = 0;
+
+    if (!out) return;
+    out->overall = out->cpu = out->objStore = out->card = out->gdi = out->editor = 0UL;
+    out->cpuN = out->objN = out->cardN = out->gdiN = out->editorN = 0;
+    out->overallPillars = 0;
+    if (!log) return;
+
+    /* Pillar 1: CPU / Text Engine (10 metrics) */
+    AddRateScore(log, L"Core",   L"Pw_CopyW (64 KB)",     L"",              6000UL,  1, cpuV, &out->cpuN, 12);
+    AddRateScore(log, L"Core",   L"Doc_Adopt + LineIdx",  L"",              3400UL,  1, cpuV, &out->cpuN, 12);
+    AddRateScore(log, L"Core",   L"Doc_LineFromPos",      L"",              60000UL, 1, cpuV, &out->cpuN, 12);
+    AddRateScore(log, L"TextIO", L"Text_Save (mem)",      L"UTF-8 CRLF",    430UL,   1, cpuV, &out->cpuN, 12);
+    AddRateScore(log, L"TextIO", L"Text_Load (mem)",      L"UTF-8 CRLF",    515UL,   1, cpuV, &out->cpuN, 12);
+    AddRateScore(log, L"TextIO", L"Text_Save (mem)",      L"ANSI CRLF",     400UL,   1, cpuV, &out->cpuN, 12);
+    AddRateScore(log, L"TextIO", L"Text_Load (mem)",      L"ANSI CRLF",     270UL,   1, cpuV, &out->cpuN, 12);
+    AddRateScore(log, L"Search", L"Search_Find (miss)",   L"exact",         6050UL,  1, cpuV, &out->cpuN, 12);
+    AddRateScore(log, L"Search", L"Search_Find (miss)",   L"folded",        3150UL,  1, cpuV, &out->cpuN, 12);
+    AddRateScore(log, L"Layout", L"Layout_WrapLine",      L"600px/7px",     5200UL,  1, cpuV, &out->cpuN, 12);
+    out->cpu = Bench_GeoMean(cpuV, out->cpuN);
+
+    /* Pillar 2: Object Store (RAM filesystem, 3 metrics) */
+    AddRateScore(log, L"Storage", L"File_SaveSafe",       L"ObjStore UTF-8", 103UL,  1, objV, &out->objN, 4);
+    AddRateScore(log, L"Storage", L"File_Load",           L"ObjStore UTF-8", 200UL,  1, objV, &out->objN, 4);
+    AddUsOpScore(log, L"Storage", L"QuickNote burst",     L"ObjStore",       55000UL,   objV, &out->objN, 4);
+    out->objStore = Bench_GeoMean(objV, out->objN);
+
+    /* Pillar 3: Storage Card (CF/SD, 3 metrics; 0 if skipped/absent) */
+    AddRateScore(log, L"Storage", L"File_SaveSafe",       L"Card UTF-8",     78UL,   1, cardV, &out->cardN, 4);
+    AddRateScore(log, L"Storage", L"File_Load",           L"Card UTF-8",     152UL,  1, cardV, &out->cardN, 4);
+    AddUsOpScore(log, L"Storage", L"QuickNote burst",     L"Card",           168000UL,  cardV, &out->cardN, 4);
+    out->card = Bench_GeoMean(cardV, out->cardN);
+
+    /* Pillar 4: Display / GDI (4 metrics, us/op for smooth resolution) */
+    AddUsOpScore(log, L"GDI", L"FillRect full",           L"solid brush",    22000UL,   gdiV, &out->gdiN, 6);
+    AddUsOpScore(log, L"GDI", L"Stripe 2px per-row",      L"solid",          6700UL,    gdiV, &out->gdiN, 6);
+    AddUsOpScore(log, L"GDI", L"ExtTextOutW direct",      L"Inverse",        150000UL,  gdiV, &out->gdiN, 6);
+    AddUsOpScore(log, L"GDI", L"BitBlt 1-row scroll",     L"screen",         54500UL,   gdiV, &out->gdiN, 6);
+    out->gdi = Bench_GeoMean(gdiV, out->gdiN);
+
+    /* Pillar 5: Editor Feel (real view.c across Courier & Tahoma, 8 metrics) */
+    AddUsOpScore(log, L"View", L"Type 15 chars",          L"Plain+Gut+Guide",   62000UL,  edV, &out->editorN, 10);
+    AddUsOpScore(log, L"View", L"Type 15 chars",          L"Inverse+Gut+Guide", 62000UL,  edV, &out->editorN, 10);
+    AddUsOpScore(log, L"View", L"Wrap para + BS (20)",    L"Inverse+Gut+Guide", 68000UL,  edV, &out->editorN, 10);
+    AddUsOpScore(log, L"View", L"Scroll burst (14)",      L"Plain+Gut+Guide",   126000UL, edV, &out->editorN, 10);
+    AddUsOpScore(log, L"View", L"Scroll burst (14)",      L"Inverse+Gut+Guide", 126000UL, edV, &out->editorN, 10);
+    AddUsOpScore(log, L"View", L"Full repaint x5",        L"Inverse+Gut+Guide", 202000UL, edV, &out->editorN, 10);
+    AddUsOpScore(log, L"View", L"Scroll burst (14)",      L"Tahoma+Gut+Guide",  140000UL, edV, &out->editorN, 10);
+    AddUsOpScore(log, L"View", L"Full repaint x5",        L"Tahoma+Gut+Guide",  233000UL, edV, &out->editorN, 10);
+    out->editor = Bench_GeoMean(edV, out->editorN);
+
+    /* Overall = geometric mean of the non-card pillars that ran. */
+    if (out->cpu > 0UL)      ovV[ovN++] = out->cpu;
+    if (out->objStore > 0UL) ovV[ovN++] = out->objStore;
+    if (out->gdi > 0UL)      ovV[ovN++] = out->gdi;
+    if (out->editor > 0UL)   ovV[ovN++] = out->editor;
+    out->overallPillars = ovN;
+    out->overall = Bench_GeoMean(ovV, ovN);
+}
+
+static void AppendPillarLine(PwBenchLog *log, const wchar_t *label,
+                             unsigned long score, int count, const wchar_t *unit)
+{
+    wchar_t line[96], num[24];
+    int len;
+
+    Pw_StrCopy(line, 96, L"  ");
+    Pw_StrAppend(line, 96, label);
+    len = StrLenW(line);
+    while (len < 18 && len < 90) line[len++] = L' ';
+    line[len] = 0;
+
+    if (score > 0UL) {
+        Bench_FormatULong(score, num, 24);
+        len = StrLenW(num);
+        while (len < 4) {
+            Pw_StrAppend(line, 96, L" ");
+            len++;
+        }
+        Pw_StrAppend(line, 96, num);
+        Pw_StrAppend(line, 96, L"  (");
+        Bench_FormatULong((unsigned long)count, num, 24);
+        Pw_StrAppend(line, 96, num);
+        Pw_StrAppend(line, 96, L" ");
+        Pw_StrAppend(line, 96, unit);
+        Pw_StrAppend(line, 96, L")");
+    } else {
+        Pw_StrAppend(line, 96, L" N/A");
+    }
+    BenchLog_Line(log, line);
+}
+
+int BenchLog_AppendScorecard(PwBenchLog *log, const PwBenchScore *sc)
+{
+    if (!log || !sc) return PW_EINVAL;
+    if (sc->overall == 0UL && sc->card == 0UL) return PW_OK;
+
+    BenchLog_Section(log, L"Scorecard (HP 620LX SH-3 CE 2.0 = 100)");
+    AppendPillarLine(log, L"Overall:",       sc->overall,  sc->overallPillars,
+                     sc->overallPillars == 1 ? L"pillar" : L"pillars");
+    AppendPillarLine(log, L"CPU / Text:",    sc->cpu,      sc->cpuN,      L"tests");
+    AppendPillarLine(log, L"Object Store:",  sc->objStore, sc->objN,      L"tests");
+    AppendPillarLine(log, L"Storage Card:",  sc->card,     sc->cardN,     L"tests");
+    AppendPillarLine(log, L"Display / GDI:", sc->gdi,      sc->gdiN,      L"tests");
+    AppendPillarLine(log, L"Editor Feel:",   sc->editor,   sc->editorN,   L"tests");
+    return log->oom ? PW_ENOMEM : PW_OK;
+}
+
+static void AppendBriefScore(wchar_t *dst, int cap, const wchar_t *tag, unsigned long v)
+{
+    wchar_t num[24];
+
+    Pw_StrAppend(dst, cap, tag);
+    if (v > 0UL) {
+        Bench_FormatULong(v, num, 24);
+        Pw_StrAppend(dst, cap, num);
+    } else {
+        Pw_StrAppend(dst, cap, L"N/A");
+    }
+}
+
+int BenchLog_FormatBrief(const PwBenchLog *log, const PwBenchScore *sc,
+                         const wchar_t *metaLines, unsigned long wallMs,
+                         wchar_t *dst, int cap)
+{
+    const PwBenchResult *r;
+    wchar_t num[24];
+    int anyHi = 0;
+
+    if (!log || !sc || !dst || cap < 64) return PW_EINVAL;
+    dst[0] = 0;
+
+    if (metaLines && metaLines[0]) {
+        Pw_StrAppend(dst, cap, metaLines);
+    }
+
+    Pw_StrAppend(dst, cap, L"Scorecard (HP 620LX=100): ");
+    AppendBriefScore(dst, cap, L"Overall ", sc->overall);
+    AppendBriefScore(dst, cap, L" | CPU ", sc->cpu);
+    AppendBriefScore(dst, cap, L" | RAM ", sc->objStore);
+    if (sc->card > 0UL) AppendBriefScore(dst, cap, L" | Card ", sc->card);
+    AppendBriefScore(dst, cap, L" | GDI ", sc->gdi);
+    AppendBriefScore(dst, cap, L" | Editor ", sc->editor);
+    Pw_StrAppend(dst, cap, L"\r\n");
+
+    /* Compact real-world highlights row. */
+    r = FindRow(log, L"View", L"Type 15 chars", L"Inverse+Gut+Guide");
+    if (r) {
+        Pw_StrAppend(dst, cap, anyHi ? L" | " : L"Highlights: ");
+        Pw_StrAppend(dst, cap, L"Type ");
+        Bench_FormatULong(r->rate, num, 24);
+        Pw_StrAppend(dst, cap, num);
+        Pw_StrAppend(dst, cap, L"ms");
+        anyHi = 1;
+    }
+    r = FindRow(log, L"View", L"Scroll burst (14)", L"Inverse+Gut+Guide");
+    if (r) {
+        Pw_StrAppend(dst, cap, anyHi ? L" | " : L"Highlights: ");
+        Pw_StrAppend(dst, cap, L"Scroll ");
+        Bench_FormatULong(r->rate, num, 24);
+        Pw_StrAppend(dst, cap, num);
+        Pw_StrAppend(dst, cap, L"ms");
+        anyHi = 1;
+    }
+    r = FindRow(log, L"TextIO", L"Text_Save (mem)", L"UTF-8 CRLF");
+    if (r) {
+        Pw_StrAppend(dst, cap, anyHi ? L" | " : L"Highlights: ");
+        Pw_StrAppend(dst, cap, L"UTF-8 Save ");
+        Bench_FormatULong(r->rate, num, 24);
+        Pw_StrAppend(dst, cap, num);
+        Pw_StrAppend(dst, cap, L" KB/s");
+        anyHi = 1;
+    }
+    r = FindRow(log, L"Storage", L"File_SaveSafe", L"ObjStore UTF-8");
+    if (r) {
+        const PwBenchResult *rl = FindRow(log, L"Storage", L"File_Load", L"ObjStore UTF-8");
+        Pw_StrAppend(dst, cap, anyHi ? L" | " : L"Highlights: ");
+        Pw_StrAppend(dst, cap, L"RAM ");
+        Bench_FormatULong(r->rate, num, 24);
+        Pw_StrAppend(dst, cap, num);
+        if (rl) {
+            Pw_StrAppend(dst, cap, L"/");
+            Bench_FormatULong(rl->rate, num, 24);
+            Pw_StrAppend(dst, cap, num);
+        }
+        Pw_StrAppend(dst, cap, L" KB/s");
+        anyHi = 1;
+    }
+    r = FindRow(log, L"Storage", L"File_SaveSafe", L"Card UTF-8");
+    if (r) {
+        const PwBenchResult *rl = FindRow(log, L"Storage", L"File_Load", L"Card UTF-8");
+        Pw_StrAppend(dst, cap, anyHi ? L" | " : L"Highlights: ");
+        Pw_StrAppend(dst, cap, L"Card ");
+        Bench_FormatULong(r->rate, num, 24);
+        Pw_StrAppend(dst, cap, num);
+        if (rl) {
+            Pw_StrAppend(dst, cap, L"/");
+            Bench_FormatULong(rl->rate, num, 24);
+            Pw_StrAppend(dst, cap, num);
+        }
+        Pw_StrAppend(dst, cap, L" KB/s");
+        anyHi = 1;
+    }
+    r = FindRow(log, L"GDI", L"BitBlt 1-row scroll", L"screen");
+    if (r) {
+        Pw_StrAppend(dst, cap, anyHi ? L" | " : L"Highlights: ");
+        Pw_StrAppend(dst, cap, L"BitBlt ");
+        Bench_FormatULong(r->rate, num, 24);
+        Pw_StrAppend(dst, cap, num);
+        Pw_StrAppend(dst, cap, L" fps");
+        anyHi = 1;
+    }
+    if (anyHi) Pw_StrAppend(dst, cap, L"\r\n");
+
+    Pw_StrAppend(dst, cap, L"Result: ");
+    Bench_FormatULong((unsigned long)log->passed, num, 24);
+    Pw_StrAppend(dst, cap, num);
+    Pw_StrAppend(dst, cap, L"/");
+    Bench_FormatULong((unsigned long)(log->passed + log->failed), num, 24);
+    Pw_StrAppend(dst, cap, num);
+    Pw_StrAppend(dst, cap, log->failed == 0 && !log->oom ? L" PASS" : L" FAIL");
+    if (wallMs > 0UL) {
+        Pw_StrAppend(dst, cap, L" (");
+        Bench_FormatULong(wallMs / 1000UL, num, 24);
+        Pw_StrAppend(dst, cap, num);
+        Pw_StrAppend(dst, cap, L".");
+        Bench_FormatULong((wallMs % 1000UL) / 100UL, num, 24);
+        Pw_StrAppend(dst, cap, num);
+        Pw_StrAppend(dst, cap, L"s)");
+    }
+    Pw_StrAppend(dst, cap, L"\r\n");
+    return PW_OK;
+}
+
 /* ---- UTF-8 log writer (report + CSV block) -------------------------- */
 
 typedef struct Utf8Sink {

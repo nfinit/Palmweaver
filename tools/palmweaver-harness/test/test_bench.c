@@ -138,4 +138,75 @@ void suite_bench_core(void)
 
     Pw_Free(out.data);
     BenchLog_Free(&log);
+
+    /* Pure-integer geometric mean accuracy check. */
+    {
+        unsigned long g1[2] = { 100UL, 100UL };
+        unsigned long g2[2] = { 50UL, 200UL };
+        unsigned long g3[2] = { 25UL, 400UL };
+        unsigned long g4[3] = { 100UL, 200UL, 400UL };
+        unsigned long g5[2] = { 400UL, 1600UL };
+        CHECK_EQ_INT((int)Bench_GeoMean(g1, 2), 100);
+        CHECK_EQ_INT((int)Bench_GeoMean(g2, 2), 100);
+        CHECK_EQ_INT((int)Bench_GeoMean(g3, 2), 100);
+        CHECK(Bench_GeoMean(g4, 3) >= 199UL && Bench_GeoMean(g4, 3) <= 201UL);
+        CHECK(Bench_GeoMean(g5, 2) >= 796UL && Bench_GeoMean(g5, 2) <= 804UL);
+    }
+
+    /* Full 5-pillar scorecard at exact HP 620LX reference baseline (= 100). */
+    {
+        PwBenchLog sl;
+        PwBenchScore sc;
+        wchar_t brief[1024];
+
+        CHECK_EQ_INT(BenchLog_Init(&sl), PW_OK);
+        BenchLog_Record(&sl, L"Core",    L"Pw_CopyW (64 KB)",    L"",                  150, 15,  6000,  L"KB/s",  BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"Core",    L"Doc_Adopt + LineIdx", L"",                  150, 1,   3400,  L"KB/s",  BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"Core",    L"Doc_LineFromPos",     L"",                  160, 10,  60000, L"ops/s", BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"TextIO",  L"Text_Save (mem)",     L"UTF-8 CRLF",        608, 1,   430,   L"KB/s",  BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"TextIO",  L"Text_Load (mem)",     L"UTF-8 CRLF",        510, 1,   515,   L"KB/s",  BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"TextIO",  L"Text_Save (mem)",     L"ANSI CRLF",         650, 1,   400,   L"KB/s",  BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"TextIO",  L"Text_Load (mem)",     L"ANSI CRLF",         960, 1,   270,   L"KB/s",  BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"Search",  L"Search_Find (miss)",  L"exact",             168, 2,   6050,  L"KB/s",  BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"Search",  L"Search_Find (miss)",  L"folded",            163, 1,   3150,  L"KB/s",  BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"Layout",  L"Layout_WrapLine",     L"600px/7px",         680, 1,   5200,  L"ln/s",  BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"Storage", L"File_SaveSafe",       L"ObjStore UTF-8",    2539, 1,  103,   L"KB/s",  BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"Storage", L"File_Load",           L"ObjStore UTF-8",    1300, 1,  200,   L"KB/s",  BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"Storage", L"QuickNote burst",     L"ObjStore",          825, 15,  55,    L"ms/op", BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"Storage", L"File_SaveSafe",       L"Card UTF-8",        3356, 1,  78,    L"KB/s",  BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"Storage", L"File_Load",           L"Card UTF-8",        1713, 1,  152,   L"KB/s",  BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"Storage", L"QuickNote burst",     L"Card",              1344, 8,  168,   L"ms/op", BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"GDI",     L"FillRect full",       L"solid brush",       220, 10,  45,    L"fps",   BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"GDI",     L"Stripe 2px per-row",  L"solid",             201, 30,  149,   L"ops/s", BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"GDI",     L"ExtTextOutW direct",  L"Inverse",           300, 2,   6,     L"fps",   BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"GDI",     L"BitBlt 1-row scroll", L"screen",            218, 4,   18,    L"fps",   BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"View",    L"Type 15 chars",       L"Plain+Gut+Guide",   930, 15,  62,    L"ms/op", BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"View",    L"Type 15 chars",       L"Inverse+Gut+Guide", 930, 15,  62,    L"ms/op", BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"View",    L"Wrap para + BS (20)", L"Inverse+Gut+Guide", 1360, 20, 68,    L"ms/op", BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"View",    L"Scroll burst (14)",   L"Plain+Gut+Guide",   1764, 14, 126,   L"ms/op", BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"View",    L"Scroll burst (14)",   L"Inverse+Gut+Guide", 1764, 14, 126,   L"ms/op", BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"View",    L"Full repaint x5",     L"Inverse+Gut+Guide", 1010, 5,  202,   L"ms/op", BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"View",    L"Scroll burst (14)",   L"Tahoma+Gut+Guide",  1960, 14, 140,   L"ms/op", BENCH_PASS, L"");
+        BenchLog_Record(&sl, L"View",    L"Full repaint x5",     L"Tahoma+Gut+Guide",  1165, 5,  233,   L"ms/op", BENCH_PASS, L"");
+
+        BenchLog_ComputeScore(&sl, &sc);
+        CHECK_EQ_INT(sc.cpuN, 10);
+        CHECK_EQ_INT(sc.objN, 3);
+        CHECK_EQ_INT(sc.cardN, 3);
+        CHECK_EQ_INT(sc.gdiN, 4);
+        CHECK_EQ_INT(sc.editorN, 8);
+        CHECK_EQ_INT(sc.overallPillars, 4);
+        CHECK(sc.cpu >= 99UL && sc.cpu <= 101UL);
+        CHECK(sc.objStore >= 99UL && sc.objStore <= 101UL);
+        CHECK(sc.card >= 99UL && sc.card <= 101UL);
+        CHECK(sc.gdi >= 99UL && sc.gdi <= 101UL);
+        CHECK(sc.editor >= 99UL && sc.editor <= 101UL);
+        CHECK(sc.overall >= 99UL && sc.overall <= 101UL);
+
+        CHECK_EQ_INT(BenchLog_AppendScorecard(&sl, &sc), PW_OK);
+        CHECK_EQ_INT(BenchLog_FormatBrief(&sl, &sc, L"Device: HP 620LX\r\n", 150400UL,
+                                          brief, 1024), PW_OK);
+        CHECK(brief[0] != 0);
+        BenchLog_Free(&sl);
+    }
 }
