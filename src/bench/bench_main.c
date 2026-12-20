@@ -27,6 +27,12 @@
 #ifndef CLR_INVALID
 #define CLR_INVALID 0xFFFFFFFF
 #endif
+#ifndef SPI_GETPLATFORMTYPE
+#define SPI_GETPLATFORMTYPE 257
+#endif
+#ifndef SPI_GETOEMINFO
+#define SPI_GETOEMINFO 258
+#endif
 
 #define BENCH_APP_CLASS    L"PalmweaverBenchMain"
 #define BENCH_STAGE_CLASS  L"PalmweaverBenchStage"
@@ -422,12 +428,45 @@ static void LogMemoryLine(const wchar_t *label)
     BenchLog_KeyVal(&B.log, label, val);
 }
 
+static const wchar_t *CpuDisplayName(WORD arch, DWORD type)
+{
+    switch (type) {
+    case 386:   return L"Intel 386";
+    case 486:   return L"Intel 486";
+    case 586:   return L"Intel Pentium";
+    case 601:   return L"PowerPC 601";
+    case 603:   return L"PowerPC 603";
+    case 604:   return L"PowerPC 604";
+    case 620:   return L"PowerPC 620";
+    case 1824:  return L"ARM720";
+    case 2000:  return L"MIPS R2000";
+    case 2080:  return L"ARM820";
+    case 2336:  return L"ARM920";
+    case 2577:  return L"StrongARM";
+    case 3000:  return L"MIPS R3000";
+    case 4000:  return L"MIPS R4000";
+    case 10003: return L"Hitachi SH-3";
+    case 10004: return L"Hitachi SH-3E";
+    case 10005: return L"Hitachi SH-4";
+    default: break;
+    }
+    switch (arch) {
+    case 0:  return L"x86";
+    case 1:  return L"MIPS";
+    case 2:  return L"Alpha";
+    case 3:  return L"PowerPC";
+    case 4:  return L"SHx";
+    case 5:  return L"ARM";
+    default: return L"Unknown";
+    }
+}
+
 static void LogSystemInfo(const wchar_t *suiteName)
 {
     OSVERSIONINFO vi;
     SYSTEM_INFO si;
     LARGE_INTEGER freq;
-    wchar_t buf[160];
+    wchar_t buf[200], oem[128], plat[64];
     unsigned long tickStep;
 
     BenchLog_Line(&B.log, L"=== Palmweaver Bench ===");
@@ -435,6 +474,27 @@ static void LogSystemInfo(const wchar_t *suiteName)
     BenchLog_KeyVal(&B.log, L"Palmweaver", buf);
     BenchLog_KeyVal(&B.log, L"Suite", suiteName);
     BenchLog_KeyVal(&B.log, L"Profile", Bench_ProfileName(B.profile));
+
+    oem[0] = 0;
+    plat[0] = 0;
+    if (SystemParametersInfoW(SPI_GETOEMINFO, sizeof(oem), oem, 0)) {
+        oem[127] = 0;
+    } else {
+        oem[0] = 0;
+    }
+    if (SystemParametersInfoW(SPI_GETPLATFORMTYPE, sizeof(plat), plat, 0)) {
+        plat[63] = 0;
+    } else {
+        plat[0] = 0;
+    }
+    if (oem[0] && plat[0]) {
+        wsprintfW(buf, L"%s (%s)", oem, plat);
+        BenchLog_KeyVal(&B.log, L"Device", buf);
+    } else if (oem[0]) {
+        BenchLog_KeyVal(&B.log, L"Device", oem);
+    } else if (plat[0]) {
+        BenchLog_KeyVal(&B.log, L"Device", plat);
+    }
 
     vi.dwOSVersionInfoSize = sizeof(vi);
     vi.szCSDVersion[0] = 0;
@@ -455,9 +515,11 @@ static void LogSystemInfo(const wchar_t *suiteName)
     }
 
     GetSystemInfo(&si);
-    wsprintfW(buf, L"arch=%u type=%lu page=%lu",
+    wsprintfW(buf, L"%s (arch=%u type=%lu rev=%u page=%lu)",
+              CpuDisplayName(si.wProcessorArchitecture, si.dwProcessorType),
               (unsigned)si.wProcessorArchitecture,
               (unsigned long)si.dwProcessorType,
+              (unsigned)si.wProcessorRevision,
               (unsigned long)si.dwPageSize);
     BenchLog_KeyVal(&B.log, L"CPU", buf);
 
@@ -477,7 +539,11 @@ static void LogSystemInfo(const wchar_t *suiteName)
 
     BenchLog_KeyVal(&B.log, L"Cards", B.cardsSummary);
     if (B.cardName[0]) {
-        wsprintfW(buf, L"\\%s (%lu KB free)", B.cardName, B.cardFreeKB);
+        if (B.useCard) {
+            wsprintfW(buf, L"\\%s (%lu KB free)", B.cardName, B.cardFreeKB);
+        } else {
+            wsprintfW(buf, L"\\%s (%lu KB free, skipped - flash-safe)", B.cardName, B.cardFreeKB);
+        }
         BenchLog_KeyVal(&B.log, L"Test card", buf);
     }
 
@@ -487,13 +553,16 @@ static void LogSystemInfo(const wchar_t *suiteName)
 /* ---- Storage I/O benchmarks (Object Store & Storage Card) ----------- */
 
 static void BenchStorageAt(const wchar_t *modeTag, const wchar_t *filePath,
-                           const PwDoc *srcDoc, unsigned long origHash, int origLen)
+                           const PwDoc *srcDoc, unsigned long origHash, int origLen,
+                           int encCount)
 {
     static const int encs[2] = { PW_ENC_UTF8BOM, PW_ENC_UTF16LE };
     static const wchar_t *const encTag[2] = { L"UTF-8", L"UTF-16LE" };
     int i;
 
-    for (i = 0; i < 2 && !B.cancel; i++) {
+    if (encCount < 1) encCount = 1;
+    if (encCount > 2) encCount = 2;
+    for (i = 0; i < encCount && !B.cancel; i++) {
         PwDoc loaded;
         PwTextInfo info;
         wchar_t mode[28], note[96], tempOut[MAX_PATH];
@@ -558,13 +627,102 @@ static void BenchStorageAt(const wchar_t *modeTag, const wchar_t *filePath,
     }
 }
 
+/* Small-file Quick Note burst (create/safe-save/load/delete in a temp dir). */
+static void BenchSmallFilesAt(const wchar_t *modeTag, const wchar_t *dirPath,
+                              int fileCount)
+{
+    int sLen = 0, sCap = 0, i, ok = BENCH_PASS, st = FILE_OK;
+    wchar_t *smallBuf;
+    unsigned long origHash;
+    PwDoc srcDoc;
+    DWORD saveMs = 0, loadMs = 0, delMs = 0, totalMs, gle = 0;
+    wchar_t fpath[MAX_PATH], tempOut[MAX_PATH], note[96];
+
+    if (B.cancel || fileCount <= 0) return;
+    wsprintfW(note, L"Storage: %s QuickNote burst (%dx2KB)...", modeTag, fileCount);
+    SetBanner(note);
+    PumpAll(16);
+
+    smallBuf = Bench_MakeCorpus(2048, &sLen, &sCap);
+    if (!smallBuf || Doc_Init(&srcDoc) != PW_OK) {
+        Pw_Free(smallBuf);
+        BenchLog_Record(&B.log, L"Storage", L"QuickNote burst", modeTag, 0, 0, 0,
+                        L"ms/op", BENCH_FAIL, L"out of memory");
+        return;
+    }
+    origHash = Bench_HashText(smallBuf, sLen);
+    if (Doc_Adopt(&srcDoc, smallBuf, sLen, sCap) != PW_OK) {
+        Pw_Free(smallBuf);
+        Doc_Free(&srcDoc);
+        return;
+    }
+
+    CreateDirectoryW(dirPath, NULL);
+    for (i = 0; i < fileCount && !B.cancel; i++) {
+        PwDoc loaded;
+        PwTextInfo info;
+        DWORD t0;
+
+        wsprintfW(fpath, L"%s\\qn_%02d.txt", dirPath, i);
+        DeleteFileW(fpath);
+
+        t0 = GetTickCount();
+        st = File_SaveSafe(fpath, &srcDoc, PW_ENC_UTF8BOM, PW_NL_CRLF, tempOut, MAX_PATH);
+        saveMs += GetTickCount() - t0;
+        if (st != FILE_OK) {
+            gle = GetLastError();
+            ok = BENCH_FAIL;
+            DeleteFileW(fpath);
+            break;
+        }
+
+        if (Doc_Init(&loaded) != PW_OK) {
+            ok = BENCH_FAIL;
+            DeleteFileW(fpath);
+            break;
+        }
+        t0 = GetTickCount();
+        st = File_Load(fpath, &loaded, &info);
+        loadMs += GetTickCount() - t0;
+        if (st != FILE_OK || Doc_Length(&loaded) != sLen ||
+            Bench_HashDoc(&loaded) != origHash) {
+            gle = GetLastError();
+            ok = BENCH_FAIL;
+            Doc_Free(&loaded);
+            DeleteFileW(fpath);
+            break;
+        }
+        Doc_Free(&loaded);
+
+        t0 = GetTickCount();
+        DeleteFileW(fpath);
+        delMs += GetTickCount() - t0;
+    }
+    RemoveDirectoryW(dirPath);
+    Doc_Free(&srcDoc);
+
+    if (B.cancel) return;
+    totalMs = saveMs + loadMs + delMs;
+    if (ok == BENCH_PASS) {
+        wsprintfW(note, L"%dx2KB (save %lu, load %lu, del %lu ms)",
+                  fileCount, (unsigned long)saveMs,
+                  (unsigned long)loadMs, (unsigned long)delMs);
+    } else {
+        wsprintfW(note, L"err=%d gle=%lu at file %d", st, (unsigned long)gle, i);
+    }
+    BenchLog_Record(&B.log, L"Storage", L"QuickNote burst", modeTag, totalMs,
+                    (unsigned long)fileCount,
+                    totalMs / (unsigned long)fileCount,
+                    L"ms/op", ok, note);
+}
+
 static void RunStorageBench(void)
 {
     int cLen = 0, cCap = 0;
     wchar_t *corpus;
     unsigned long origHash;
     PwDoc doc;
-    wchar_t cardPath[MAX_PATH];
+    wchar_t cardDir[MAX_PATH], cardFile[MAX_PATH];
 
     if (B.cancel) return;
     BenchLog_Section(&B.log, L"Storage I/O (File_SaveSafe / File_Load)");
@@ -584,10 +742,12 @@ static void RunStorageBench(void)
     }
 
     CreateDirectoryW(L"\\Temp", NULL);
-    BenchStorageAt(L"ObjStore", L"\\Temp\\pwbench_io.tmp", &doc, origHash, cLen);
+    BenchStorageAt(L"ObjStore", L"\\Temp\\pwbench_io.tmp", &doc, origHash, cLen, 2);
+    BenchSmallFilesAt(L"ObjStore", L"\\Temp\\pwbench_qn", 15);
 
     if (B.useCard && B.cardName[0] && !B.cancel) {
-        unsigned long needKB = (unsigned long)(cLen * 2 / 1024) + 64UL;
+        /* Card runs UTF-8 only + 8x2KB burst in a temp subdir to minimize flash wear. */
+        unsigned long needKB = (unsigned long)(cLen / 1024) + 64UL;
         if (B.cardFreeKB > 0 && B.cardFreeKB < needKB) {
             wchar_t note[96];
             wsprintfW(note, L"\\%s has %lu KB free (need %lu KB)",
@@ -595,12 +755,19 @@ static void RunStorageBench(void)
             BenchLog_Record(&B.log, L"Storage", L"Storage Card", L"skipped", 0, 0, 0, L"",
                             BENCH_SKIP, note);
         } else {
-            wsprintfW(cardPath, L"\\%s\\pwbench_io.tmp", B.cardName);
-            BenchStorageAt(L"Card", cardPath, &doc, origHash, cLen);
+            wsprintfW(cardDir, L"\\%s\\pwbench.tmp", B.cardName);
+            CreateDirectoryW(cardDir, NULL);
+            wsprintfW(cardFile, L"%s\\io.tmp", cardDir);
+            BenchStorageAt(L"Card", cardFile, &doc, origHash, cLen, 1);
+            BenchSmallFilesAt(L"Card", cardDir, 8);
+            RemoveDirectoryW(cardDir);
         }
     } else if (!B.cardName[0]) {
         BenchLog_Record(&B.log, L"Storage", L"Storage Card", L"skipped", 0, 0, 0, L"",
                         BENCH_SKIP, L"no card detected");
+    } else if (!B.useCard) {
+        BenchLog_Record(&B.log, L"Storage", L"Storage Card", L"skipped", 0, 0, 0, L"",
+                        BENCH_SKIP, L"disabled (flash-safe mode)");
     }
 
     Doc_Free(&doc);
@@ -1113,21 +1280,24 @@ static void RunViewMatrix(void)
         int gutter;
         int guide;
         int inverse;
+        int proportional;
     } ViewModeSpec;
 
-    static const ViewModeSpec modes[5] = {
-        { L"Plain",              1, 0, 0, 0 },
-        { L"Plain+Gutter",       1, 1, 0, 0 },
-        { L"Plain+Gut+Guide",    1, 1, 1, 0 },
-        { L"Inverse+Gut+Guide",  1, 1, 1, 1 },
-        { L"NoWrap+Gut+Guide",   0, 1, 1, 0 }
+    static const ViewModeSpec modes[6] = {
+        { L"Plain",              1, 0, 0, 0, 0 },
+        { L"Plain+Gutter",       1, 1, 0, 0, 0 },
+        { L"Plain+Gut+Guide",    1, 1, 1, 0, 0 },
+        { L"Inverse+Gut+Guide",  1, 1, 1, 1, 0 },
+        { L"NoWrap+Gut+Guide",   0, 1, 1, 0, 0 },
+        { L"Tahoma+Gut+Guide",   1, 1, 1, 0, 1 }
     };
 
-    int cLen = 0, cCap = 0, m, i;
+    int cLen = 0, cCap = 0, m, i, wrapParaPos = -1, ln, nLines;
     wchar_t *corpus;
     PwViewHooks hooks;
     RECT rc;
     COLORREF cText, cBack, cGuide;
+    HFONT curFont = B.editFont;
     wchar_t note[96];
 
     if (B.cancel) return;
@@ -1190,9 +1360,21 @@ static void RunViewMatrix(void)
     B.viewActive = 1;
     View_Move(0, 0, rc.right, rc.bottom);
 
-    for (m = 0; m < 5 && !B.cancel; m++) {
+    /* Locate the first multi-row wrapped paragraph (~180+ chars) for prose/BS testing. */
+    nLines = Doc_LineCount(&B.doc);
+    for (ln = 0; ln < nLines; ln++) {
+        int ls = Doc_LineStart(&B.doc, ln);
+        int le = Doc_LineEnd(&B.doc, ln);
+        if (le - ls >= 160) {
+            wrapParaPos = ls + 12;
+            break;
+        }
+    }
+
+    for (m = 0; m < 6 && !B.cancel; m++) {
         const ViewModeSpec *sp = &modes[m];
         DWORD t0, ms, paintMs, postMs, sumPaint, sumPost, maxStep;
+        HFONT wantFont = (sp->proportional && B.uiFont) ? B.uiFont : B.editFont;
         int docLen;
         HWND ed;
 
@@ -1200,6 +1382,10 @@ static void RunViewMatrix(void)
         SetBanner(note);
         PumpAll(16);
 
+        if (wantFont != curFont) {
+            View_SetFont(wantFont);
+            curFont = wantFont;
+        }
         View_SetWrap(sp->wrap);
         View_SetLineNumbers(sp->gutter);
         if (sp->inverse) {
@@ -1282,6 +1468,47 @@ static void RunViewMatrix(void)
         while (View_Undo()) {}
         SettleStage(ed, NULL, NULL);
 
+        /* 3b. Multi-row wrapped paragraph typing (10ch) + Backspace (10ch) */
+        if (sp->wrap && sp->guide && wrapParaPos >= 0 && !B.cancel) {
+            DWORD typeMs, bsMs;
+            int baseLen, ok;
+
+            wsprintfW(note, L"View [%s]: wrapped para + Backspace...", sp->name);
+            SetBanner(note);
+            View_Reload(wrapParaPos);
+            View_SetSel(wrapParaPos, wrapParaPos);
+            SettleStage(ed, NULL, NULL);
+
+            baseLen = Doc_Length(&B.doc);
+            sumPost = 0;
+            t0 = GetTickCount();
+            for (i = 0; i < 10 && !B.cancel; i++) {
+                SendMessageW(ed, WM_CHAR, (WPARAM)(L'a' + i), 1);
+                SettleStage(ed, &paintMs, &postMs);
+                sumPost += postMs;
+            }
+            typeMs = GetTickCount() - t0;
+
+            t0 = GetTickCount();
+            for (i = 0; i < 10 && !B.cancel; i++) {
+                SendMessageW(ed, WM_CHAR, (WPARAM)VK_BACK, 1);
+                SettleStage(ed, &paintMs, &postMs);
+                sumPost += postMs;
+            }
+            bsMs = GetTickCount() - t0;
+
+            ok = (Doc_Length(&B.doc) == baseLen) ? BENCH_PASS : BENCH_FAIL;
+            ms = typeMs + bsMs;
+            wsprintfW(note, L"type %lums, bs %lums, post %lums",
+                      (unsigned long)typeMs, (unsigned long)bsMs, (unsigned long)sumPost);
+            BenchLog_Record(&B.log, L"View", L"Wrap para + BS (20)", sp->name, ms, 20UL,
+                            ms / 20UL, L"ms/op", ok, note);
+
+            while (View_Undo()) {}
+            View_Reload(0);
+            SettleStage(ed, NULL, NULL);
+        }
+
         /* 4. Vertical scroll burst via real View_OnScroll (12 line-downs + 2 page-downs) */
         wsprintfW(note, L"View [%s]: scroll burst...", sp->name);
         SetBanner(note);
@@ -1333,6 +1560,10 @@ static void RunViewMatrix(void)
         HWND ed;
 
         SetBanner(L"View: SetSysColors focus cascade...");
+        if (curFont != B.editFont) {
+            View_SetFont(B.editFont);
+            curFont = B.editFont;
+        }
         View_SetWrap(1);
         View_SetLineNumbers(1);
         View_SetColors(RGB(255, 255, 255), RGB(0, 0, 0), !B.colorScreen);

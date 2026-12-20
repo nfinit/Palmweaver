@@ -894,14 +894,21 @@ int Bench_RunCore(PwBenchLog *log, int profile, PwBenchTickFn tick,
         Hist_Clear(&hist, 1);
     }
 
-    /* 6. In-memory Text_Save / Text_Load (UTF-8 and UTF-16LE, CRLF) */
+    /* 6. In-memory Text_Save / Text_Load (UTF-8, UTF-16LE, and ANSI, CRLF) */
     BenchLog_Section(log, L"Text I/O (CPU / In-Memory)");
     {
-        static const int encs[2] = { PW_ENC_UTF8BOM, PW_ENC_UTF16LE };
-        static const wchar_t *const encNames[2] = { L"UTF-8 CRLF", L"UTF-16LE CRLF" };
+        static const int encs[3] = { PW_ENC_UTF8BOM, PW_ENC_UTF16LE, PW_ENC_ACP };
+        static const wchar_t *const encNames[3] = {
+            L"UTF-8 CRLF", L"UTF-16LE CRLF", L"ANSI CRLF"
+        };
+        static const wchar_t *const encProg[3] = {
+            L"TextIO: UTF-8 encode/decode...",
+            L"TextIO: UTF-16LE encode/decode...",
+            L"TextIO: ANSI encode/decode..."
+        };
         int eIdx;
 
-        for (eIdx = 0; eIdx < 2; eIdx++) {
+        for (eIdx = 0; eIdx < 3; eIdx++) {
             MemStream msBuf;
             PwDoc dec;
             PwTextInfo info;
@@ -913,8 +920,7 @@ int Bench_RunCore(PwBenchLog *log, int profile, PwBenchTickFn tick,
             msBuf.pos = 0;
             msBuf.oom = 0;
 
-            ReportProgress(progress, ctx, eIdx == 0 ? L"TextIO: UTF-8 encode/decode..."
-                                                    : L"TextIO: UTF-16LE encode/decode...");
+            ReportProgress(progress, ctx, encProg[eIdx]);
             t0 = tick(ctx);
             st = Text_Save(&doc, encs[eIdx], PW_NL_CRLF, MemStreamWrite, &msBuf);
             ms = tick(ctx) - t0;
@@ -925,16 +931,25 @@ int Bench_RunCore(PwBenchLog *log, int profile, PwBenchTickFn tick,
                             L"KB/s", ok, L"");
 
             if (ok == BENCH_PASS && Doc_Init(&dec) == PW_OK) {
+                const wchar_t *note = L"verified";
+                int hashOk;
+
                 msBuf.pos = 0;
                 t0 = tick(ctx);
                 st = Text_Load(&dec, msBuf.len, MemStreamRead, MemStreamRewind, &msBuf, &info);
                 ms = tick(ctx) - t0;
-                ok = (st == PW_OK && Doc_Length(&dec) == cLen &&
-                      Bench_HashDoc(&dec) == origHash) ? BENCH_PASS : BENCH_FAIL;
+                hashOk = (Bench_HashDoc(&dec) == origHash);
+                if (encs[eIdx] == PW_ENC_ACP) {
+                    /* Non-Latin-1 CE ROMs may map accented chars lossily in CP_ACP. */
+                    ok = (st == PW_OK && Doc_Length(&dec) == cLen) ? BENCH_PASS : BENCH_FAIL;
+                    if (ok == BENCH_PASS && !hashOk) note = L"cp-mapped";
+                } else {
+                    ok = (st == PW_OK && Doc_Length(&dec) == cLen && hashOk) ? BENCH_PASS : BENCH_FAIL;
+                }
                 BenchLog_Record(log, L"TextIO", L"Text_Load (mem)", encNames[eIdx], ms,
                                 (unsigned long)msBuf.len,
                                 Bench_KBPerSec((unsigned long)msBuf.len, ms),
-                                L"KB/s", ok, L"verified");
+                                L"KB/s", ok, note);
                 Doc_Free(&dec);
             }
             Pw_Free(msBuf.data);

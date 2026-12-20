@@ -114,10 +114,10 @@ void suite_bench_core(void)
     fc.ms = 1000UL;
     fc.progressCount = 0;
     CHECK_EQ_INT(Bench_RunCore(&log, BENCH_PROF_QUICK, NextTick, CountProgress, &fc), PW_OK);
-    CHECK(fc.progressCount >= 8);
+    CHECK(fc.progressCount >= 9);
     CHECK_EQ_INT(log.failed, 0);
     CHECK_EQ_INT(log.oom, 0);
-    CHECK(log.passed >= 14);
+    CHECK(log.passed >= 16);
 
     /* CSV quoting check + summary + UTF-8 export. */
     CHECK_EQ_INT(BenchLog_Record(&log, L"Test", L"Quote,Test", L"\"m\"",
@@ -130,6 +130,7 @@ void suite_bench_core(void)
     out.cap = 0;
     CHECK_EQ_INT(BenchLog_WriteUtf8(&log, ByteBufWrite, &out), PW_OK);
     CHECK(out.len > 200);
+    CHECK(ContainsAscii(out.data, out.len, "ANSI CRLF"));
     CHECK(ContainsAscii(out.data, out.len, "--- CSV ---"));
     CHECK(ContainsAscii(out.data, out.len, "\"Quote,Test\""));
     CHECK(ContainsAscii(out.data, out.len, "\"\"\"m\"\"\""));
