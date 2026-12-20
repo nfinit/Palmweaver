@@ -461,13 +461,53 @@ static const wchar_t *CpuDisplayName(WORD arch, DWORD type)
     }
 }
 
+static volatile unsigned long g_aluSink;
+
+/*
+ * Measure raw integer register-ALU throughput (and rough MHz estimate on
+ * in-order CE CPUs). 16 strictly dependent 1-cycle register ops (ADD/XOR)
+ * per iteration prevent VC6 from folding or dual-issuing the chain, keep
+ * branch overhead small (~2 cycles per 16 ALU ops), and stay in I-cache.
+ * Returns ALU ops per millisecond (= Kops/s).
+ */
+static unsigned long MeasureAluOpsPerMs(unsigned long *outMs)
+{
+    unsigned long a, b = 0x9E3779B9UL;
+    unsigned long iters = 0, step = 4096UL;
+    DWORD t0, ms;
+
+    /* Align to a fresh tick edge so 1 ms tick granularity doesn't skew start. */
+    t0 = GetTickCount();
+    while (GetTickCount() == t0) {}
+    t0 = GetTickCount();
+    a = (unsigned long)t0 ^ 0x12345678UL;
+
+    do {
+        unsigned long k = step;
+        while (k--) {
+            a += b; b ^= a; a += b; b ^= a;
+            a += b; b ^= a; a += b; b ^= a;
+            a += b; b ^= a; a += b; b ^= a;
+            a += b; b ^= a; a += b; b ^= a;
+        }
+        iters += step;
+        ms = GetTickCount() - t0;
+    } while (ms < 120UL && iters < 200000000UL);
+
+    g_aluSink = a ^ b;
+    if (outMs) *outMs = ms;
+    if (ms == 0) return 0;
+    if (iters <= 268435455UL) return (iters * 16UL) / ms;
+    return (iters / ms) * 16UL + ((iters % ms) * 16UL) / ms;
+}
+
 static void LogSystemInfo(const wchar_t *suiteName)
 {
     OSVERSIONINFO vi;
     SYSTEM_INFO si;
     LARGE_INTEGER freq;
     wchar_t buf[200], oem[128], plat[64];
-    unsigned long tickStep;
+    unsigned long tickStep, aluKops, aluMs = 0;
 
     BenchLog_Line(&B.log, L"=== Palmweaver Bench ===");
     wsprintfW(buf, L"%s (%s)", PALMWEAVER_VERSION, BuildTargetName());
@@ -522,6 +562,16 @@ static void LogSystemInfo(const wchar_t *suiteName)
               (unsigned)si.wProcessorRevision,
               (unsigned long)si.dwPageSize);
     BenchLog_KeyVal(&B.log, L"CPU", buf);
+
+    aluKops = MeasureAluOpsPerMs(&aluMs);
+    if (aluKops > 0) {
+        /* 16 dependent ALU ops + ~2 loop/branch cycles = ~18 cycles/16 ops (9/8). */
+        unsigned long estMhz = (aluKops / 8000UL) * 9UL +
+                               (((aluKops % 8000UL) * 9UL) + 4000UL) / 8000UL;
+        wsprintfW(buf, L"~%lu MHz est. (%lu.%lu Mops/s ALU, %lu ms)",
+                  estMhz, aluKops / 1000UL, (aluKops % 1000UL) / 100UL, aluMs);
+        BenchLog_KeyVal(&B.log, L"CPU speed", buf);
+    }
 
     wsprintfW(buf, L"%dx%d, %d bpp (%s, %d colors)",
               B.screenW, B.screenH, B.bpp,
