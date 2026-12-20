@@ -77,10 +77,11 @@ Use `Run > Copy Summary` (`Ctrl+C` with no text selected) to copy a
 
 ## Log files
 
-By default (`Options > Auto-save Log to \`), each run writes a complete
-UTF-8 CRLF report with a machine-readable `--- CSV ---` section to:
+You can save a complete UTF-8 CRLF report with a machine-readable
+`--- CSV ---` section at any time via `Run > Save Log...` (`Ctrl+S`), or
+enable `Options > Auto-save Log to \` (off by default) to write each run
+automatically to:
 
     \pwbench_YYYYMMDD_HHMMSS.txt
 
 (falling back to `\Temp\` or the storage card root if `\` is not writable).
-You can also save manually at any time via `Run > Save Log...` (`Ctrl+S`).

@@ -2871,7 +2871,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     (void)lpCmdLine;
     B.inst = hInstance;
     B.profile = BENCH_PROF_STANDARD;
-    B.autoSave = 1;
+    B.autoSave = 0;
     B.testSysColors = 1;
 
     if (BenchLog_Init(&B.log) != PW_OK) return 1;
