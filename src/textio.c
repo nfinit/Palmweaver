@@ -712,14 +712,52 @@ int Text_Save(const PwDoc *doc, int encoding, int newline,
             }
             e->n = outN;
         } else {
+            /* PW_ENC_ACP: 0x00..0x7F is identical in every Windows ANSI
+             * codepage, so emit ASCII runs and newlines directly to out[]
+             * without staging through WideCharToMultiByte (~3x faster on
+             * 620LX). Non-ASCII characters still batch in e->stage[]. */
+            unsigned char *out = e->out;
+            int outN = e->n;
             for (i = 0; i < n && e->status == PW_OK; i++) {
-                if (e->chunk[i] == L'\n') {
-                    if (newline != PW_NL_LF) Unit(e, L'\r');
-                    if (newline != PW_NL_CR) Unit(e, L'\n');
-                } else {
-                    Unit(e, e->chunk[i]);
+                wchar_t c = e->chunk[i];
+                if (c == L'\n') {
+                    e->afterHigh = 0;
+                    if (e->stageLen > 0) {
+                        e->n = outN;
+                        AcpFlush(e);
+                        outN = e->n;
+                        if (e->status != PW_OK) break;
+                    }
+                    if (newline != PW_NL_LF) out[outN++] = '\r';
+                    if (newline != PW_NL_CR) out[outN++] = '\n';
+                    if (outN >= TIO_OUTBUF) {
+                        e->n = outN;
+                        Flush(e);
+                        outN = e->n;
+                    }
+                    continue;
                 }
+                if ((unsigned int)c < 0x80) {
+                    e->afterHigh = 0;
+                    if (e->stageLen > 0) {
+                        e->n = outN;
+                        AcpFlush(e);
+                        outN = e->n;
+                        if (e->status != PW_OK) break;
+                    }
+                    out[outN++] = (unsigned char)c;
+                    if (outN >= TIO_OUTBUF) {
+                        e->n = outN;
+                        Flush(e);
+                        outN = e->n;
+                    }
+                    continue;
+                }
+                e->n = outN;
+                Unit(e, c);
+                outN = e->n;
             }
+            e->n = outN;
         }
     }
     if (e->pendingHigh) {

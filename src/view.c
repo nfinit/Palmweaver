@@ -130,6 +130,7 @@ static struct {
     int digitW;       /* width of one digit in the font */
     int uniformDigits;/* 1 if '0'..'9' all measure digitW: skip GetTextExtent */
     int fixedW;       /* char width if verified fixed-pitch ASCII, else 0 */
+    int maxCharW;     /* tmMaxCharWidth, px (upper bound for proportional fonts) */
     int gLabels[VIEW_GUTTER_ROWS];   /* numbers on screen (0 = blank) */
     int gCount;       /* rows in gLabels; -1 = repaint everything */
     int gTop;         /* y of the first row (the control's formatting rect) */
@@ -1399,6 +1400,7 @@ static HWND MakeEdit(void)
     V.lineHeight = 0;
     V.uniformDigits = 0;
     V.fixedW = 0;
+    V.maxCharW = 0;
     dc = GetDC(h);
     if (dc) {
         SIZE s1, s2, s3;
@@ -1409,6 +1411,7 @@ static HWND MakeEdit(void)
         if (GetTextMetricsW(dc, &tm)) {
             V.lineHeight = tm.tmHeight;
             V.aveW = tm.tmAveCharWidth;
+            V.maxCharW = tm.tmMaxCharWidth;
         }
         if (GetTextExtentPoint32W(dc, L"0", 1, &digit) && digit.cx > 0) {
             V.digitW = digit.cx;
@@ -1619,27 +1622,45 @@ static int FirstRow(int *topY)
 }
 
 /* 1 if control row [idx, idx+len) reaches or crosses V.guideX.
- * Fast path for verified fixed-pitch fonts with word wrap on: pure ASCII
- * rows clear of the boundary skip EM_POSFROMCHAR (~3 ms saved per row). */
+ * Fast paths with word wrap on skip EM_POSFROMCHAR (~3 ms/row on SH3):
+ *  - Verified fixed-pitch fonts: pure ASCII rows clear of the boundary.
+ *  - Proportional fonts: short non-control rows guaranteed left of guideX
+ *    even if every glyph were tmMaxCharWidth wide. */
 static int RowReachesGuide(int idx, int len)
 {
     LRESULT pos;
 
     if (len <= 0) return 0;
-    if (V.wrap && V.fixedW > 0) {
-        int docPos = CtlToDoc(idx);
-        if (docPos + len <= V.sl.end) {
-            int k, ascii = 1;
-            for (k = 0; k < len; k++) {
-                wchar_t c = PW_DOC_AT(V.doc, docPos + k);
-                if (c < 0x20 || c > 0x7E) {
-                    ascii = 0;
-                    break;
+    if (V.wrap) {
+        if (V.fixedW > 0) {
+            int shortOk = (EDIT_MARGIN + (len + 1) * V.fixedW <= V.guideX);
+            int longOk = (EDIT_MARGIN + (len - 1) * V.fixedW > V.guideX);
+            if (shortOk || longOk) {
+                int docPos = CtlToDoc(idx);
+                if (docPos + len <= V.sl.end) {
+                    int k, ascii = 1;
+                    for (k = 0; k < len; k++) {
+                        wchar_t c = PW_DOC_AT(V.doc, docPos + k);
+                        if (c < 0x20 || c > 0x7E) {
+                            ascii = 0;
+                            break;
+                        }
+                    }
+                    if (ascii) return longOk ? 1 : 0;
                 }
             }
-            if (ascii) {
-                if (EDIT_MARGIN + (len + 1) * V.fixedW <= V.guideX) return 0;
-                if (EDIT_MARGIN + (len - 1) * V.fixedW > V.guideX) return 1;
+        } else if (V.maxCharW > 0 &&
+                   EDIT_MARGIN + (len + 1) * V.maxCharW <= V.guideX) {
+            int docPos = CtlToDoc(idx);
+            if (docPos + len <= V.sl.end) {
+                int k, plain = 1;
+                for (k = 0; k < len; k++) {
+                    if (PW_DOC_AT(V.doc, docPos + k) < 0x20) {
+                        plain = 0;   /* tabs can expand wider than maxCharW */
+                        break;
+                    }
+                }
+                if (plain) return 0;
             }
         }
     }
