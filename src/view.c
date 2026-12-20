@@ -140,25 +140,24 @@ static struct {
     int guideCol;     /* column indicator after this column; 0 = off */
     int wrapCol;      /* auto-wrap while typing past this column; 0 = off */
     COLORREF guideColor;
-    HBRUSH guideBrush;   /* the background with the stripe in it, or NULL */
-    HBITMAP guideBmp;    /* its pattern (kept while the brush lives) */
-    HBRUSH guideSolid;   /* the stripe's colour, for the rows (PaintGuide) */
+    HBRUSH guideSolid;   /* the stripe's colour (or 8x8 DotBrush when dotted) */
     HBITMAP guideDotBmp; /* its pattern when dotted (kept while the brush lives) */
     int dotted;       /* grayscale (View_SetColors' plain): the indicator is dotted.
                        * A solid line ghosts the panel's whole height on a
                        * passive-matrix screen (360LX, 2026-12-12); dots give the
                        * column half the signal. Every brush aligns to the
                        * control's client origin, so the dots line up across
-                       * the three ways the stripe is drawn. */
+                       * WM_ERASEBKGND and StripeRows. */
     int guidePending; /* VIEW_GUIDE_MSG is posted: rows to paint gather below */
     int guideWaits;   /* passes put off for queued keys (GuideDue) */
     int guideAll;     /* ...all visible rows */
     int guideFrom;    /* ...else these control rows, inclusive */
     int guideTo;
     int guideFirst;   /* first visible row when the first request came */
-    int guideTyping;  /* AfterObserved runs: ViewProc requests the rows itself */
+    int guideTyping;  /* AfterObserved/LoadSlice/Scroll: skip redundant RequestGuide */
+    int guidePainted; /* bumped by StripeBand so callers know WM_PAINT drew the stripe */
     int guideRows;    /* control rows before the observed message */
-    int guideX;       /* the stripe's client x in guideBrush; -1 none shown */
+    int guideX;       /* the stripe's client x; -1 none shown */
 
     HWND sb;          /* the whole-document vertical scrollbar */
     int sbOn;         /* scrollbars shown (View_SetScrollbars): this one, and
@@ -200,7 +199,6 @@ static void MeasureGuide(void);
 static int MayPaintRows(UINT msg, WPARAM wp);
 static void GuideAfterEdit(void);
 static void AutoWrap(WPARAM ch);
-static HBRUSH BackBrush(void);
 static void DropGuide(void);
 
 /* ---- small helpers -------------------------------------------------- */
@@ -378,12 +376,14 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
     t = GetTickCount();
     Ctl(WM_SETREDRAW, TRUE, 0);
     InvalidateRect(V.hwnd, NULL, TRUE);
-    UpdateWindow(V.hwnd);   /* paint now, so the timing includes it */
+    UpdateWindow(V.hwnd);   /* paint now, so the timing includes it (StripeBand runs here) */
     V.loadPaintMs = GetTickCount() - t;
     V.loads++;
     V.loadMs = GetTickCount() - t0;
     V.loadChars = Slice_CtlLength(V.doc, &V.sl);
+    V.guideTyping++;   /* UpdateWindow already painted the stripe via StripeBand */
     SyncSides();
+    V.guideTyping--;
 }
 
 /*
@@ -814,7 +814,13 @@ static int ScrollToLine(int line, int allowReslice)
         rowsLeft = (int)Ctl(EM_GETLINECOUNT, 0, 0) - vis;
         if (!allowReslice || rowsLeft > VisibleRows() || V.sl.end == Doc_Length(V.doc)) {
             first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
-            if (vis != first) Ctl(EM_LINESCROLL, 0, (LPARAM)(vis - first));
+            if (vis != first) {
+                int p0 = V.guidePainted;
+                Ctl(EM_LINESCROLL, 0, (LPARAM)(vis - first));
+                if (V.guideX >= 0 && V.guidePainted == p0 && !GetUpdateRect(V.hwnd, NULL, FALSE)) {
+                    StripeRows(vis, GUIDE_ROW_MAX);
+                }
+            }
             return 1;
         }
     }
@@ -1361,10 +1367,9 @@ int View_Create(HWND parent, HINSTANCE inst, int ctlId, PwDoc *doc,
     V.colNum = GetSysColor(COLOR_GRAYTEXT);
     V.bgBrush = V.numBrush = NULL;
     V.numBmp = NULL;
-    V.guideBrush = NULL;   /* guideCol stays: View_SetColumnGuide may come first */
-    V.guideBmp = NULL;
     V.guideSolid = NULL;
     V.guideDotBmp = NULL;
+    V.guidePainted = 0;
     V.guideX = -1;
 
     /* The gutter. Without it the app still works, with no line numbers. */
@@ -1472,19 +1477,10 @@ static COLORREF Blend(COLORREF a, COLORREF b)
  * repainted when it moves.
  */
 
-static HBRUSH BackBrush(void)
-{
-    return V.guideBrush ? V.guideBrush : V.bgBrush;
-}
-
 static void DropGuide(void)
 {
-    if (V.guideBrush) DeleteObject(V.guideBrush);
-    if (V.guideBmp) DeleteObject(V.guideBmp);
     if (V.guideSolid) DeleteObject(V.guideSolid);
     if (V.guideDotBmp) DeleteObject(V.guideDotBmp);   /* after its brush */
-    V.guideBrush = NULL;
-    V.guideBmp = NULL;
     V.guideSolid = NULL;
     V.guideDotBmp = NULL;
     V.guideX = -1;
@@ -1514,12 +1510,18 @@ static int FirstRow(int *topY)
  * text ends left of it. Reaching the last row, below it too: rows deleted
  * there are cleared with the text background colour, not the brush
  * (620LX, 0.4.0.47: select all + Backspace left them white).
+ *
+ * Contiguous bare rows (and the empty space below the last row) are merged
+ * into a single FillRect per vertical run: on CE 2.0/SH3 each FillRect
+ * crosses GWES (~10 ms fixed cost), so 12 per-row rects took 118 ms solid /
+ * 300 ms dotted vs. ~15 ms for one merged rect (pwbench, 620LX).
  */
 static void StripeRows(int from, int to)
 {
     RECT rc, r;
-    HDC dc;
-    int first, last, row, idx, len, topY, endX;
+    HDC dc = NULL;
+    int first, last, origTo, row, idx, len, topY;
+    int runTop = -1, runBot = -1, yTop, yBot, belowTop;
     LRESULT pos;
 
     if (V.guideX < 0 || !V.guideSolid || !V.hwnd || V.lineHeight <= 0) return;
@@ -1528,38 +1530,84 @@ static void StripeRows(int from, int to)
     last = first + (rc.bottom + V.lineHeight - 1) / V.lineHeight - 1;
     row = (int)Ctl(EM_GETLINECOUNT, 0, 0) - 1;
     if (last > row) last = row;
+    origTo = to;
     if (from < first) from = first;
     if (to > last) to = last;
-    if (from > to) return;
 
-    dc = GetDC(V.hwnd);
-    if (!dc) return;
-    HideCaret(V.hwnd);   /* the caret is XORed: draw under it, not across it */
     r.left = V.guideX < 0 ? 0 : V.guideX;
     r.right = V.guideX + GUIDE_W;
+
     for (row = from; row <= to; row++) {
         idx = (int)Ctl(EM_LINEINDEX, (WPARAM)row, 0);
         if (idx < 0) break;
         len = (int)Ctl(EM_LINELENGTH, (WPARAM)idx, 0);
         if (len > 0) {
             pos = Ctl(EM_POSFROMCHAR, (WPARAM)(idx + len - 1), 0);
-            if (pos == -1) continue;
-            endX = (short)LOWORD(pos) + V.aveW;
-            if (endX > V.guideX) continue;   /* text reaches the column */
+            if (pos == -1 || (short)LOWORD(pos) + V.aveW > V.guideX) {
+                /* Text reaches the column: flush any open bare run above. */
+                if (runTop >= 0) {
+                    if (!dc) {
+                        dc = GetDC(V.hwnd);
+                        if (!dc) return;
+                        HideCaret(V.hwnd);
+                    }
+                    r.top = runTop;
+                    r.bottom = runBot;
+                    FillRect(dc, &r, V.guideSolid);
+                    runTop = -1;
+                }
+                continue;
+            }
         }
-        r.top = topY + (row - first) * V.lineHeight;
-        r.bottom = r.top + V.lineHeight;
-        if (r.top >= rc.bottom) break;
-        if (r.bottom > rc.bottom) r.bottom = rc.bottom;
+        yTop = topY + (row - first) * V.lineHeight;
+        yBot = yTop + V.lineHeight;
+        if (yTop >= rc.bottom) break;
+        if (yBot > rc.bottom) yBot = rc.bottom;
+        if (runTop < 0) {
+            runTop = yTop;
+            runBot = yBot;
+        } else {
+            runBot = yBot;
+        }
+    }
+
+    /* Empty space below the last row: merge with a trailing bare run. */
+    if (origTo >= last) {
+        belowTop = topY + (last - first + 1) * V.lineHeight;
+        if (belowTop < rc.bottom) {
+            if (runTop >= 0 && runBot == belowTop) {
+                runBot = rc.bottom;
+            } else {
+                if (runTop >= 0) {
+                    if (!dc) {
+                        dc = GetDC(V.hwnd);
+                        if (!dc) return;
+                        HideCaret(V.hwnd);
+                    }
+                    r.top = runTop;
+                    r.bottom = runBot;
+                    FillRect(dc, &r, V.guideSolid);
+                }
+                runTop = belowTop;
+                runBot = rc.bottom;
+            }
+        }
+    }
+
+    if (runTop >= 0) {
+        if (!dc) {
+            dc = GetDC(V.hwnd);
+            if (!dc) return;
+            HideCaret(V.hwnd);
+        }
+        r.top = runTop;
+        r.bottom = runBot;
         FillRect(dc, &r, V.guideSolid);
     }
-    if (to == last) {
-        r.top = topY + (last - first + 1) * V.lineHeight;
-        r.bottom = rc.bottom;
-        if (r.top < rc.bottom) FillRect(dc, &r, V.guideSolid);
+    if (dc) {
+        ShowCaret(V.hwnd);
+        ReleaseDC(V.hwnd, dc);
     }
-    ShowCaret(V.hwnd);
-    ReleaseDC(V.hwnd, dc);
 }
 
 /*
@@ -1577,6 +1625,7 @@ static void StripeBand(int top, int bottom)
     if (top < topY) top = topY;
     StripeRows(first + (top - topY) / V.lineHeight,
                first + (bottom - 1 - topY) / V.lineHeight);
+    V.guidePainted++;
 }
 
 /* The posted pass (RequestGuide): the rows asked for since. */
@@ -1670,7 +1719,7 @@ static void RequestGuide(int from, int to)
  */
 static void GuideAfterEdit(void)
 {
-    int s, e, a, b, c, lo, top;
+    int s, e, a, b, c, lo, top, rowsNow;
 
     GetCtlSel(&s, &e);
     a = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)V.preCtlStart, 0);
@@ -1680,15 +1729,15 @@ static void GuideAfterEdit(void)
     if (c < lo) lo = c;
     top = a > b ? a : b;
     if (c > top) top = c;
-    /* The edited rows now, not just later: the EDIT drew them over the
-     * stripe, and the posted pass waits while keys are queued
-     * (GuideDue): a flicker per key, gone while one was held (owner,
-     * 620LX, 0.4.0.54). The row above too: the EDIT redraws it as well
-     * (holding Backspace on row 2 left row 1 bare, 0.4.0.55). */
-    StripeRows(lo > 0 ? lo - 1 : 0, top);
-    if (V.wrap || (int)Ctl(EM_GETLINECOUNT, 0, 0) != V.guideRows) top = GUIDE_ROW_MAX;
-    else top++;
-    RequestGuide(lo > 0 ? lo - 1 : 0, top);
+    rowsNow = (int)Ctl(EM_GETLINECOUNT, 0, 0);
+    /* Paint the affected rows synchronously in one coalesced pass: no
+     * redundant posted RequestGuide on top (if the EDIT invalidated a wider
+     * region instead of drawing directly, WM_PAINT -> StripeBand covers it). */
+    if (rowsNow != V.guideRows) {
+        StripeRows(lo > 0 ? lo - 1 : 0, GUIDE_ROW_MAX);
+    } else {
+        StripeRows(lo > 0 ? lo - 1 : 0, V.wrap ? top + 1 : top);
+    }
 }
 
 /*
@@ -1725,17 +1774,21 @@ static void AutoWrap(WPARAM ch)
     NotifyCaret();
 }
 
-/* Messages after which the control may have repainted rows. */
+/* Messages after which the control may have repainted rows directly (not
+ * via WM_PAINT, which StripeBand already handles synchronously). */
 static int MayPaintRows(UINT msg, WPARAM wp)
 {
     switch (msg) {
-    case WM_PAINT: case WM_CHAR: case WM_KEYDOWN:   /* not KEYUP: it paints nothing */
+    case WM_CHAR:
     case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
     case WM_VSCROLL: case WM_HSCROLL: case WM_TIMER:
     case WM_SETFOCUS: case WM_KILLFOCUS:
     case WM_CUT: case WM_PASTE: case WM_CLEAR: case WM_UNDO:
     case EM_REPLACESEL: case EM_SETSEL: case WM_SETTEXT: case EM_LINESCROLL:
         return 1;
+    case WM_KEYDOWN:
+        /* Only delete or navigation/selection keys; plain letters paint on WM_CHAR. */
+        return wp == VK_DELETE || (wp >= VK_PRIOR && wp <= VK_DOWN);
     case WM_MOUSEMOVE:   /* selecting by dragging */
         return (wp & MK_LBUTTON) != 0;
     }
@@ -1843,57 +1896,31 @@ static HBRUSH DotBrush(HDC dc, COLORREF fg, COLORREF bg, HBITMAP *keep)
     return out;
 }
 
-/* The background with the stripe at x. On failure, none (the plain
- * background); V.guideX is set either way, so it isn't retried until
- * something changes. Dotted, the rows' brush is a pattern too (8 x
- * GUIDE_PAT_H: the dots don't depend on x); if that fails, the line is
- * solid there. */
+/* The stripe's brush (solid on colour, 8x8 DotBrush when dotted). The
+ * screen-wide background pattern brush was dropped after 620LX pwbench
+ * showed pattern FillRects are ~28x slower than solid ones (622 vs 22 ms);
+ * WM_CTLCOLOREDIT now returns solid V.bgBrush and WM_ERASEBKGND/StripeRows
+ * paint the 2 px stripe directly. */
 static void MakeGuide(int x)
 {
-    HDC dc, mem = NULL;
-    HBITMAP bmp = NULL, dots = NULL;
-    HGDIOBJ old;
-    HBRUSH back = NULL, stripe = NULL, rows = NULL;
-    RECT r;
-    int w = GetSystemMetrics(SM_CXSCREEN) + GUIDE_W;
+    HDC dc;
+    HBITMAP dots = NULL;
+    HBRUSH rows = NULL;
 
     V.guideX = x;
-    dc = GetDC(V.hwnd);
-    if (!dc) return;
-    mem = CreateCompatibleDC(dc);
-    bmp = CreateCompatibleBitmap(dc, w, GUIDE_PAT_H);
-    back = CreateSolidBrush(V.colBack);
-    stripe = CreateSolidBrush(V.guideColor);
-    if (mem && bmp && back && stripe) {
-        old = SelectObject(mem, bmp);
-        r.left = 0;
-        r.top = 0;
-        r.right = w;
-        r.bottom = GUIDE_PAT_H;
-        FillRect(mem, &r, back);
-        StripePattern(mem, x < 0 ? 0 : x, x + GUIDE_W, stripe, V.dotted);
-        SelectObject(mem, old);
-        V.guideBrush = CreatePatternBrush(bmp);
-        if (V.guideBrush) {
-            V.guideBmp = bmp;   /* CE may not copy it: keep it with the brush */
-            bmp = NULL;
-        }
-        if (V.dotted) rows = DotBrush(dc, V.guideColor, V.colBack, &dots);
-        if (rows) {
-            V.guideSolid = rows;   /* the rows' stripe (PaintGuide), dotted */
-            V.guideDotBmp = dots;
-            dots = NULL;
-        } else {
-            V.guideSolid = stripe;   /* the rows' stripe (PaintGuide) */
-            stripe = NULL;
+    if (V.dotted) {
+        dc = GetDC(V.hwnd);
+        if (dc) {
+            rows = DotBrush(dc, V.guideColor, V.colBack, &dots);
+            ReleaseDC(V.hwnd, dc);
         }
     }
-    if (bmp) DeleteObject(bmp);
-    if (dots) DeleteObject(dots);
-    if (back) DeleteObject(back);
-    if (stripe) DeleteObject(stripe);
-    if (mem) DeleteDC(mem);
-    ReleaseDC(V.hwnd, dc);
+    if (rows) {
+        V.guideSolid = rows;
+        V.guideDotBmp = dots;
+    } else {
+        V.guideSolid = CreateSolidBrush(V.guideColor);
+    }
 }
 
 /* Rebuild if the stripe moved (or force: colours, column, new control). */
@@ -1902,7 +1929,7 @@ static void SyncGuide(int force)
     int x = GuideX();
 
     if (!force && x == V.guideX) return;
-    if (!force && x < 0 && !V.guideBrush) {   /* nothing shown, nothing to show */
+    if (!force && x < 0 && !V.guideSolid) {   /* nothing shown, nothing to show */
         V.guideX = -1;
         return;
     }
@@ -1980,7 +2007,7 @@ int View_OnCtlColor(UINT msg, WPARAM wp, LPARAM lp, LRESULT *result)
     }
     SetTextColor((HDC)wp, V.colText);
     SetBkColor((HDC)wp, V.colBack);
-    *result = (LRESULT)BackBrush();
+    *result = (LRESULT)V.bgBrush;
     return 1;
 }
 
@@ -2025,14 +2052,25 @@ int View_OnScroll(WPARAM wp, LPARAM lp)
     case SB_LINEUP:
     case SB_LINEDOWN:
     case SB_PAGEUP:
-    case SB_PAGEDOWN:
+    case SB_PAGEDOWN: {
+        int p0 = V.guidePainted;
         CheckScroll();   /* at a slice edge: load more first */
         if (code == SB_LINEUP) Ctl(EM_LINESCROLL, 0, (LPARAM)-1);
         else if (code == SB_LINEDOWN) Ctl(EM_LINESCROLL, 0, 1);
         else if (code == SB_PAGEUP) Ctl(EM_LINESCROLL, 0, (LPARAM)-(rows > 1 ? rows - 1 : 1));
         else Ctl(EM_LINESCROLL, 0, (LPARAM)(rows > 1 ? rows - 1 : 1));
         CheckScroll();
+        /* If EM_LINESCROLL painted directly without WM_PAINT (and didn't
+         * leave an update rect for StripeBand), stripe only the newly
+         * exposed row(s) synchronously. */
+        if (V.guideX >= 0 && V.guidePainted == p0 && !GetUpdateRect(V.hwnd, NULL, FALSE)) {
+            int first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+            if (code == SB_LINEUP) StripeRows(first, first);
+            else if (code == SB_LINEDOWN) StripeRows(first + rows - 1, GUIDE_ROW_MAX);
+            else StripeRows(first, GUIDE_ROW_MAX);
+        }
         break;
+    }
     case SB_TOP:
         ScrollToLine(0, 1);
         break;
@@ -2084,8 +2122,10 @@ int View_OnScroll(WPARAM wp, LPARAM lp)
         return 1;
     }
     V.sbPos = -1;   /* re-send: the stylus may have left the thumb elsewhere */
+    V.guideTyping++;   /* scroll/LoadSlice already handled the stripe */
     SyncSides();
     NotifyCaret();
+    V.guideTyping--;
     return 1;
 }
 
@@ -2105,7 +2145,9 @@ void View_Reload(int caret)
     V.twKey = 0;   /* another document: a Home or End before it doesn't count */
     Ctl(EM_SETREADONLY, FALSE, 0);
     LoadAround(caret, caret, caret, -1, 0, LEAD_CENTRE);
+    V.guideTyping++;   /* LoadAround -> LoadSlice already painted the stripe */
     NotifyCaret();
+    V.guideTyping--;
 }
 
 /*

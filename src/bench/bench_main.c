@@ -476,7 +476,7 @@ static void BenchStorageAt(const wchar_t *modeTag, const wchar_t *filePath,
         PwDoc loaded;
         PwTextInfo info;
         wchar_t mode[28], note[96], tempOut[MAX_PATH];
-        DWORD t0, ms, readMs, decMs;
+        DWORD t0, ms, readMs, decMs, gle = 0;
         HANDLE hf;
         DWORD fsize = 0;
         int st, ok;
@@ -489,6 +489,7 @@ static void BenchStorageAt(const wchar_t *modeTag, const wchar_t *filePath,
         DeleteFileW(filePath);
         t0 = GetTickCount();
         st = File_SaveSafe(filePath, srcDoc, encs[i], PW_NL_CRLF, tempOut, MAX_PATH);
+        if (st != FILE_OK) gle = GetLastError();
         ms = GetTickCount() - t0;
 
         hf = CreateFileW(filePath, GENERIC_READ, FILE_SHARE_READ, NULL,
@@ -499,22 +500,33 @@ static void BenchStorageAt(const wchar_t *modeTag, const wchar_t *filePath,
             CloseHandle(hf);
         }
         ok = (st == FILE_OK && fsize > 0) ? BENCH_PASS : BENCH_FAIL;
-        wsprintfW(note, L"%lu bytes (safe .pw~)", (unsigned long)fsize);
+        if (ok == BENCH_PASS) {
+            wsprintfW(note, L"%lu bytes (safe .pw~)", (unsigned long)fsize);
+        } else {
+            wsprintfW(note, L"err=%d gle=%lu path=%s", st, (unsigned long)gle, filePath);
+        }
         BenchLog_Record(&B.log, L"Storage", L"File_SaveSafe", mode, ms,
                         (unsigned long)fsize,
                         Bench_KBPerSec((unsigned long)fsize, ms),
                         L"KB/s", ok, note);
 
         if (ok == BENCH_PASS && Doc_Init(&loaded) == PW_OK) {
+            gle = 0;
             t0 = GetTickCount();
             st = File_Load(filePath, &loaded, &info);
+            if (st != FILE_OK) gle = GetLastError();
             ms = GetTickCount() - t0;
             readMs = File_LastReadMs();
             decMs = (ms >= readMs) ? (ms - readMs) : 0;
             ok = (st == FILE_OK && Doc_Length(&loaded) == origLen &&
                   Bench_HashDoc(&loaded) == origHash) ? BENCH_PASS : BENCH_FAIL;
-            wsprintfW(note, L"read %lu ms, decode %lu ms",
-                      (unsigned long)readMs, (unsigned long)decMs);
+            if (ok == BENCH_PASS) {
+                wsprintfW(note, L"read %lu ms, decode %lu ms",
+                          (unsigned long)readMs, (unsigned long)decMs);
+            } else {
+                wsprintfW(note, L"err=%d gle=%lu read %lu ms",
+                          st, (unsigned long)gle, (unsigned long)readMs);
+            }
             BenchLog_Record(&B.log, L"Storage", L"File_Load", mode, ms,
                             (unsigned long)fsize,
                             Bench_KBPerSec((unsigned long)fsize, ms),

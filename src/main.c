@@ -244,7 +244,7 @@ static void MenuBarDone(void);
 static LRESULT MenuChar(WPARAM wp, LPARAM lp);
 static int  ApplyFont(void);
 static void SayFont(int r);
-static void SelUpdate(HWND focus);
+static void SelUpdate(HWND focus, int keepOn);
 static void SetSelColors(int on);
 static void SelMenuDone(void);
 static int  ApplyEdit(int start, int end, const wchar_t *text, int len,
@@ -419,6 +419,9 @@ static void OnCaretMoved(void)
         View_GetSel(&s, &e);
         if (s != A.msgSelStart || e != A.msgSelEnd) ClearMsg();
     }
+    /* Turn themed selection on once something is selected (keepOn=1 avoids
+     * a 2 s SetSysColors repaint when collapsing a selection while editing). */
+    SelUpdate(GetFocus(), 1);
     UpdateStatus();
 }
 
@@ -1524,7 +1527,7 @@ static void ApplyColors(void)
     A.colorsSet = 1;
     View_SetColors(A.colText, A.colBack, !A.colorScreen);
     ApplyGuide();
-    SelUpdate(GetFocus());
+    SelUpdate(GetFocus(), 0);
     InvalidateLine();
 }
 
@@ -2321,13 +2324,18 @@ static void SetSelColors(int on)
 }
 
 /* Ours or the system's, for the window that has (or is getting) the
- * focus. */
-static void SelUpdate(HWND focus)
+ * focus. SetSysColors costs ~1.4-2.0 s per call on the 620LX (pwbench),
+ * so only engage it once text is actually selected; keepOn avoids a
+ * restore stall when a selection collapses while still editing. */
+static void SelUpdate(HWND focus, int keepOn)
 {
-    int want = 0;
+    int want = 0, s = 0, e = 0;
 
     if (!A.selMenu && focus && SelThemed()) {
-        want = (focus == View_Hwnd() || Find_IsReplace(focus));
+        if (focus == View_Hwnd() || Find_IsReplace(focus)) {
+            View_GetSel(&s, &e);
+            want = (s != e) || (keepOn && A.selOn);
+        }
     }
     SetSelColors(want);
 }
@@ -2335,7 +2343,7 @@ static void SelUpdate(HWND focus)
 /* View hook: the text got or lost the focus. */
 static void OnViewFocus(int gained, HWND other)
 {
-    SelUpdate(gained ? View_Hwnd() : other);
+    SelUpdate(gained ? View_Hwnd() : other, 0);
 }
 
 /* Find hook: the Replace dialog was activated, or something else was.
@@ -2343,7 +2351,7 @@ static void OnViewFocus(int gained, HWND other)
  * another app, the system's colours go back now. */
 static void OnReplaceActivate(int active, HWND w)
 {
-    if (active) SelUpdate(w);
+    if (active) SelUpdate(w, 0);
     else if (!IsOurs(w)) SetSelColors(0);
 }
 
@@ -2359,7 +2367,7 @@ static void SelMenuDone(void)
 {
     if (!A.selMenu) return;
     A.selMenu = 0;
-    SelUpdate(GetFocus());
+    SelUpdate(GetFocus(), 0);
 }
 
 /* Exit: the system's colours, and the mark cleared. */
@@ -2805,7 +2813,7 @@ static void Command(int id)
         break;
     case IDM_VIEW_THEMEDSEL:
         A.themedSel = !A.themedSel;
-        SelUpdate(GetFocus());
+        SelUpdate(GetFocus(), 0);
         SaveSetting(&A.themedSel);
         break;
     case IDM_VIEW_STATUSBAR:
