@@ -17,20 +17,29 @@ Links directly against Palmweaver's own core, storage, and view sources
 
 ## What it measures
 
-- **System fingerprint:** OS version/build, CPU architecture/type, display
-  resolution & bpp (color vs. grayscale), free/total RAM before and after,
-  actual `GetTickCount()` timer step granularity, `QueryPerformanceFrequency`
-  availability, and storage cards detected via `FILE_ATTRIBUTE_TEMPORARY`.
+- **System fingerprint:** OEM device & platform (`SPI_GETOEMINFO` /
+  `SPI_GETPLATFORMTYPE` where supported), OS version/build, decoded CPU
+  name & architecture/revision, raw integer `CPU ALU` calibration rate
+  (Mops/s), display resolution & bpp (color vs. grayscale), free/total RAM
+  before and after, actual `GetTickCount()` step granularity,
+  `QueryPerformanceFrequency`, and detected storage cards with free space
+  (auto-selecting the card with the most free space).
 - **Core engine (`src/bench/benchcore.c`):** deterministic synthetic corpus
   (Quick 64 KB / Standard 256 KB / Large 512 KB), `Pw_CopyW`/`Pw_MoveW`/
   `Pw_CountChar`, `Doc_Adopt` + line index, `Doc_LineFromPos`, typing burst
-  + undo verification, scattered gap/step edits, in-memory UTF-8 & UTF-16LE
-  `Text_Save`/`Text_Load`, exact & case-folded `Search_Find`,
-  `Search_ReplaceAll` + single-step undo, `Edit_Reflow`, `Slice_Render` +
-  `Slice_Diff`, and `Layout_WrapLine` (0.5 custom-view wrap engine).
-- **Storage I/O:** `File_SaveSafe` and `File_Load` (breaking out raw
-  `ReadFile` time vs. CPU decode time) on Object Store (`\Temp`) and the
-  first detected storage card.
+  + undo verification, scattered gap/step edits, in-memory UTF-8, UTF-16LE,
+  and ANSI (`CP_ACP`) `Text_Save`/`Text_Load`, exact & case-folded
+  `Search_Find`, `Search_ReplaceAll` + single-step undo, `Edit_Reflow`,
+  `Slice_Render` + `Slice_Diff`, and `Layout_WrapLine` (0.5 custom-view
+  wrap engine).
+- **Storage I/O (flash-friendly):**
+  - Object Store (`\Temp`): UTF-8 & UTF-16LE `File_SaveSafe` / `File_Load`
+    (breaking out raw `ReadFile` vs. CPU decode time) plus a `15×2 KB`
+    QuickNote small-file create/save/load/delete burst.
+  - Storage Card: UTF-8 only (~269 KB in Standard, inside a temporary
+    `\<card>\pwbench.tmp\` subfolder rather than the root directory) plus a
+    gentle `8×2 KB` QuickNote burst. Uncheck `Options > Include Storage Card`
+    for a pure-RAM, zero-flash-wear run.
 - **Raw CE GDI microbenchmarks (on a live visible stage):**
   - `FillRect` full pane: solid brush vs. 8x8 `DotBrush` pattern vs.
     screen-wide `guideBrush` pattern (`SM_CXSCREEN + 2` x `8`).
@@ -44,12 +53,27 @@ Links directly against Palmweaver's own core, storage, and view sources
     `WM_SETTEXT`, `WM_GETTEXT`, `WM_CHAR`, Enter re-wrap, and per-row
     `EM_LINEINDEX`/`EM_LINELENGTH`/`EM_POSFROMCHAR` queries.
   - Real `view.c` visual-mode matrix (`Plain`, `Plain+Gutter`,
-    `Plain+Gut+Guide`, `Inverse+Gut+Guide`, `NoWrap+Gut+Guide`):
-    full repaint, typing, Enter, vertical scroll burst, and slice reloads,
-    separating synchronous `UpdateWindow` time from asynchronous posted
-    `VIEW_GUIDE_MSG` / `PaintGuide` settle time.
+    `Plain+Gut+Guide`, `Inverse+Gut+Guide`, `NoWrap+Gut+Guide`, and
+    proportional `Tahoma+Gut+Guide`): full repaint, typing, Enter,
+    multi-row wrapped paragraph typing + Backspace (`20` ops), vertical
+    scroll burst, and slice reloads, separating synchronous `UpdateWindow`
+    time from asynchronous posted `VIEW_GUIDE_MSG` / `PaintGuide` settle
+    time.
   - Optional `SetSysColors` focus-cascade test (restores original system
     colors immediately).
+
+## Scorecard & sharing
+
+At the end of each run, `pwbench` computes a **5-pillar normalized
+scorecard** anchored to an **HP 620LX (75 MHz Hitachi SH-3, CE 2.0) = 100**
+using pure 32-bit FPU-free geometric means over profile-independent rate
+and per-op metrics:
+
+- **CPU / Text** · **Object Store** · **Storage Card** (`N/A` if skipped) ·
+  **Display / GDI** · **Editor Feel** · **Overall** (non-card pillars)
+
+Use `Run > Copy Summary` (`Ctrl+C` with no text selected) to copy a
+6-line forum-ready summary to the clipboard.
 
 ## Log files
 

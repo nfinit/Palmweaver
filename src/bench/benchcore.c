@@ -574,30 +574,30 @@ void BenchLog_ComputeScore(const PwBenchLog *log, PwBenchScore *out)
     AddRateScore(log, L"Core",   L"Doc_Adopt + LineIdx",  L"",              3400UL,  1, cpuV, &out->cpuN, 12);
     AddRateScore(log, L"Core",   L"Doc_LineFromPos",      L"",              60000UL, 1, cpuV, &out->cpuN, 12);
     AddRateScore(log, L"TextIO", L"Text_Save (mem)",      L"UTF-8 CRLF",    430UL,   1, cpuV, &out->cpuN, 12);
-    AddRateScore(log, L"TextIO", L"Text_Load (mem)",      L"UTF-8 CRLF",    515UL,   1, cpuV, &out->cpuN, 12);
-    AddRateScore(log, L"TextIO", L"Text_Save (mem)",      L"ANSI CRLF",     400UL,   1, cpuV, &out->cpuN, 12);
-    AddRateScore(log, L"TextIO", L"Text_Load (mem)",      L"ANSI CRLF",     270UL,   1, cpuV, &out->cpuN, 12);
+    AddRateScore(log, L"TextIO", L"Text_Load (mem)",      L"UTF-8 CRLF",    510UL,   1, cpuV, &out->cpuN, 12);
+    AddRateScore(log, L"TextIO", L"Text_Save (mem)",      L"ANSI CRLF",     380UL,   1, cpuV, &out->cpuN, 12);
+    AddRateScore(log, L"TextIO", L"Text_Load (mem)",      L"ANSI CRLF",     265UL,   1, cpuV, &out->cpuN, 12);
     AddRateScore(log, L"Search", L"Search_Find (miss)",   L"exact",         6050UL,  1, cpuV, &out->cpuN, 12);
     AddRateScore(log, L"Search", L"Search_Find (miss)",   L"folded",        3150UL,  1, cpuV, &out->cpuN, 12);
     AddRateScore(log, L"Layout", L"Layout_WrapLine",      L"600px/7px",     5200UL,  1, cpuV, &out->cpuN, 12);
     out->cpu = Bench_GeoMean(cpuV, out->cpuN);
 
     /* Pillar 2: Object Store (RAM filesystem, 3 metrics) */
-    AddRateScore(log, L"Storage", L"File_SaveSafe",       L"ObjStore UTF-8", 103UL,  1, objV, &out->objN, 4);
-    AddRateScore(log, L"Storage", L"File_Load",           L"ObjStore UTF-8", 200UL,  1, objV, &out->objN, 4);
-    AddUsOpScore(log, L"Storage", L"QuickNote burst",     L"ObjStore",       55000UL,   objV, &out->objN, 4);
+    AddRateScore(log, L"Storage", L"File_SaveSafe",       L"ObjStore UTF-8", 100UL,  1, objV, &out->objN, 4);
+    AddRateScore(log, L"Storage", L"File_Load",           L"ObjStore UTF-8", 205UL,  1, objV, &out->objN, 4);
+    AddUsOpScore(log, L"Storage", L"QuickNote burst",     L"ObjStore",       56000UL,   objV, &out->objN, 4);
     out->objStore = Bench_GeoMean(objV, out->objN);
 
     /* Pillar 3: Storage Card (CF/SD, 3 metrics; 0 if skipped/absent) */
     AddRateScore(log, L"Storage", L"File_SaveSafe",       L"Card UTF-8",     78UL,   1, cardV, &out->cardN, 4);
     AddRateScore(log, L"Storage", L"File_Load",           L"Card UTF-8",     152UL,  1, cardV, &out->cardN, 4);
-    AddUsOpScore(log, L"Storage", L"QuickNote burst",     L"Card",           168000UL,  cardV, &out->cardN, 4);
+    AddUsOpScore(log, L"Storage", L"QuickNote burst",     L"Card",           155000UL,  cardV, &out->cardN, 4);
     out->card = Bench_GeoMean(cardV, out->cardN);
 
-    /* Pillar 4: Display / GDI (4 metrics, us/op for smooth resolution) */
+    /* Pillar 4: Display / GDI (4 low-variance metrics, us/op for smooth resolution) */
     AddUsOpScore(log, L"GDI", L"FillRect full",           L"solid brush",    22000UL,   gdiV, &out->gdiN, 6);
-    AddUsOpScore(log, L"GDI", L"Stripe 2px per-row",      L"solid",          6700UL,    gdiV, &out->gdiN, 6);
-    AddUsOpScore(log, L"GDI", L"ExtTextOutW direct",      L"Inverse",        150000UL,  gdiV, &out->gdiN, 6);
+    AddUsOpScore(log, L"GDI", L"FillRect full",           L"8x8 pattern",    365000UL,  gdiV, &out->gdiN, 6);
+    AddUsOpScore(log, L"GDI", L"ExtTextOutW direct",      L"Plain",          285000UL,  gdiV, &out->gdiN, 6);
     AddUsOpScore(log, L"GDI", L"BitBlt 1-row scroll",     L"screen",         54500UL,   gdiV, &out->gdiN, 6);
     out->gdi = Bench_GeoMean(gdiV, out->gdiN);
 
