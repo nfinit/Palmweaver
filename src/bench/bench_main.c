@@ -110,6 +110,7 @@ static struct {
     wchar_t cardText[96];
     wchar_t footHi[128];
     wchar_t footFile[48];
+    wchar_t cardSkipReason[32];
 
     wchar_t banner[128];
     int bannerShown;
@@ -682,20 +683,27 @@ static void PaintResultsScreen(HDC dc, int cbH, int cw, int ch)
                 if (fw < 2) fw = 2;
                 SetRect(&fill, track.left + 1, track.top + 1, track.left + 1 + fw, track.bottom - 1);
                 FillRect(dc, &fill, (i == 2 && brCard) ? brCard : brMain);
-            }
 
-            /* Dashed 100 (HP 620LX) reference tick across the track */
-            for (y = track.top; y < track.bottom; y += 3) {
-                RECT dot;
-                SetRect(&dot, refX, y, refX + 1, y + 2 > track.bottom ? track.bottom : y + 2);
-                FillRect(dc, &dot, (HBRUSH)GetStockObject(BLACK_BRUSH));
+                /* Dashed 100 (HP 620LX) reference tick across the track */
+                for (y = track.top; y < track.bottom; y += 3) {
+                    RECT dot;
+                    SetRect(&dot, refX, y, refX + 1, y + 2 > track.bottom ? track.bottom : y + 2);
+                    FillRect(dc, &dot, (HBRUSH)GetStockObject(BLACK_BRUSH));
+                }
+            } else {
+                const wchar_t *reason = (i == 2 && B.cardSkipReason[0])
+                                        ? B.cardSkipReason : L"Skipped";
+                SelectObject(dc, B.uiFont);
+                SetTextColor(dc, cMuted);
+                DrawTextW(dc, reason, -1, &track,
+                          DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
             }
 
             /* Numeric score right of bar */
             SelectObject(dc, B.uiBold ? B.uiBold : B.uiFont);
             SetTextColor(dc, vals[i] > 0UL ? RGB(0, 0, 0) : cMuted);
             if (vals[i] > 0UL) Bench_FormatULong(vals[i], num, 32);
-            else Pw_StrCopy(num, 32, L"N/A");
+            else Pw_StrCopy(num, 32, L"--");
             SetRect(&tr, tx1 + 4, rowY, barsBox.right - 6, rowY + rowH);
             DrawTextW(dc, num, -1, &tr, DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_NOPREFIX);
         }
@@ -1348,6 +1356,7 @@ static void RunStorageBench(void)
         unsigned long needKB = (unsigned long)(cLen / 1024) + 64UL;
         if (B.cardFreeKB > 0 && B.cardFreeKB < needKB) {
             wchar_t note[96];
+            Pw_StrCopy(B.cardSkipReason, 32, L"Skipped (card full)");
             wsprintfW(note, L"\\%s has %lu KB free (need %lu KB)",
                       B.cardName, B.cardFreeKB, needKB);
             BenchLog_Record(&B.log, L"Storage", L"Storage Card", L"skipped", 0, 0, 0, L"",
@@ -1361,9 +1370,11 @@ static void RunStorageBench(void)
             RemoveDirectoryW(cardDir);
         }
     } else if (!B.cardName[0]) {
+        Pw_StrCopy(B.cardSkipReason, 32, L"No storage card");
         BenchLog_Record(&B.log, L"Storage", L"Storage Card", L"skipped", 0, 0, 0, L"",
                         BENCH_SKIP, L"no card detected");
     } else if (!B.useCard) {
+        Pw_StrCopy(B.cardSkipReason, 32, L"Skipped (flash-safe)");
         BenchLog_Record(&B.log, L"Storage", L"Storage Card", L"skipped", 0, 0, 0, L"",
                         BENCH_SKIP, L"disabled (flash-safe mode)");
     }
@@ -2291,6 +2302,7 @@ static void RunSuite(int which)
     B.stageShown = 0;
     B.bannerShown = 1;
     B.progPct = 4;
+    B.cardSkipReason[0] = 0;
     Pw_StrCopy(B.phaseTitle, 64, L"Starting Benchmark...");
     Layout();
     SyncViewMode();

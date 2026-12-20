@@ -648,7 +648,7 @@ static void AppendPillarLine(PwBenchLog *log, const wchar_t *label,
         Pw_StrAppend(line, 96, unit);
         Pw_StrAppend(line, 96, L")");
     } else {
-        Pw_StrAppend(line, 96, L" N/A");
+        Pw_StrAppend(line, 96, L"Skipped");
     }
     BenchLog_Line(log, line);
 }
@@ -678,7 +678,7 @@ static void AppendBriefScore(wchar_t *dst, int cap, const wchar_t *tag, unsigned
         Bench_FormatULong(v, num, 24);
         Pw_StrAppend(dst, cap, num);
     } else {
-        Pw_StrAppend(dst, cap, L"N/A");
+        Pw_StrAppend(dst, cap, L"Skipped");
     }
 }
 
