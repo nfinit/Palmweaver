@@ -52,6 +52,8 @@
 #define VIEW_DASH 0
 #define VIEW_LOG  1
 
+typedef void (WINAPI *IdleResetFn)(void);
+
 /* ---- application state ---------------------------------------------- */
 
 static struct {
@@ -129,6 +131,12 @@ static struct {
     DWORD viewTextChanges;
     DWORD viewCaretMoves;
     wchar_t lastViewMsg[160];
+
+    /* Runtime SystemIdleTimerReset handle to keep battery H/PCs awake mid-run */
+    HMODULE coreDll;
+    IdleResetFn idleReset;
+    int idleChecked;
+    DWORD lastAwakeTick;
 } B;
 
 /* ---- build target label --------------------------------------------- */
@@ -217,11 +225,37 @@ static HFONT MakeUiFont(int pxHeight)
     return MakeUiFontEx(pxHeight, FW_NORMAL);
 }
 
+/* Prevent H/PC auto-suspend during long unattended runs (CE 2.0+).
+ * Resolved at run time on real CE targets; x86em runs on desktop NT. */
+static void KeepAwake(void)
+{
+#ifndef _WIN32_WCE_EMULATION
+    DWORD now;
+
+    if (!B.running) return;
+    if (!B.idleChecked) {
+        B.idleChecked = 1;
+        B.coreDll = LoadLibraryW(L"coredll.dll");
+        if (B.coreDll) {
+            B.idleReset = (IdleResetFn)(void (*)(void))GetProcAddressW(
+                B.coreDll, L"SystemIdleTimerReset");
+        }
+    }
+    if (!B.idleReset) return;
+    now = GetTickCount();
+    if (B.lastAwakeTick == 0 || (DWORD)(now - B.lastAwakeTick) >= 5000UL) {
+        B.idleReset();
+        B.lastAwakeTick = now ? now : 1UL;
+    }
+#endif
+}
+
 static void SetBanner(const wchar_t *text)
 {
     RECT rc;
     int cbH;
 
+    KeepAwake();
     Pw_StrCopy(B.banner, 128, text ? text : L"");
     if (!B.main) return;
     cbH = B.cmdbar ? CommandBar_Height(B.cmdbar) : 0;
@@ -2784,6 +2818,11 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (B.scoreFont) DeleteObject(B.scoreFont);
         if (B.editFont) DeleteObject(B.editFont);
         B.outFont = B.uiFont = B.uiBold = B.titleFont = B.scoreFont = B.editFont = NULL;
+        if (B.coreDll) {
+            FreeLibrary(B.coreDll);
+            B.coreDll = NULL;
+            B.idleReset = NULL;
+        }
         PostQuitMessage(0);
         return 0;
     }
