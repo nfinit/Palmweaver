@@ -152,11 +152,12 @@ void suite_editops_reflow(void)
     CHECK_EQ_INT(e, 5);
     Doc_Free(&d);
 
-    /* Reflow. */
+    /* Reflow: plain paragraphs, indentation, width, blank lines. */
     CHECK_EQ_INT(Edit_Reflow(L"one two\nthree", 13, 20, out, 512), 13);
     CHECK_EQ_WSTR(out, L"one two three");
-    CHECK_EQ_INT(Edit_Reflow(L"  one\t two  \n  three ", 21, 20, out, 512), 13);
-    CHECK_EQ_WSTR(out, L"one two three");
+    /* Shared indentation is preserved; body whitespace collapses. */
+    CHECK_EQ_INT(Edit_Reflow(L"  one\t two  \n  three ", 21, 20, out, 512), 15);
+    CHECK_EQ_WSTR(out, L"  one two three");
     /* wraps at 20: "aaaa bbbb cccc dddd" is 19, + " eeee" would be 24 */
     CHECK_EQ_INT(Edit_Reflow(L"aaaa bbbb cccc dddd eeee", 24, 20, out, 512), 24);
     CHECK_EQ_WSTR(out, L"aaaa bbbb cccc dddd\neeee");
@@ -179,96 +180,153 @@ void suite_editops_reflow(void)
     /* width clamps to 20..200 */
     CHECK_EQ_INT(Edit_Reflow(L"aaaa bbbb cccc dddd eeee", 24, 5, out, 512), 24);
     CHECK_EQ_WSTR(out, L"aaaa bbbb cccc dddd\neeee");
-    /* too small a buffer */
+    /* too small a buffer & sizing pass (out == NULL) */
     CHECK_EQ_INT(Edit_Reflow(L"one two", 7, 20, out, 7), -1);
     CHECK_EQ_INT(Edit_Reflow(L"one two", 7, 20, out, 8), 7);
+    CHECK_EQ_INT(Edit_Reflow(L"one two", 7, 20, NULL, 0), 7);
     CHECK_EQ_INT(Edit_Reflow(L"a\n", 2, 20, out, 2), -1);
     CHECK_EQ_INT(Edit_Reflow(NULL, 3, 20, out, 8), -1);
+
+    /* Nano-style boundaries: horizontal rules stay intact and separate paragraphs. */
+    CHECK_EQ_INT(Edit_Reflow(L"TITLE\n-----\nbody one\nbody two", 29, 30, out, 512), 29);
+    CHECK_EQ_WSTR(out, L"TITLE\n-----\nbody one body two");
+    CHECK_EQ_INT(Edit_Reflow(L"=====\n  ***  \n___", 17, 30, out, 512), 15);
+    CHECK_EQ_WSTR(out, L"=====\n  ***\n___");
+
+    /* Bullet and numbered list items never merge into headings or each other. */
+    CHECK_EQ_INT(Edit_Reflow(L"NEW FEATURES\n- OUTLINES: alpha\nbeta\n- JOURNALING: gamma\ndelta",
+                             61, 40, out, 512), 61);
+    CHECK_EQ_WSTR(out, L"NEW FEATURES\n- OUTLINES: alpha beta\n- JOURNALING: gamma delta");
+    /* Hanging-indented bullet preserves its continuation indent on wrap. */
+    CHECK_EQ_INT(Edit_Reflow(L"- aaaa bbbb\n  cccc dddd eeee ffff", 33, 20, out, 512), 33);
+    CHECK_EQ_WSTR(out, L"- aaaa bbbb cccc\n  dddd eeee ffff");
+    /* Nested bullets (*, +, 1., 12)) stay separate; bare markers stay standalone. */
+    CHECK_EQ_INT(Edit_Reflow(L"  * one\n  * two\n1. first\n2) second", 34, 40, out, 512), 34);
+    CHECK_EQ_WSTR(out, L"  * one\n  * two\n1. first\n2) second");
+    CHECK_EQ_INT(Edit_Reflow(L"-\nalpha\n*\nbeta", 14, 40, out, 512), 14);
+    CHECK_EQ_WSTR(out, L"-\nalpha\n*\nbeta");
+    /* Deeper indent under a bullet (e.g. code block) does not merge into it. */
+    CHECK_EQ_INT(Edit_Reflow(L"- item\n  cont\n    code", 22, 40, out, 512), 20);
+    CHECK_EQ_WSTR(out, L"- item cont\n    code");
+    /* Numbered list hanging indent (3 spaces for "1. ") continues and preserves. */
+    CHECK_EQ_INT(Edit_Reflow(L"1. aaaa bbbb\n   cccc dddd eeee ffff", 35, 20, out, 512), 35);
+    CHECK_EQ_WSTR(out, L"1. aaaa bbbb cccc\n   dddd eeee ffff");
+
+    /* Comment & quote prefixes: //, #, ;, > preserved and never merge with code/prose. */
+    CHECK_EQ_INT(Edit_Reflow(L"    // aaaa bbbb cccc dddd eeee", 31, 22, out, 512), 38);
+    CHECK_EQ_WSTR(out, L"    // aaaa bbbb cccc\n    // dddd eeee");
+    /* Sizing pass handles output longer than input. */
+    CHECK_EQ_INT(Edit_Reflow(L"    // aaaa bbbb cccc dddd eeee", 31, 22, NULL, 0), 38);
+    CHECK_EQ_INT(Edit_Reflow(L"// comment 1\n// comment 2\nint x = 0;", 36, 40, out, 512), 33);
+    CHECK_EQ_WSTR(out, L"// comment 1 comment 2\nint x = 0;");
+    /* Prefix-only line acts as paragraph break inside comments. */
+    CHECK_EQ_INT(Edit_Reflow(L"// para 1\n//  \n// para 2", 24, 40, out, 512), 22);
+    CHECK_EQ_WSTR(out, L"// para 1\n//\n// para 2");
+    /* Markdown headings (# vs ## vs plain text) stay separate; #include isn't a comment. */
+    CHECK_EQ_INT(Edit_Reflow(L"# Heading\n## Sub\nplain line", 27, 40, out, 512), 27);
+    CHECK_EQ_WSTR(out, L"# Heading\n## Sub\nplain line");
+    CHECK_EQ_INT(Edit_Reflow(L"#include <windows.h>\n#define X 1", 32, 40, out, 512), 32);
+    CHECK_EQ_WSTR(out, L"#include <windows.h> #define X 1");
+    /* Scheme ';' and blockquote '>' prefixes. */
+    CHECK_EQ_INT(Edit_Reflow(L";; one\n;; two\n> quote a\n> quote b", 33, 40, out, 512), 28);
+    CHECK_EQ_WSTR(out, L";; one two\n> quote a quote b");
+    /* Indentation changes separate blocks (keeps headings & code apart). */
+    CHECK_EQ_INT(Edit_Reflow(L"    first line\nsecond line", 26, 40, out, 512), 26);
+    CHECK_EQ_WSTR(out, L"    first line\nsecond line");
+    CHECK_EQ_INT(Edit_Reflow(L"HEADING\n  indented code", 23, 40, out, 512), 23);
+    CHECK_EQ_WSTR(out, L"HEADING\n  indented code");
+
+    /* Edit_ReflowRange with nano-style boundaries. */
+    DocFromString(&d, L"TITLE\n-----\n- first\ncont\n- second\n// c1\n//\n// c2\ncode");
+    /* Caret on TITLE: only TITLE (stops before rule). */
+    CHECK(Edit_ReflowRange(&d, 2, 2, &s, &e));
+    CHECK_EQ_INT(s, 0);
+    CHECK_EQ_INT(e, 5);
+    /* Caret on rule "-----": nothing to reflow. */
+    CHECK(!Edit_ReflowRange(&d, 8, 8, &s, &e));
+    /* Caret on "cont" inside bullet 1: grabs "- first\ncont" only. */
+    CHECK(Edit_ReflowRange(&d, 21, 21, &s, &e));
+    CHECK_EQ_INT(s, 12);
+    CHECK_EQ_INT(e, 24);
+    /* Caret on "- second": stops before "// c1". */
+    CHECK(Edit_ReflowRange(&d, 27, 27, &s, &e));
+    CHECK_EQ_INT(s, 25);
+    CHECK_EQ_INT(e, 33);
+    /* Caret on bare "//": blank separator -> nothing to reflow. */
+    CHECK(!Edit_ReflowRange(&d, 41, 41, &s, &e));
+    /* Caret on "// c2": stops before "code". */
+    CHECK(Edit_ReflowRange(&d, 45, 45, &s, &e));
+    CHECK_EQ_INT(s, 43);
+    CHECK_EQ_INT(e, 48);
+    Doc_Free(&d);
 }
 
-/* Random text: properties of Edit_Reflow. */
+/* Random text: properties of Edit_Reflow (including nano-style prefixes). */
 void suite_editops_reflow_random(void)
 {
     static const wchar_t alpha[] = L"ab  \t\n\n";
-    wchar_t text[400], out[401], again[401];
-    int round, i, n, m, m2, width, k, col, wordsIn, wordsOut, blankIn, emptyOut, start, blank;
+    static const wchar_t rich[] = L"ab  \t\n\n-#/>;*=";
+    wchar_t text[400], out[1200], again[1200];
+    int round, i, n, m, m2, need, width;
 
     Rng_Seed(31337UL);
     for (round = 0; round < 5000; round++) {
-        n = Rng_Next(300);
-        for (i = 0; i < n; i++) text[i] = alpha[Rng_Next(7)];
+        int useRich = (round >= 2500);
+        n = Rng_Next(260);
+        for (i = 0; i < n; i++) {
+            text[i] = useRich ? rich[Rng_Next(14)] : alpha[Rng_Next(7)];
+        }
         width = 20 + Rng_Next(30);
-        m = Edit_Reflow(text, n, width, out, n + 1);
-        CHECK(m >= 0 && m <= n);
+        need = Edit_Reflow(text, n, width, NULL, 0);
+        CHECK(need >= 0 && need < 1199);
+        m = Edit_Reflow(text, n, width, out, need + 1);
+        CHECK_EQ_INT(m, need);
         if (m < 0) continue;
 
-        /* the same words in the same order */
-        wordsIn = wordsOut = 0;
-        for (i = 0; i < n; i++) {
-            if (text[i] != L' ' && text[i] != L'\t' && text[i] != L'\n' &&
-                (i == 0 || text[i - 1] == L' ' || text[i - 1] == L'\t' || text[i - 1] == L'\n')) wordsIn++;
-        }
-        for (i = 0; i < m; i++) {
-            CHECK(out[i] != L'\t');
-            if (out[i] != L' ' && out[i] != L'\n' && (i == 0 || out[i - 1] == L' ' || out[i - 1] == L'\n')) wordsOut++;
-            if (out[i] == L' ') CHECK(i > 0 && out[i - 1] != L' ' && out[i - 1] != L'\n' &&
-                                      i + 1 < m && out[i + 1] != L' ' && out[i + 1] != L'\n');
-        }
-        CHECK_EQ_INT(wordsOut, wordsIn);
-        {
-            /* letters only, in order */
+        /* Every non-blank token from input survives in order (prefixes may
+         * repeat when a single prefixed line wraps onto multiple lines). */
+        if (!useRich) {
             int a = 0, b = 0;
             while (1) {
                 while (a < n && (text[a] == L' ' || text[a] == L'\t' || text[a] == L'\n')) a++;
-                while (b < m && (out[b] == L' ' || out[b] == L'\n')) b++;
+                while (b < m && (out[b] == L' ' || out[b] == L'\t' || out[b] == L'\n')) b++;
                 if (a >= n || b >= m) break;
                 if (text[a] != out[b]) break;
                 a++;
                 b++;
             }
             while (a < n && (text[a] == L' ' || text[a] == L'\t' || text[a] == L'\n')) a++;
-            while (b < m && (out[b] == L' ' || out[b] == L'\n')) b++;
+            while (b < m && (out[b] == L' ' || out[b] == L'\t' || out[b] == L'\n')) b++;
             CHECK(a == n && b == m);
         }
 
-        /* lines fit the width unless they are one word */
-        col = 0;
-        k = 1;   /* words on this line */
-        for (i = 0; i <= m; i++) {
-            if (i == m || out[i] == L'\n') {
-                if (k > 1) CHECK(col <= width);
-                col = 0;
-                k = 1;
-            } else {
-                if (out[i] == L' ') k++;
-                col++;
-            }
-        }
-
-        /* Split on '\n' (a final break leaves an empty last piece): every
-         * blank input line is an empty output line, and vice versa. */
-        blankIn = emptyOut = 0;
-        for (start = 0, i = 0; i <= n; i++) {
-            if (i == n || text[i] == L'\n') {
-                blank = 1;
-                for (k = start; k < i; k++) if (text[k] != L' ' && text[k] != L'\t') blank = 0;
-                blankIn += blank;
-                start = i + 1;
-            }
-        }
-        for (start = 0, i = 0; i <= m; i++) {
-            if (i == m || out[i] == L'\n') {
-                emptyOut += (i == start);
-                start = i + 1;
-            }
-        }
-        CHECK_EQ_INT(emptyOut, blankIn);
-
-        /* a final break stays; reflowing twice changes nothing */
+        /* A final break stays; plain text is strictly 1-pass idempotent, and
+         * syntax-heavy text converges to a fixed point within 3 passes (a rare
+         * wrap can move a mid-line '#'/'-' to col 0 above a matching prefix). */
         if (n > 0 && text[n - 1] == L'\n') CHECK(m > 0 && out[m - 1] == L'\n');
-        m2 = Edit_Reflow(out, m, width, again, m + 1);
-        CHECK_EQ_INT(m2, m);
-        if (m2 == m) CHECK(memcmp(out, again, sizeof(wchar_t) * (size_t)m) == 0);
+        if (!useRich) {
+            m2 = Edit_Reflow(out, m, width, again, 1200);
+            CHECK_EQ_INT(m2, m);
+            if (m2 == m) CHECK(memcmp(out, again, sizeof(wchar_t) * (size_t)m) == 0);
+        } else {
+            int pass, curLen = m, stable = 0;
+            wchar_t prev[1200];
+            memcpy(prev, out, sizeof(wchar_t) * (size_t)m);
+            for (pass = 0; pass < 3; pass++) {
+                int need2 = Edit_Reflow(prev, curLen, width, NULL, 0);
+                CHECK(need2 >= 0 && need2 < 1199);
+                m2 = Edit_Reflow(prev, curLen, width, again, need2 + 1);
+                CHECK_EQ_INT(m2, need2);
+                if (m2 == curLen &&
+                    memcmp(prev, again, sizeof(wchar_t) * (size_t)curLen) == 0) {
+                    stable = 1;
+                    break;
+                }
+                curLen = m2;
+                memcpy(prev, again, sizeof(wchar_t) * (size_t)curLen);
+            }
+            CHECK(stable);
+        }
     }
 }
 

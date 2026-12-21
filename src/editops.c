@@ -168,19 +168,200 @@ static int IsBlank(wchar_t c)
     return c == L' ' || c == L'\t';
 }
 
-static int BlankLine(const PwDoc *d, int line)
-{
-    int p, e = Doc_LineEnd(d, line);
+/* ---- nano-style paragraph classification for Reflow ----------------- */
 
-    for (p = Doc_LineStart(d, line); p < e; p++) {
-        if (!IsBlank(PW_DOC_AT(d, p))) return 0;
+typedef struct LineSrc {
+    const PwDoc *doc;
+    const wchar_t *buf;
+    int start;
+    int len;
+} LineSrc;
+
+typedef struct LineMeta {
+    int quoteLen;    /* [0, quoteLen): comment/quote prefix, ending on non-blank */
+    int indentLen;   /* [quoteLen, bodyStart): blanks after quote prefix */
+    int bodyStart;   /* quoteLen + indentLen */
+    int bulletLen;   /* [bodyStart, bodyStart + bulletLen): list marker + blanks */
+    int isBlank;     /* 1 if only blanks follow quoteLen */
+    int isStand;     /* 1 if standalone line (rule or bare list marker) */
+} LineMeta;
+
+static wchar_t LineAt(const LineSrc *s, int i)
+{
+    return s->doc ? PW_DOC_AT(s->doc, s->start + i) : s->buf[s->start + i];
+}
+
+static void DocLineSrc(const PwDoc *d, int line, LineSrc *s)
+{
+    s->doc = d;
+    s->buf = NULL;
+    s->start = Doc_LineStart(d, line);
+    s->len = Doc_LineEnd(d, line) - s->start;
+}
+
+static void BufLineSrc(const wchar_t *text, int start, int end, LineSrc *s)
+{
+    s->doc = NULL;
+    s->buf = text;
+    s->start = start;
+    s->len = end - start;
+}
+
+static int SameLineSpan(const LineSrc *a, int aOff, int aLen,
+                        const LineSrc *b, int bOff, int bLen)
+{
+    int i;
+
+    if (aLen != bLen) return 0;
+    for (i = 0; i < aLen; i++) {
+        if (LineAt(a, aOff + i) != LineAt(b, bOff + i)) return 0;
     }
     return 1;
 }
 
+static void ParseLine(const LineSrc *s, LineMeta *m)
+{
+    int p = 0, q = 0;
+
+    m->quoteLen = 0;
+    m->indentLen = 0;
+    m->bodyStart = 0;
+    m->bulletLen = 0;
+    m->isBlank = 0;
+    m->isStand = 0;
+
+    /* Leading repeated comment/quote tokens: //, #, ;, >, % (nano-style).
+     * #, ;, >, % require a blank or EOL afterwards so C directives such as
+     * #include / #define are not mistaken for comments. */
+    while (p < s->len) {
+        int k = p, run;
+        wchar_t c;
+
+        while (k < s->len && IsBlank(LineAt(s, k))) k++;
+        if (k >= s->len) break;
+        c = LineAt(s, k);
+        if (c == L'/' && k + 1 < s->len && LineAt(s, k + 1) == L'/') {
+            run = k + 2;
+            while (run < s->len && LineAt(s, run) == L'/') run++;
+            q = run;
+            p = run;
+        } else if (c == L'#' || c == L';' || c == L'>' || c == L'%') {
+            run = k + 1;
+            while (run < s->len && LineAt(s, run) == c) run++;
+            if (run < s->len && !IsBlank(LineAt(s, run))) break;
+            q = run;
+            p = run;
+        } else {
+            break;
+        }
+    }
+    m->quoteLen = q;
+
+    p = q;
+    while (p < s->len && IsBlank(LineAt(s, p))) p++;
+    m->indentLen = p - q;
+    m->bodyStart = p;
+    if (p >= s->len) {
+        m->isBlank = 1;
+        return;
+    }
+
+    /* Horizontal rule: trimmed body is 3+ repeats of '-', '=', '_', '*'. */
+    {
+        int e = s->len, k, all = 1;
+        wchar_t rc = LineAt(s, p);
+
+        while (e > p && IsBlank(LineAt(s, e - 1))) e--;
+        if ((rc == L'-' || rc == L'=' || rc == L'_' || rc == L'*') && e - p >= 3) {
+            for (k = p + 1; k < e; k++) {
+                if (LineAt(s, k) != rc) {
+                    all = 0;
+                    break;
+                }
+            }
+            if (all) {
+                m->isStand = 1;
+                return;
+            }
+        }
+    }
+
+    /* Explicit list marker: - / * / + or 1. / 1).
+     * With following body text it starts a list item; bare on a line it is
+     * kept standalone (divider or empty bullet stub) rather than merged. */
+    {
+        wchar_t c = LineAt(s, p);
+        int k;
+
+        if ((c == L'-' || c == L'*' || c == L'+') &&
+            (p + 1 >= s->len || IsBlank(LineAt(s, p + 1)))) {
+            k = p + 1;
+            while (k < s->len && IsBlank(LineAt(s, k))) k++;
+            if (k < s->len) m->bulletLen = k - p;
+            else m->isStand = 1;
+        } else if (c >= L'0' && c <= L'9') {
+            k = p + 1;
+            while (k < s->len && k - p < 4 &&
+                   LineAt(s, k) >= L'0' && LineAt(s, k) <= L'9') k++;
+            if (k < s->len && (LineAt(s, k) == L'.' || LineAt(s, k) == L')') &&
+                (k + 1 >= s->len || IsBlank(LineAt(s, k + 1)))) {
+                int t = k + 1;
+                while (t < s->len && IsBlank(LineAt(s, t))) t++;
+                if (t < s->len) m->bulletLen = t - p;
+                else m->isStand = 1;
+            }
+        }
+    }
+}
+
+/* Canonical hanging indent width for a bullet line: marker + 1 space. */
+static int BulletHangSpaces(const LineSrc *s, const LineMeta *m)
+{
+    int markLen = m->bulletLen;
+
+    while (markLen > 0 && IsBlank(LineAt(s, m->bodyStart + markLen - 1))) {
+        markLen--;
+    }
+    return markLen + 1;
+}
+
+/* Can line `cur` continue the paragraph starting at `p0`?
+ * Depends only on (p0, cur) so collapsing a multi-line paragraph onto one
+ * line cannot change whether the next line belongs to it. */
+static int CanContinuePara(const LineSrc *p0Src, const LineMeta *p0,
+                           const LineSrc *curSrc, const LineMeta *cur)
+{
+    if (p0->isBlank || p0->isStand || cur->isBlank || cur->isStand) return 0;
+    if (cur->bulletLen > 0) return 0;
+    if (!SameLineSpan(p0Src, 0, p0->quoteLen, curSrc, 0, cur->quoteLen)) return 0;
+
+    /* Exact same indentation after the quote prefix. */
+    if (SameLineSpan(p0Src, p0->quoteLen, p0->indentLen,
+                     curSrc, cur->quoteLen, cur->indentLen)) return 1;
+
+    /* Hanging indent under a bullet: p0's indent plus (marker + 1) spaces. */
+    if (p0->bulletLen > 0) {
+        int hang = BulletHangSpaces(p0Src, p0);
+        int i;
+
+        if (cur->indentLen == p0->indentLen + hang &&
+            SameLineSpan(p0Src, p0->quoteLen, p0->indentLen,
+                         curSrc, cur->quoteLen, p0->indentLen)) {
+            for (i = 0; i < hang; i++) {
+                if (LineAt(curSrc, cur->quoteLen + p0->indentLen + i) != L' ') return 0;
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int Edit_ReflowRange(const PwDoc *d, int selStart, int selEnd, int *start, int *end)
 {
-    int first, last, lines = Doc_LineCount(d), t;
+    int first, last, lines = Doc_LineCount(d), t, curLine;
+    int blkStart, blkEnd, pStart, pEnd, i;
+    LineSrc curSrc, s0, sCur;
+    LineMeta curMeta, m0, mCur;
 
     if (selEnd < selStart) {
         t = selStart;
@@ -198,71 +379,226 @@ int Edit_ReflowRange(const PwDoc *d, int selStart, int selEnd, int *start, int *
         }
         return *end > *start;
     }
-    first = last = Doc_LineFromPos(d, selStart);
-    if (BlankLine(d, first)) return 0;
-    while (first > 0 && !BlankLine(d, first - 1)) first--;
-    while (last + 1 < lines && !BlankLine(d, last + 1)) last++;
-    *start = Doc_LineStart(d, first);
-    *end = Doc_LineEnd(d, last);
+
+    curLine = Doc_LineFromPos(d, selStart);
+    DocLineSrc(d, curLine, &curSrc);
+    ParseLine(&curSrc, &curMeta);
+    if (curMeta.isBlank || curMeta.isStand) return 0;
+
+    /* Find the enclosing non-blank, non-standalone block with the same quote
+     * prefix, then walk it top-to-bottom with CanContinuePara so range
+     * detection matches Edit_Reflow's paragraph boundaries identically. */
+    blkStart = curLine;
+    while (blkStart > 0) {
+        DocLineSrc(d, blkStart - 1, &sCur);
+        ParseLine(&sCur, &mCur);
+        if (mCur.isBlank || mCur.isStand ||
+            !SameLineSpan(&curSrc, 0, curMeta.quoteLen, &sCur, 0, mCur.quoteLen)) break;
+        blkStart--;
+    }
+    blkEnd = curLine;
+    while (blkEnd + 1 < lines) {
+        DocLineSrc(d, blkEnd + 1, &sCur);
+        ParseLine(&sCur, &mCur);
+        if (mCur.isBlank || mCur.isStand ||
+            !SameLineSpan(&curSrc, 0, curMeta.quoteLen, &sCur, 0, mCur.quoteLen)) break;
+        blkEnd++;
+    }
+
+    pStart = blkStart;
+    pEnd = blkEnd;
+    DocLineSrc(d, blkStart, &s0);
+    ParseLine(&s0, &m0);
+
+    for (i = blkStart + 1; i <= blkEnd; i++) {
+        DocLineSrc(d, i, &sCur);
+        ParseLine(&sCur, &mCur);
+        if (!CanContinuePara(&s0, &m0, &sCur, &mCur)) {
+            if (curLine < i) {
+                pEnd = i - 1;
+                break;
+            }
+            pStart = i;
+            s0 = sCur;
+            m0 = mCur;
+        }
+    }
+
+    *start = Doc_LineStart(d, pStart);
+    *end = Doc_LineEnd(d, pEnd);
+    return 1;
+}
+
+static int SpanCols(const wchar_t *s, int len, int startCol)
+{
+    int i, col = startCol;
+
+    for (i = 0; i < len; i++) {
+        if (s[i] == L'\t') col += 4 - (col % 4);
+        else col++;
+    }
+    return col;
+}
+
+static int EmitChar(wchar_t *out, int cap, int *o, wchar_t c)
+{
+    if (out) {
+        if (*o >= cap - 1) return 0;
+        out[*o] = c;
+    }
+    (*o)++;
+    return 1;
+}
+
+static int EmitSpan(wchar_t *out, int cap, int *o, const wchar_t *src, int len)
+{
+    if (len <= 0) return 1;
+    if (out) {
+        if (*o + len > cap - 1) return 0;
+        Pw_CopyW(out + *o, src, len);
+    }
+    *o += len;
+    return 1;
+}
+
+/* Emit one reflowed paragraph spanning lines in text[paraStart..paraEnd)
+ * (where line 1 is p0 and continuation indent comes from contIndent). */
+static int EmitParagraph(const wchar_t *text, int paraStart, int paraEnd,
+                         const LineSrc *p0Src, const LineMeta *p0,
+                         const wchar_t *contIndent, int contIndentLen,
+                         int width, wchar_t *out, int cap, int *o, int *outLines)
+{
+    int i = paraStart, col = 0, wordsOnLine = 0, firstOutLine = 1;
+    int lineEnd, k, ws, wlen, markLen;
+
+    while (i <= paraEnd) {
+        LineSrc ls;
+        LineMeta lm;
+
+        for (lineEnd = i; lineEnd < paraEnd && text[lineEnd] != L'\n'; lineEnd++) {}
+        BufLineSrc(text, i, lineEnd, &ls);
+        ParseLine(&ls, &lm);
+
+        k = i + lm.bodyStart;
+        if (i == paraStart && lm.bulletLen > 0) k += lm.bulletLen;
+
+        while (k < lineEnd) {
+            while (k < lineEnd && IsBlank(text[k])) k++;
+            if (k >= lineEnd) break;
+            for (ws = k; k < lineEnd && !IsBlank(text[k]); k++) {}
+            wlen = k - ws;
+
+            if (firstOutLine) {
+                if ((*outLines)++ > 0 && !EmitChar(out, cap, o, L'\n')) return 0;
+                if (!EmitSpan(out, cap, o, text + p0Src->start, p0->quoteLen + p0->indentLen)) return 0;
+                col = SpanCols(text + p0Src->start, p0->quoteLen + p0->indentLen, 0);
+                if (p0->bulletLen > 0) {
+                    /* Normalize bullet trailing whitespace to one single space. */
+                    markLen = p0->bulletLen;
+                    while (markLen > 0 && IsBlank(text[p0Src->start + p0->bodyStart + markLen - 1])) {
+                        markLen--;
+                    }
+                    if (!EmitSpan(out, cap, o, text + p0Src->start + p0->bodyStart, markLen)) return 0;
+                    if (!EmitChar(out, cap, o, L' ')) return 0;
+                    col += markLen + 1;
+                }
+                firstOutLine = 0;
+                wordsOnLine = 0;
+            } else if (wordsOnLine > 0 && col + 1 + wlen <= width) {
+                if (!EmitChar(out, cap, o, L' ')) return 0;
+                col++;
+            } else if (wordsOnLine > 0) {
+                if ((*outLines)++ > 0 && !EmitChar(out, cap, o, L'\n')) return 0;
+                if (!EmitSpan(out, cap, o, text + p0Src->start, p0->quoteLen)) return 0;
+                col = SpanCols(text + p0Src->start, p0->quoteLen, 0);
+                if (!EmitSpan(out, cap, o, contIndent, contIndentLen)) return 0;
+                col = SpanCols(contIndent, contIndentLen, col);
+                wordsOnLine = 0;
+            }
+
+            if (!EmitSpan(out, cap, o, text + ws, wlen)) return 0;
+            col += wlen;
+            wordsOnLine++;
+        }
+
+        if (lineEnd >= paraEnd) break;
+        i = lineEnd + 1;
+    }
     return 1;
 }
 
 int Edit_Reflow(const wchar_t *text, int n, int width, wchar_t *out, int cap)
 {
-    int i = 0, o = 0, lines = 0, inPara = 0, col = 0, lineEnd, blank, ws, k;
-    int trailing, body;
+    int i = 0, o = 0, outLines = 0, trailing, body;
 
     if (width < 20) width = 20;
     if (width > 200) width = 200;
-    if (!out || cap < 1 || (n > 0 && !text)) return -1;
-    if (n <= 0) {
-        out[0] = 0;
+    if (n < 0 || (n > 0 && !text) || (out && cap < 1)) return -1;
+    if (n == 0) {
+        if (out) out[0] = 0;
         return 0;
     }
     trailing = (text[n - 1] == L'\n');
-    body = trailing ? n - 1 : n;   /* the last line ends here */
+    body = trailing ? n - 1 : n;
 
-    /* Output lines are joined with '\n': a new line writes one first. */
-#define PW_NEWLINE() do { if (lines++ > 0) { if (o >= cap - 1) return -1; out[o++] = L'\n'; } col = 0; } while (0)
+    while (i <= body) {
+        int lineEnd, nextStart, paraEnd, gotCont = 0;
+        LineSrc s0, sCur;
+        LineMeta m0, mCur;
+        const wchar_t *contIndent;
+        int contIndentLen;
 
-    for (;;) {   /* each line of text[0..body) */
         for (lineEnd = i; lineEnd < body && text[lineEnd] != L'\n'; lineEnd++) {}
-        blank = 1;
-        for (k = i; k < lineEnd && blank; k++) blank = IsBlank(text[k]);
-        if (blank) {
-            inPara = 0;
-            PW_NEWLINE();
-        } else {
-            k = i;
-            while (k < lineEnd) {
-                while (k < lineEnd && IsBlank(text[k])) k++;
-                if (k >= lineEnd) break;
-                for (ws = k; k < lineEnd && !IsBlank(text[k]); k++) {}
-                /* word text[ws..k) */
-                if (!inPara) {
-                    PW_NEWLINE();
-                    inPara = 1;
-                } else if (col + 1 + (k - ws) <= width) {
-                    if (o >= cap - 1) return -1;
-                    out[o++] = L' ';
-                    col++;
-                } else {
-                    PW_NEWLINE();
-                }
-                if (o + (k - ws) > cap - 1) return -1;
-                Pw_CopyW(out + o, text + ws, k - ws);
-                o += k - ws;
-                col += k - ws;
-            }
+        BufLineSrc(text, i, lineEnd, &s0);
+        ParseLine(&s0, &m0);
+
+        if (m0.isBlank) {
+            if (outLines++ > 0 && !EmitChar(out, cap, &o, L'\n')) return -1;
+            /* Preserve comment/quote prefix on prefix-only separator lines. */
+            if (m0.quoteLen > 0 && !EmitSpan(out, cap, &o, text + i, m0.quoteLen)) return -1;
+            if (lineEnd >= body) break;
+            i = lineEnd + 1;
+            continue;
         }
-        if (lineEnd >= body) break;
-        i = lineEnd + 1;
+        if (m0.isStand) {
+            int trimEnd = lineEnd;
+            while (trimEnd > i && IsBlank(text[trimEnd - 1])) trimEnd--;
+            if (outLines++ > 0 && !EmitChar(out, cap, &o, L'\n')) return -1;
+            if (!EmitSpan(out, cap, &o, text + i, trimEnd - i)) return -1;
+            if (lineEnd >= body) break;
+            i = lineEnd + 1;
+            continue;
+        }
+
+        /* Gather all lines belonging to this paragraph. */
+        paraEnd = lineEnd;
+        contIndent = text + i + m0.quoteLen;
+        contIndentLen = m0.indentLen;
+
+        nextStart = lineEnd + 1;
+        while (lineEnd < body) {
+            int nextEnd;
+            for (nextEnd = nextStart; nextEnd < body && text[nextEnd] != L'\n'; nextEnd++) {}
+            BufLineSrc(text, nextStart, nextEnd, &sCur);
+            ParseLine(&sCur, &mCur);
+            if (!CanContinuePara(&s0, &m0, &sCur, &mCur)) break;
+            if (!gotCont) {
+                contIndent = text + nextStart + mCur.quoteLen;
+                contIndentLen = mCur.indentLen;
+                gotCont = 1;
+            }
+            paraEnd = nextEnd;
+            lineEnd = nextEnd;
+            nextStart = nextEnd + 1;
+        }
+
+        if (!EmitParagraph(text, i, paraEnd, &s0, &m0, contIndent, contIndentLen,
+                           width, out, cap, &o, &outLines)) return -1;
+        if (paraEnd >= body) break;
+        i = paraEnd + 1;
     }
-#undef PW_NEWLINE
-    if (trailing) {
-        if (o >= cap - 1) return -1;
-        out[o++] = L'\n';
-    }
-    out[o] = 0;
+
+    if (trailing && !EmitChar(out, cap, &o, L'\n')) return -1;
+    if (out) out[o] = 0;
     return o;
 }

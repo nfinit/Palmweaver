@@ -1442,10 +1442,19 @@ static void DoReflow(void)
     }
     n = re - rs;
     text = Pw_AllocChars(n + 1);
-    out = Pw_AllocChars(n + 1);
+    out = Pw_AllocChars(n + 65);
     m = -1;
     if (text && out && Doc_GetText(&A.doc, rs, n, text) == PW_OK) {
-        m = Edit_Reflow(text, n, A.colLimit, out, n + 1);
+        m = Edit_Reflow(text, n, A.colLimit, out, n + 65);
+        if (m < 0) {
+            /* Wrapping a prefixed/indented line can grow past n + 64. */
+            int need = Edit_Reflow(text, n, A.colLimit, NULL, 0);
+            if (need >= 0) {
+                Pw_Free(out);
+                out = Pw_AllocChars(need + 1);
+                if (out) m = Edit_Reflow(text, n, A.colLimit, out, need + 1);
+            }
+        }
     }
     if (m < 0) {
         NoMemory(L"reflow");
