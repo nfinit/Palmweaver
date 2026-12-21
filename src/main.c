@@ -922,14 +922,16 @@ static void DoNew(void)
     UpdateStatus();
 }
 
-/* Open path into the editor. 1 on success; on failure the document is
+/* Open path into the editor. With reload = 0 (QuickNoteHere, which appends
+ * a newline and reloads at the end), loads the document without painting an
+ * intermediate view at offset 0. 1 on success; on failure the document is
  * unchanged and the user has been told. */
-static int OpenPath(const wchar_t *path)
+static int OpenPathOpt(const wchar_t *path, int reload)
 {
     PwTextInfo info;
     wchar_t m[MSG_CHARS], t[80], took[TOOK_CHARS];
     int st, converted;
-    DWORD t0, tLoad, tView;
+    DWORD t0, tLoad, tView = 0;
 
     SetMsg(L"Opening...");
     t0 = GetTickCount();
@@ -946,10 +948,13 @@ static int OpenPath(const wchar_t *path)
     /* Converting to a forced style: say so, the file differs from now. */
     converted = !info.noNewlines && !info.mixed && A.newline != info.newline;
     Hist_Clear(&A.hist, 1);
-    tView = GetTickCount();
-    View_Reload(0);
-    tView = GetTickCount() - tView;
+    if (reload) {
+        tView = GetTickCount();
+        View_Reload(0);
+        tView = GetTickCount() - tView;
+    }
     TitleChanged();
+    if (!reload) return 1;
 
     /* "Opened: \path (1.4 s)"; with something to warn about, the warning
      * takes the path's place: "Opened (1.4 s): mixed line endings (saves
@@ -983,6 +988,11 @@ static int OpenPath(const wchar_t *path)
     }
     SetMsg(m);
     return 1;
+}
+
+static int OpenPath(const wchar_t *path)
+{
+    return OpenPathOpt(path, 1);
 }
 
 /* Write one setting (its variable, e.g. &A.wrap) to the registry. */
@@ -1263,7 +1273,7 @@ static void QuickNoteHere(void)
 
     if (!PromptSave()) return;
     if (GetFileAttributesW(q.path) != 0xFFFFFFFF) {
-        if (!OpenPath(q.path)) return;   /* told why; the document is unchanged */
+        if (!OpenPathOpt(q.path, 0)) return;   /* told why; the document is unchanged */
     } else {   /* none yet today: a new document with the note's name */
         Doc_Replace(&A.doc, 0, Doc_Length(&A.doc), NULL, 0);   /* no allocation */
         Hist_Clear(&A.hist, 1);

@@ -160,7 +160,6 @@ static struct {
     int guideFirst;   /* first visible row when the first request came */
     int guideTyping;  /* AfterObserved/LoadSlice/Scroll: skip redundant RequestGuide */
     int guidePainted; /* bumped by StripeBand so callers know WM_PAINT drew the stripe */
-    int guideRows;    /* control rows before the observed message */
     int guideX;       /* the stripe's client x; -1 none shown */
 
     HWND sb;          /* the whole-document vertical scrollbar */
@@ -192,6 +191,7 @@ static struct {
 static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 static void SyncSides(void);
 static void Place(void);
+static int  GutterWidthFor(int lines);
 static int Remake(int wrap, int sbOn);
 static void SyncGuide(int force);
 static void PaintGuide(void);
@@ -334,6 +334,17 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
      * Debug menu's toggle went in 0.4.0.86).
      */
     Ctl(WM_SETREDRAW, FALSE, 0);
+    /* Size the gutter for the new document's line count before WM_SETTEXT,
+     * while redraw is off, so SyncGutter doesn't move and repaint the control
+     * a second time right after UpdateWindow below. */
+    if (V.gutter && V.gutterOn && !V.gBusy) {
+        int gw = GutterWidthFor(Doc_LineCount(V.doc));
+        if (gw != V.gutterW) {
+            V.gutterW = gw;
+            Place();
+            V.gCount = -1;
+        }
+    }
     t = GetTickCount();
     V.selfEdit++;
     Ctl(WM_SETTEXT, 0, (LPARAM)V.buf);
@@ -1298,7 +1309,6 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         loadsBefore = V.loads;
         ResetPhases();
         if (V.guideCol) {
-            V.guideRows = (int)Ctl(EM_GETLINECOUNT, 0, 0);
             preFirst = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
         }
         t0 = GetTickCount();
@@ -1647,46 +1657,47 @@ static int FirstRow(int *topY)
 }
 
 /* 1 if control row [idx, idx+len) reaches or crosses V.guideX.
- * Fast paths with word wrap on skip EM_POSFROMCHAR (~3 ms/row on SH3):
+ * Fast paths skip EM_POSFROMCHAR (~3 ms/row on SH3) with both wrap on and
+ * off (horizontal scroll shifts both row start and V.guideX equally, so
+ * the distance from row start to V.guideX is always guideSpan):
  *  - Verified fixed-pitch fonts: pure ASCII rows clear of the boundary.
  *  - Proportional fonts: short non-control rows guaranteed left of guideX
  *    even if every glyph were tmMaxCharWidth wide. */
 static int RowReachesGuide(int idx, int len)
 {
     LRESULT pos;
+    int guideSpan;
 
     if (len <= 0) return 0;
-    if (V.wrap) {
-        if (V.fixedW > 0) {
-            int shortOk = (EDIT_MARGIN + (len + 1) * V.fixedW <= V.guideX);
-            int longOk = (EDIT_MARGIN + (len - 1) * V.fixedW > V.guideX);
-            if (shortOk || longOk) {
-                int docPos = CtlToDoc(idx);
-                if (docPos + len <= V.sl.end) {
-                    int k, ascii = 1;
-                    for (k = 0; k < len; k++) {
-                        wchar_t c = PW_DOC_AT(V.doc, docPos + k);
-                        if (c < 0x20 || c > 0x7E) {
-                            ascii = 0;
-                            break;
-                        }
-                    }
-                    if (ascii) return longOk ? 1 : 0;
-                }
-            }
-        } else if (V.maxCharW > 0 &&
-                   EDIT_MARGIN + (len + 1) * V.maxCharW <= V.guideX) {
+    guideSpan = (V.guideW > 0 ? V.guideW : V.guideCol * V.aveW) - GUIDE_W / 2;
+    if (V.fixedW > 0) {
+        int shortOk = ((len + 1) * V.fixedW <= guideSpan);
+        int longOk = ((len - 1) * V.fixedW > guideSpan);
+        if (shortOk || longOk) {
             int docPos = CtlToDoc(idx);
             if (docPos + len <= V.sl.end) {
-                int k, plain = 1;
+                int k, ascii = 1;
                 for (k = 0; k < len; k++) {
-                    if (PW_DOC_AT(V.doc, docPos + k) < 0x20) {
-                        plain = 0;   /* tabs can expand wider than maxCharW */
+                    wchar_t c = PW_DOC_AT(V.doc, docPos + k);
+                    if (c < 0x20 || c > 0x7E) {
+                        ascii = 0;
                         break;
                     }
                 }
-                if (plain) return 0;
+                if (ascii) return longOk ? 1 : 0;
             }
+        }
+    } else if (V.maxCharW > 0 && (len + 1) * V.maxCharW <= guideSpan) {
+        int docPos = CtlToDoc(idx);
+        if (docPos + len <= V.sl.end) {
+            int k, plain = 1;
+            for (k = 0; k < len; k++) {
+                if (PW_DOC_AT(V.doc, docPos + k) < 0x20) {
+                    plain = 0;   /* tabs can expand wider than maxCharW */
+                    break;
+                }
+            }
+            if (plain) return 0;
         }
     }
     pos = Ctl(EM_POSFROMCHAR, (WPARAM)(idx + len - 1), 0);
@@ -1896,14 +1907,18 @@ static void RequestGuide(int from, int to)
 }
 
 /*
- * After an edit from the keyboard (typing, Delete, paste): the rows it
- * can have repainted run from the selection's old and new rows, less one
- * (word wrap can pull a word up), to one past them; to the bottom if the
- * row count changed or word wrap may have reflowed what follows.
+ * After an edit from the keyboard (typing, Delete, Backspace, Enter, paste):
+ * stripe synchronously from one row above the edit all the way to the bottom
+ * of the viewport. On CE 2.11 (WorkPad z50, 29-row VGA) the EDIT control
+ * repaints rows below the edited line directly via GetDC even when the total
+ * row count does not change, leaving gaps at n+1 or wiping the stripe from
+ * n+1 downward if we stop at the edited paragraph's last row. With
+ * RowReachesGuide's fast paths and coalesced FillRect runs in StripeRows,
+ * covering lo-1..GUIDE_ROW_MAX stays one FillRect for bare rows.
  */
 static void GuideAfterEdit(void)
 {
-    int s, e, a, b, c, lo, top, rowsNow;
+    int s, e, a, b, c, lo;
 
     GetCtlSel(&s, &e);
     a = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)V.preCtlStart, 0);
@@ -1911,31 +1926,7 @@ static void GuideAfterEdit(void)
     c = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)e, 0);
     lo = a < b ? a : b;
     if (c < lo) lo = c;
-    top = a > b ? a : b;
-    if (c > top) top = c;
-    rowsNow = (int)Ctl(EM_GETLINECOUNT, 0, 0);
-    /* Paint the affected rows synchronously in one coalesced pass: no
-     * redundant posted RequestGuide on top (if the EDIT invalidated a wider
-     * region instead of drawing directly, WM_PAINT -> StripeBand covers it).
-     * With word wrap on and unchanged row count, words can reflow through
-     * the rest of the edited paragraph, but never past its hard newline;
-     * bound the pass to that paragraph's last row instead of the whole
-     * viewport (~20 ms/char saved on normal 1-row lines, 620LX pwbench). */
-    if (rowsNow != V.guideRows) {
-        StripeRows(lo > 0 ? lo - 1 : 0, GUIDE_ROW_MAX);
-    } else if (V.wrap) {
-        int paraRow = GUIDE_ROW_MAX;
-        if (V.doc) {
-            int docPos = CtlToDoc(e);
-            int paraEnd = Doc_LineEnd(V.doc, Doc_LineFromPos(V.doc, docPos));
-            if (paraEnd > V.sl.end) paraEnd = V.sl.end;
-            paraRow = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)DocToCtl(paraEnd), 0);
-            if (paraRow < top) paraRow = top;
-        }
-        StripeRows(lo > 0 ? lo - 1 : 0, paraRow);
-    } else {
-        StripeRows(lo > 0 ? lo - 1 : 0, top);
-    }
+    StripeRows(lo > 0 ? lo - 1 : 0, GUIDE_ROW_MAX);
 }
 
 /*
