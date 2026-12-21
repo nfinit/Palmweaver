@@ -63,21 +63,25 @@ int  Edit_DateTime(int which, int year, int month, int day, int hour, int minute
 
 /* Reflow: the range to work on. With a selection, it is extended to
  * whole lines (a selection ending at a line start keeps that line out).
- * Without one, the paragraph around pos (nano-style: bounded by blank
- * lines, horizontal rules, comment/quote prefix changes, list markers,
- * and indentation changes). Returns 0 if there is nothing to reflow (the
- * caret on a blank or rule line). */
+ * Without one, the paragraph around pos, bounded by blank lines,
+ * horizontal rules, bare list markers, comment/quote prefix changes,
+ * list markers, and indentation changes (indented lines may continue
+ * at column 0 for first-line-indented prose and AutoWrap breaks).
+ * Returns 0 if there is nothing to reflow (caret on a blank or
+ * standalone rule/marker line). */
 int  Edit_ReflowRange(const PwDoc *d, int selStart, int selEnd, int *start, int *end);
 
-/* Reflow text[0..n) to `width` columns (20-200, clamped) into out:
- * paragraphs (nano-style: respecting blank lines, horizontal rules,
- * comment/quote prefixes // # ; > %, list items, and indentation) have
- * their lines joined, body whitespace collapsed to single spaces, and
- * words wrapped greedily while preserving prefixes and continuation
- * indents; a word longer than the remaining width gets a line to itself.
- * Blank lines and rule lines stay; a final line break stays. Pass
- * out == NULL to measure the required length (excluding NUL). Returns
- * the output length, or -1 on invalid arguments or if cap is too small. */
-int  Edit_Reflow(const wchar_t *text, int n, int width, wchar_t *out, int cap);
+/* Reflow text[0..n) to `width` columns (20-200, clamped) with `tabSize`
+ * column tab stops (1-8, clamped) into out: paragraphs (respecting blank
+ * lines, horizontal rules, bare list markers, comment/quote prefixes
+ * // # ; > %, list items, and indentation) have their lines joined, body
+ * whitespace collapsed to single spaces, and words wrapped greedily while
+ * preserving prefixes and continuation indents (avoiding breaks right
+ * before words that would parse as markers or prefixes); a word longer
+ * than the remaining width gets a line to itself. Blank and standalone
+ * lines stay; a final line break stays. Pass out == NULL to measure the
+ * required length (excluding NUL). Returns the output length, or -1 on
+ * invalid arguments or if cap is too small. */
+int  Edit_Reflow(const wchar_t *text, int n, int width, int tabSize, wchar_t *out, int cap);
 
 #endif /* EDITOPS_H */

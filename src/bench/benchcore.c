@@ -1410,7 +1410,7 @@ int Bench_RunCore(PwBenchLog *log, int profile, PwBenchTickFn tick,
                 reps = 0;
                 t0 = tick(ctx);
                 do {
-                    outLen = Edit_Reflow(inBuf, chunk, 72, outBuf, chunk + 2048);
+                    outLen = Edit_Reflow(inBuf, chunk, 72, 4, outBuf, chunk + 2048);
                     reps++;
                     ms = tick(ctx) - t0;
                 } while (ms < TARGET_SAMPLE_MS && reps < 256UL);

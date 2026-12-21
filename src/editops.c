@@ -48,10 +48,94 @@ static int IsBlankChar(wchar_t c)
     return c == L' ' || c == L'\t';
 }
 
+/* ---- Paragraph classification shared by AutoWrap and Reflow --------- */
+
+typedef struct LineSrc {
+    const PwDoc *doc;
+    const wchar_t *buf;
+    int start;
+    int len;
+} LineSrc;
+
+typedef struct LineMeta {
+    int quoteLen;    /* [0, quoteLen): comment/quote prefix, ending on non-blank */
+    int indentLen;   /* [quoteLen, bodyStart): blanks after quote prefix */
+    int bodyStart;   /* quoteLen + indentLen */
+    int bulletLen;   /* [bodyStart, bodyStart + bulletLen): list marker + blanks */
+    int isBlank;     /* 1 if only blanks follow quoteLen */
+    int isStand;     /* 1 if standalone line (rule or bare list marker) */
+} LineMeta;
+
+static wchar_t LineAt(const LineSrc *s, int i)
+{
+    return s->doc ? PW_DOC_AT(s->doc, s->start + i) : s->buf[s->start + i];
+}
+
+static void DocLineSrc(const PwDoc *d, int line, LineSrc *s)
+{
+    s->doc = d;
+    s->buf = NULL;
+    s->start = Doc_LineStart(d, line);
+    s->len = Doc_LineEnd(d, line) - s->start;
+}
+
+static void BufLineSrc(const wchar_t *text, int start, int end, LineSrc *s)
+{
+    s->doc = NULL;
+    s->buf = text;
+    s->start = start;
+    s->len = end - start;
+}
+
+/* Would placing this non-blank word at the start of a line make ParseLine
+ * read it as a comment/quote prefix, horizontal rule, or list marker? */
+static int WordIsLineStartHazard(const LineSrc *s, int off, int len)
+{
+    wchar_t c;
+    int i, allSame;
+
+    if (len <= 0) return 0;
+    c = LineAt(s, off);
+    if (c == L'/' && len >= 2 && LineAt(s, off + 1) == L'/') return 1;
+    if (c == L'#' || c == L';' || c == L'>' || c == L'%') {
+        allSame = 1;
+        for (i = 1; i < len; i++) {
+            if (LineAt(s, off + i) != c) {
+                allSame = 0;
+                break;
+            }
+        }
+        if (allSame) return 1;
+    }
+    if ((c == L'-' || c == L'=' || c == L'_' || c == L'*') && len >= 3) {
+        allSame = 1;
+        for (i = 1; i < len; i++) {
+            if (LineAt(s, off + i) != c) {
+                allSame = 0;
+                break;
+            }
+        }
+        if (allSame) return 1;
+    }
+    if (len == 1 && (c == L'-' || c == L'*' || c == L'+')) return 1;
+    if (len >= 2 && len <= 4 && c >= L'0' && c <= L'9') {
+        wchar_t last = LineAt(s, off + len - 1);
+        if (last == L'.' || last == L')') {
+            for (i = 1; i < len - 1; i++) {
+                wchar_t d = LineAt(s, off + i);
+                if (d < L'0' || d > L'9') return 0;
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int Edit_AutoWrap(const PwDoc *d, int caret, int width, int tabSize, int *start, int *end)
 {
-    int p, ls, col = 0, seenText = 0, runStart = -1, runCol = 0;
-    int best = -1, bestEnd = -1, first = -1, firstEnd = -1;
+    int p, ls, le, col = 0, seenText = 0, runStart = -1, runCol = 0;
+    int best = -1, bestEnd = -1, prevBest = -1, prevBestEnd = -1;
+    int first = -1, firstEnd = -1;
     wchar_t c;
 
     if (width < 1 || caret < 1 || caret > Doc_Length(d)) return 0;
@@ -72,6 +156,8 @@ int Edit_AutoWrap(const PwDoc *d, int caret, int width, int tabSize, int *start,
         } else {
             if (runStart >= 0) {   /* the run [runStart, p) ends */
                 if (runCol <= width) {
+                    prevBest = best;
+                    prevBestEnd = bestEnd;
                     best = runStart;
                     bestEnd = p;
                 } else if (first < 0) {
@@ -85,6 +171,33 @@ int Edit_AutoWrap(const PwDoc *d, int caret, int width, int tabSize, int *start,
         }
     }
     if (col <= width) return 0;
+    if (best >= 0 && prevBest >= 0) {
+        /* Avoid breaking right before a word that would parse as a marker or
+         * prefix at line start, if pulling the prior word down fits width. */
+        LineSrc docSrc;
+        int wEnd, pwEnd, newCol = 0;
+
+        docSrc.doc = d;
+        docSrc.buf = NULL;
+        docSrc.start = 0;
+        docSrc.len = Doc_Length(d);
+
+        le = Doc_LineEnd(d, Doc_LineFromPos(d, caret));
+        for (wEnd = bestEnd; wEnd < le && !IsBlankChar(PW_DOC_AT(d, wEnd)); wEnd++) {}
+        if (WordIsLineStartHazard(&docSrc, bestEnd, wEnd - bestEnd)) {
+            for (pwEnd = prevBestEnd; pwEnd < le && !IsBlankChar(PW_DOC_AT(d, pwEnd)); pwEnd++) {}
+            if (!WordIsLineStartHazard(&docSrc, prevBestEnd, pwEnd - prevBestEnd)) {
+                for (p = prevBestEnd; p < caret; p++) {
+                    c = PW_DOC_AT(d, p);
+                    newCol += (c == L'\t') ? tabSize - newCol % tabSize : 1;
+                }
+                if (newCol <= width) {
+                    best = prevBest;
+                    bestEnd = prevBestEnd;
+                }
+            }
+        }
+    }
     if (best < 0) {
         best = first;
         bestEnd = firstEnd;
@@ -168,44 +281,7 @@ static int IsBlank(wchar_t c)
     return c == L' ' || c == L'\t';
 }
 
-/* ---- nano-style paragraph classification for Reflow ----------------- */
-
-typedef struct LineSrc {
-    const PwDoc *doc;
-    const wchar_t *buf;
-    int start;
-    int len;
-} LineSrc;
-
-typedef struct LineMeta {
-    int quoteLen;    /* [0, quoteLen): comment/quote prefix, ending on non-blank */
-    int indentLen;   /* [quoteLen, bodyStart): blanks after quote prefix */
-    int bodyStart;   /* quoteLen + indentLen */
-    int bulletLen;   /* [bodyStart, bodyStart + bulletLen): list marker + blanks */
-    int isBlank;     /* 1 if only blanks follow quoteLen */
-    int isStand;     /* 1 if standalone line (rule or bare list marker) */
-} LineMeta;
-
-static wchar_t LineAt(const LineSrc *s, int i)
-{
-    return s->doc ? PW_DOC_AT(s->doc, s->start + i) : s->buf[s->start + i];
-}
-
-static void DocLineSrc(const PwDoc *d, int line, LineSrc *s)
-{
-    s->doc = d;
-    s->buf = NULL;
-    s->start = Doc_LineStart(d, line);
-    s->len = Doc_LineEnd(d, line) - s->start;
-}
-
-static void BufLineSrc(const wchar_t *text, int start, int end, LineSrc *s)
-{
-    s->doc = NULL;
-    s->buf = text;
-    s->start = start;
-    s->len = end - start;
-}
+/* ---- Paragraph boundary classification for Reflow ------------------- */
 
 static int SameLineSpan(const LineSrc *a, int aOff, int aLen,
                         const LineSrc *b, int bOff, int bLen)
@@ -230,7 +306,7 @@ static void ParseLine(const LineSrc *s, LineMeta *m)
     m->isBlank = 0;
     m->isStand = 0;
 
-    /* Leading repeated comment/quote tokens: //, #, ;, >, % (nano-style).
+    /* Leading repeated comment/quote tokens: //, #, ;, >, %.
      * #, ;, >, % require a blank or EOL afterwards so C directives such as
      * #include / #define are not mistaken for comments. */
     while (p < s->len) {
@@ -300,8 +376,9 @@ static void ParseLine(const LineSrc *s, LineMeta *m)
             if (k < s->len) m->bulletLen = k - p;
             else m->isStand = 1;
         } else if (c >= L'0' && c <= L'9') {
+            /* 1-3 digits so 4-digit years like "1995." are not list items. */
             k = p + 1;
-            while (k < s->len && k - p < 4 &&
+            while (k < s->len && k - p < 3 &&
                    LineAt(s, k) >= L'0' && LineAt(s, k) <= L'9') k++;
             if (k < s->len && (LineAt(s, k) == L'.' || LineAt(s, k) == L')') &&
                 (k + 1 >= s->len || IsBlank(LineAt(s, k + 1)))) {
@@ -338,6 +415,9 @@ static int CanContinuePara(const LineSrc *p0Src, const LineMeta *p0,
     /* Exact same indentation after the quote prefix. */
     if (SameLineSpan(p0Src, p0->quoteLen, p0->indentLen,
                      curSrc, cur->quoteLen, cur->indentLen)) return 1;
+
+    /* First-line-indented prose or indented line broken at column 0 by AutoWrap. */
+    if (p0->indentLen > 0 && cur->indentLen == 0) return 1;
 
     /* Hanging indent under a bullet: p0's indent plus (marker + 1) spaces. */
     if (p0->bulletLen > 0) {
@@ -429,12 +509,12 @@ int Edit_ReflowRange(const PwDoc *d, int selStart, int selEnd, int *start, int *
     return 1;
 }
 
-static int SpanCols(const wchar_t *s, int len, int startCol)
+static int SpanCols(const wchar_t *s, int len, int startCol, int tabSize)
 {
     int i, col = startCol;
 
     for (i = 0; i < len; i++) {
-        if (s[i] == L'\t') col += 4 - (col % 4);
+        if (s[i] == L'\t') col += tabSize - (col % tabSize);
         else col++;
     }
     return col;
@@ -466,10 +546,15 @@ static int EmitSpan(wchar_t *out, int cap, int *o, const wchar_t *src, int len)
 static int EmitParagraph(const wchar_t *text, int paraStart, int paraEnd,
                          const LineSrc *p0Src, const LineMeta *p0,
                          const wchar_t *contIndent, int contIndentLen,
-                         int width, wchar_t *out, int cap, int *o, int *outLines)
+                         int width, int tabSize,
+                         wchar_t *out, int cap, int *o, int *outLines)
 {
     int i = paraStart, col = 0, wordsOnLine = 0, firstOutLine = 1;
-    int lineEnd, k, ws, wlen, markLen;
+    int prevWordO = 0, prevWs = 0, prevWlen = 0, prevHazard = 0;
+    int lineEnd, k, ws, wlen, markLen, contCol;
+
+    contCol = SpanCols(text + p0Src->start, p0->quoteLen, 0, tabSize);
+    contCol = SpanCols(contIndent, contIndentLen, contCol, tabSize);
 
     while (i <= paraEnd) {
         LineSrc ls;
@@ -483,15 +568,19 @@ static int EmitParagraph(const wchar_t *text, int paraStart, int paraEnd,
         if (i == paraStart && lm.bulletLen > 0) k += lm.bulletLen;
 
         while (k < lineEnd) {
+            int haz;
+
             while (k < lineEnd && IsBlank(text[k])) k++;
             if (k >= lineEnd) break;
             for (ws = k; k < lineEnd && !IsBlank(text[k]); k++) {}
             wlen = k - ws;
+            haz = WordIsLineStartHazard(&ls, ws - i, wlen) ||
+                  (p0->quoteLen > 0 && contIndentLen == 0 && text[ws] == L'/');
 
             if (firstOutLine) {
                 if ((*outLines)++ > 0 && !EmitChar(out, cap, o, L'\n')) return 0;
                 if (!EmitSpan(out, cap, o, text + p0Src->start, p0->quoteLen + p0->indentLen)) return 0;
-                col = SpanCols(text + p0Src->start, p0->quoteLen + p0->indentLen, 0);
+                col = SpanCols(text + p0Src->start, p0->quoteLen + p0->indentLen, 0, tabSize);
                 if (p0->bulletLen > 0) {
                     /* Normalize bullet trailing whitespace to one single space. */
                     markLen = p0->bulletLen;
@@ -505,20 +594,36 @@ static int EmitParagraph(const wchar_t *text, int paraStart, int paraEnd,
                 firstOutLine = 0;
                 wordsOnLine = 0;
             } else if (wordsOnLine > 0 && col + 1 + wlen <= width) {
+                prevWordO = *o;
                 if (!EmitChar(out, cap, o, L' ')) return 0;
                 col++;
             } else if (wordsOnLine > 0) {
+                /* Avoid starting a continuation line with a marker/prefix word
+                 * by pulling the preceding safe word down when both fit. */
+                int pullPrev = (haz && wordsOnLine >= 2 && !prevHazard &&
+                                contCol + prevWlen + 1 + wlen <= width);
+                if (pullPrev) *o = prevWordO;
                 if ((*outLines)++ > 0 && !EmitChar(out, cap, o, L'\n')) return 0;
                 if (!EmitSpan(out, cap, o, text + p0Src->start, p0->quoteLen)) return 0;
-                col = SpanCols(text + p0Src->start, p0->quoteLen, 0);
                 if (!EmitSpan(out, cap, o, contIndent, contIndentLen)) return 0;
-                col = SpanCols(contIndent, contIndentLen, col);
+                col = contCol;
                 wordsOnLine = 0;
+                if (pullPrev) {
+                    if (!EmitSpan(out, cap, o, text + prevWs, prevWlen)) return 0;
+                    col += prevWlen;
+                    wordsOnLine = 1;
+                    prevWordO = *o;
+                    if (!EmitChar(out, cap, o, L' ')) return 0;
+                    col++;
+                }
             }
 
             if (!EmitSpan(out, cap, o, text + ws, wlen)) return 0;
             col += wlen;
             wordsOnLine++;
+            prevWs = ws;
+            prevWlen = wlen;
+            prevHazard = haz;
         }
 
         if (lineEnd >= paraEnd) break;
@@ -527,12 +632,14 @@ static int EmitParagraph(const wchar_t *text, int paraStart, int paraEnd,
     return 1;
 }
 
-int Edit_Reflow(const wchar_t *text, int n, int width, wchar_t *out, int cap)
+int Edit_Reflow(const wchar_t *text, int n, int width, int tabSize, wchar_t *out, int cap)
 {
     int i = 0, o = 0, outLines = 0, trailing, body;
 
     if (width < 20) width = 20;
     if (width > 200) width = 200;
+    if (tabSize < 1) tabSize = 1;
+    if (tabSize > 8) tabSize = 8;
     if (n < 0 || (n > 0 && !text) || (out && cap < 1)) return -1;
     if (n == 0) {
         if (out) out[0] = 0;
@@ -593,7 +700,7 @@ int Edit_Reflow(const wchar_t *text, int n, int width, wchar_t *out, int cap)
         }
 
         if (!EmitParagraph(text, i, paraEnd, &s0, &m0, contIndent, contIndentLen,
-                           width, out, cap, &o, &outLines)) return -1;
+                           width, tabSize, out, cap, &o, &outLines)) return -1;
         if (paraEnd >= body) break;
         i = paraEnd + 1;
     }
