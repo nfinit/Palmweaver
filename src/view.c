@@ -202,7 +202,7 @@ static void GuideDue(void);
 static void MeasureGuide(void);
 static int MayPaintRows(UINT msg, WPARAM wp);
 static void GuideAfterEdit(void);
-static void AutoWrap(WPARAM ch);
+static int  AutoWrap(WPARAM ch);
 static void DropGuide(void);
 
 /* ---- small helpers -------------------------------------------------- */
@@ -364,7 +364,22 @@ static void LoadSlice(const PwSlice *want, int selS, int selE, int anchor, int r
      * (0.4.0.21), and EM_SCROLLCARET under WM_SETREDRAW FALSE is the
      * suspect. EM_LINESCROLL under the freeze is proven by every scroll.
      */
-    if (row < 0) {
+    if (row == -2) {
+        /* Pin anchor at row 0, then pull selE back on screen if it fell off
+         * (e.g. font size grew or word wrap expanded lines above the caret). */
+        int vis = VisibleRows();
+        if (vis < 1) vis = 1;
+        line = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)DocToCtl(anchor), 0);
+        first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+        if (line != first) Ctl(EM_LINESCROLL, 0, (LPARAM)(line - first));
+        first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+        line = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)DocToCtl(selE), 0);
+        if (line < first) {
+            Ctl(EM_LINESCROLL, 0, (LPARAM)(line - first));
+        } else if (line >= first + vis) {
+            Ctl(EM_LINESCROLL, 0, (LPARAM)(line - (first + vis - 1)));
+        }
+    } else if (row < 0) {
         anchor = selS;
         line = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)DocToCtl(anchor), 0);
         first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
@@ -1170,6 +1185,7 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     LRESULT r;
     RECT band;
     int observe, s, e, loadsBefore = 0, restripe = 0, twice = 0;
+    int wrapped = 0, preFirst = 0;
     DWORD t0 = 0, t1 = 0;
 
     /* The indicator's rows, once per burst of messages (RequestGuide). */
@@ -1281,7 +1297,10 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         V.synced = 0;
         loadsBefore = V.loads;
         ResetPhases();
-        if (V.guideCol) V.guideRows = (int)Ctl(EM_GETLINECOUNT, 0, 0);
+        if (V.guideCol) {
+            V.guideRows = (int)Ctl(EM_GETLINECOUNT, 0, 0);
+            preFirst = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+        }
         t0 = GetTickCount();
     }
     /*
@@ -1311,7 +1330,7 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (observe) {
             V.guideTyping = 1;   /* SyncSides inside: rows requested below */
             AfterObserved(msg);
-            if (msg == WM_CHAR) AutoWrap(wp);
+            if (msg == WM_CHAR) wrapped = AutoWrap(wp);
             V.guideTyping = 0;
             if (V.timing) ReportTiming(t1 - t0, loadsBefore);
         } else if (V.scrolled) {
@@ -1330,8 +1349,14 @@ static LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 SyncGuide(0);
             }
             if (MayPaintRows(msg, wp)) {
-                if (observe && ChangesText(msg)) GuideAfterEdit();
-                else RequestGuide(-1, -1);
+                if (wrapped || (observe && ChangesText(msg) &&
+                    (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0) != preFirst)) {
+                    StripeRows(0, GUIDE_ROW_MAX);
+                } else if (observe && ChangesText(msg)) {
+                    GuideAfterEdit();
+                } else {
+                    RequestGuide(-1, -1);
+                }
             }
         }
         if (twice) TwiceNote();
@@ -1923,21 +1948,21 @@ static void GuideAfterEdit(void)
  * again, as in 0.3, because a View command shouldn't change the text
  * (WIG 95 ch. 7, "The View Menu").
  */
-static void AutoWrap(WPARAM ch)
+static int AutoWrap(WPARAM ch)
 {
     int s, e, ws, we, caret;
 
-    if (!V.wrapCol || V.kind != HIST_TYPING || ch <= 32 || ch == 127) return;
+    if (!V.wrapCol || V.kind != HIST_TYPING || ch <= 32 || ch == 127) return 0;
     /* Only after the character really went in at the caret. */
     GetDocSel(&s, &e);
-    if (s != e || s < 1 || PW_DOC_AT(V.doc, s - 1) != (wchar_t)ch) return;
-    if (!Edit_AutoWrap(V.doc, s, V.wrapCol, V.tabChars > 0 ? V.tabChars : 8, &ws, &we)) return;
+    if (s != e || s < 1 || PW_DOC_AT(V.doc, s - 1) != (wchar_t)ch) return 0;
+    if (!Edit_AutoWrap(V.doc, s, V.wrapCol, V.tabChars > 0 ? V.tabChars : 8, &ws, &we)) return 0;
 
     Hist_Seal(V.hist);
     Doc_ChangeReset(V.doc);
     if (Hist_Edit(V.hist, V.doc, ws, we, L"\n", 1, HIST_OTHER, s, s) != PW_OK) {
         Problem(VIEW_PROBLEM_NOMEM);
-        return;
+        return 0;
     }
     caret = s - (we - ws) + 1;
     SyncFromDoc(caret, caret);
@@ -1945,6 +1970,7 @@ static void AutoWrap(WPARAM ch)
     if (Hist_TakeDropped(V.hist)) Problem(VIEW_PROBLEM_HISTDROP);
     NotifyText();
     NotifyCaret();
+    return 1;
 }
 
 /* Messages after which the control may have repainted rows directly (not
@@ -2333,10 +2359,13 @@ void View_Reload(int caret)
 static int Remake(int wrap, int sbOn)
 {
     HWND old = V.hwnd;
-    int s, e, top, oldWrap = V.wrap, oldSb = V.sbOn;
+    int s, e, first, top, caretRow, caretVis, oldWrap = V.wrap, oldSb = V.sbOn;
 
     GetDocSel(&s, &e);
-    top = CtlToDoc((int)Ctl(EM_LINEINDEX, (WPARAM)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0), 0));
+    first = (int)Ctl(EM_GETFIRSTVISIBLELINE, 0, 0);
+    top = CtlToDoc((int)Ctl(EM_LINEINDEX, (WPARAM)first, 0));
+    caretRow = (int)Ctl(EM_LINEFROMCHAR, (WPARAM)DocToCtl(e), 0);
+    caretVis = (caretRow >= first && caretRow < first + VisibleRows());
 
     V.hwnd = NULL;
     DestroyWindow(old);
@@ -2347,7 +2376,12 @@ static int Remake(int wrap, int sbOn)
         V.sbOn = oldSb;
         if (!MakeEdit()) return 0;
     }
-    LoadAround(top, s, e, 0, 0, LEAD_TOP_DOWN);
+    if (V.gutterOn) V.gutterW = GutterWidthFor(Doc_LineCount(V.doc));
+    Place();
+    LoadAround(top, s, e, caretVis ? -2 : 0, 0, LEAD_TOP_DOWN);
+    if (caretVis && (e < V.sl.start || e > V.sl.end)) {
+        LoadAround(e, s, e, -1, 0, LEAD_CENTRE);
+    }
     SetFocus(V.hwnd);
     return V.wrap == wrap && V.sbOn == sbOn;
 }
