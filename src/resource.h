@@ -14,7 +14,7 @@
 #ifndef RC_INVOKED
 /* Version: MAJOR.MINOR.PATCH.BUILD during development. Bump BUILD for
  * every logic change (it is how a successful sync to the NT4 VM is seen). */
-#define PALMWEAVER_VERSION      L"0.4.1.20"
+#define PALMWEAVER_VERSION      L"0.4.1.21"
 
 /*
  * Debug menu (timing readout, volumes, window geometry): development

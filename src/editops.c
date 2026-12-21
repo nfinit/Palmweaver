@@ -62,8 +62,9 @@ typedef struct LineMeta {
     int indentLen;   /* [quoteLen, bodyStart): blanks after quote prefix */
     int bodyStart;   /* quoteLen + indentLen */
     int bulletLen;   /* [bodyStart, bodyStart + bulletLen): list marker + blanks */
+    int startsPara;  /* 1 if line begins a new entry (timestamp or short date) */
     int isBlank;     /* 1 if only blanks follow quoteLen */
-    int isStand;     /* 1 if standalone line (rule or bare list marker) */
+    int isStand;     /* 1 if standalone line (rule, bare marker, or bare date/time) */
 } LineMeta;
 
 static wchar_t LineAt(const LineSrc *s, int i)
@@ -87,8 +88,104 @@ static void BufLineSrc(const wchar_t *text, int start, int end, LineSrc *s)
     s->len = end - start;
 }
 
+static int IsDigitChar(wchar_t c)
+{
+    return c >= L'0' && c <= L'9';
+}
+
+/* Matches H:MM or HH:MM (0..23 : 00..59), with optional attached AM/PM. */
+static int IsTimeWord(const LineSrc *s, int off, int len)
+{
+    int h, m, colon;
+
+    if (len >= 6 && len <= 7) {
+        wchar_t a = LineAt(s, off + len - 2);
+        wchar_t b = LineAt(s, off + len - 1);
+        if ((a == L'A' || a == L'a' || a == L'P' || a == L'p') &&
+            (b == L'M' || b == L'm')) {
+            len -= 2;
+        }
+    }
+    if (len != 4 && len != 5) return 0;
+    colon = len - 3;
+    if (LineAt(s, off + colon) != L':') return 0;
+    if (!IsDigitChar(LineAt(s, off)) ||
+        !IsDigitChar(LineAt(s, off + colon + 1)) ||
+        !IsDigitChar(LineAt(s, off + colon + 2))) return 0;
+    if (colon == 2) {
+        if (!IsDigitChar(LineAt(s, off + 1))) return 0;
+        h = (LineAt(s, off) - L'0') * 10 + (LineAt(s, off + 1) - L'0');
+    } else {
+        h = LineAt(s, off) - L'0';
+    }
+    m = (LineAt(s, off + colon + 1) - L'0') * 10 +
+        (LineAt(s, off + colon + 2) - L'0');
+    return h <= 23 && m <= 59;
+}
+
+static int IsAmPmWord(const LineSrc *s, int off, int len)
+{
+    wchar_t c0, c1;
+
+    if (len != 2) return 0;
+    c0 = LineAt(s, off);
+    c1 = LineAt(s, off + 1);
+    return (c0 == L'A' || c0 == L'a' || c0 == L'P' || c0 == L'p') &&
+           (c1 == L'M' || c1 == L'm');
+}
+
+/* Matches numeric short dates using a consistent separator (-, /, .):
+ * YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD, or MM/DD/YY(YY) / DD.MM.YY(YY).
+ * Dotted 2-digit years require zero-padded DD.MM.YY so versions like 2.4.18
+ * are not treated as dates. */
+static int IsShortDateWord(const LineSrc *s, int off, int len)
+{
+    int p = off, end = off + len;
+    int g[3], n[3], idx;
+    wchar_t sep = 0;
+
+    if (len < 6 || len > 10) return 0;
+    for (idx = 0; idx < 3; idx++) {
+        int val = 0, cnt = 0;
+
+        while (p < end && IsDigitChar(LineAt(s, p))) {
+            if (cnt < 4) val = val * 10 + (LineAt(s, p) - L'0');
+            cnt++;
+            p++;
+        }
+        if (cnt < 1 || cnt > 4) return 0;
+        g[idx] = val;
+        n[idx] = cnt;
+        if (idx < 2) {
+            wchar_t c;
+            if (p >= end) return 0;
+            c = LineAt(s, p++);
+            if (c != L'-' && c != L'/' && c != L'.') return 0;
+            if (idx == 0) sep = c;
+            else if (c != sep) return 0;
+        }
+    }
+    if (p != end) return 0;
+
+    /* Year-first: YYYY-MM-DD, YYYY/MM/DD, YYYY.MM.DD */
+    if (n[0] == 4) {
+        return g[0] >= 1000 &&
+               n[1] <= 2 && g[1] >= 1 && g[1] <= 12 &&
+               n[2] <= 2 && g[2] >= 1 && g[2] <= 31;
+    }
+    /* Day/month-first: M/D/YY(YY), DD-MM-YY(YY), DD.MM.YY, D.M.YYYY */
+    if (n[0] <= 2 && n[1] <= 2 && (n[2] == 2 || n[2] == 4)) {
+        if (sep == L'.' && n[2] == 2 && (n[0] != 2 || n[1] != 2)) return 0;
+        if (n[2] == 4 && g[2] < 1000) return 0;
+        if (g[0] < 1 || g[0] > 31 || g[1] < 1 || g[1] > 31) return 0;
+        return g[0] <= 12 || g[1] <= 12;
+    }
+    return 0;
+}
+
 /* Would placing this non-blank word at the start of a line make ParseLine
- * read it as a comment/quote prefix, horizontal rule, or list marker? */
+ * read it as a comment/quote prefix, horizontal rule, list marker, or
+ * leading timestamp/short date? */
 static int WordIsLineStartHazard(const LineSrc *s, int off, int len)
 {
     wchar_t c;
@@ -128,6 +225,7 @@ static int WordIsLineStartHazard(const LineSrc *s, int off, int len)
             return 1;
         }
     }
+    if (IsTimeWord(s, off, len) || IsShortDateWord(s, off, len)) return 1;
     return 0;
 }
 
@@ -303,6 +401,7 @@ static void ParseLine(const LineSrc *s, LineMeta *m)
     m->indentLen = 0;
     m->bodyStart = 0;
     m->bulletLen = 0;
+    m->startsPara = 0;
     m->isBlank = 0;
     m->isStand = 0;
 
@@ -389,6 +488,50 @@ static void ParseLine(const LineSrc *s, LineMeta *m)
             }
         }
     }
+
+    /* Leading numeric timestamp or short date (e.g. 13:56, 1:56 PM,
+     * 2026-12-21, 12/21/2026, 2026-12-21 13:56): starts a new entry when
+     * followed by text, or stays standalone when it is the entire line. */
+    if (m->bulletLen == 0 && !m->isStand) {
+        int w1e = p, next;
+
+        while (w1e < s->len && !IsBlank(LineAt(s, w1e))) w1e++;
+        if (IsTimeWord(s, p, w1e - p)) {
+            next = w1e;
+            while (next < s->len && IsBlank(LineAt(s, next))) next++;
+            if (next < s->len) {
+                int w2e = next;
+                while (w2e < s->len && !IsBlank(LineAt(s, w2e))) w2e++;
+                if (IsAmPmWord(s, next, w2e - next)) {
+                    next = w2e;
+                    while (next < s->len && IsBlank(LineAt(s, next))) next++;
+                }
+            }
+            if (next >= s->len) m->isStand = 1;
+            else m->startsPara = 1;
+        } else if (IsShortDateWord(s, p, w1e - p)) {
+            next = w1e;
+            while (next < s->len && IsBlank(LineAt(s, next))) next++;
+            if (next < s->len) {
+                int w2e = next;
+                while (w2e < s->len && !IsBlank(LineAt(s, w2e))) w2e++;
+                if (IsTimeWord(s, next, w2e - next)) {
+                    next = w2e;
+                    while (next < s->len && IsBlank(LineAt(s, next))) next++;
+                    if (next < s->len) {
+                        int w3e = next;
+                        while (w3e < s->len && !IsBlank(LineAt(s, w3e))) w3e++;
+                        if (IsAmPmWord(s, next, w3e - next)) {
+                            next = w3e;
+                            while (next < s->len && IsBlank(LineAt(s, next))) next++;
+                        }
+                    }
+                }
+            }
+            if (next >= s->len) m->isStand = 1;
+            else m->startsPara = 1;
+        }
+    }
 }
 
 /* Canonical hanging indent width for a bullet line: marker + 1 space. */
@@ -409,7 +552,7 @@ static int CanContinuePara(const LineSrc *p0Src, const LineMeta *p0,
                            const LineSrc *curSrc, const LineMeta *cur)
 {
     if (p0->isBlank || p0->isStand || cur->isBlank || cur->isStand) return 0;
-    if (cur->bulletLen > 0) return 0;
+    if (cur->bulletLen > 0 || cur->startsPara) return 0;
     if (!SameLineSpan(p0Src, 0, p0->quoteLen, curSrc, 0, cur->quoteLen)) return 0;
 
     /* Exact same indentation after the quote prefix. */

@@ -298,6 +298,84 @@ void suite_editops_reflow(void)
     CHECK_EQ_INT(e, 48);
     Doc_Free(&d);
 
+    /* Timestamp & numeric short-date boundaries (Quick Notes / Ctrl+'). */
+    {
+        static const wchar_t qnote[] =
+            L"13:24 Snowflake Iceberg integration\n"
+            L"- some text\n"
+            L"- more notes\n"
+            L"13:56 Snowflake new account setup\n"
+            L"- some text\n"
+            L"- some notes";
+        static const wchar_t proseTime[] =
+            L"We met in the hallway at 13:56 to review the setup notes.";
+        static const wchar_t proseDate[] =
+            L"We shipped the release on 2026-12-21 after testing.";
+        wchar_t pass2[512];
+        int qlen = lstrlenW(qnote);
+        int m1, m2;
+
+        /* Tight timestamped entries with bullets survive full-buffer Reflow. */
+        CHECK_EQ_INT(Edit_Reflow(qnote, qlen, 60, 4, out, 512), qlen);
+        CHECK_EQ_WSTR(out, qnote);
+
+        /* Wrapped continuation lines still rejoin under a timestamped entry. */
+        CHECK_EQ_INT(Edit_Reflow(L"13:24 Snowflake Iceberg\nintegration notes\n- bullet",
+                                 50, 60, 4, out, 512), 50);
+        CHECK_EQ_WSTR(out, L"13:24 Snowflake Iceberg integration notes\n- bullet");
+
+        /* 12-hour times and ISO / US / EU short dates work as headers and entries. */
+        CHECK_EQ_INT(Edit_Reflow(L"2026-12-21\nFirst paragraph\nline two\n12/21/2026 1:56 PM\nSecond note",
+                                 66, 60, 4, out, 512), 66);
+        CHECK_EQ_WSTR(out, L"2026-12-21\nFirst paragraph line two\n12/21/2026 1:56 PM\nSecond note");
+        CHECK_EQ_INT(Edit_Reflow(L"- prev\n1:56 PM Afternoon standup\n21.12.2026 EU date\n21.12.26 Short EU",
+                                 69, 60, 4, out, 512), 69);
+        CHECK_EQ_WSTR(out, L"- prev\n1:56 PM Afternoon standup\n21.12.2026 EU date\n21.12.26 Short EU");
+        /* Bare time / date+time stay standalone. */
+        CHECK_EQ_INT(Edit_Reflow(L"2026-12-21 13:56\nBody line\n1:56 PM\nMore body",
+                                 44, 60, 4, out, 512), 44);
+        CHECK_EQ_WSTR(out, L"2026-12-21 13:56\nBody line\n1:56 PM\nMore body");
+
+        /* Dotted version numbers (2.4.18, 0.4.1.21) are NOT treated as dates. */
+        CHECK_EQ_INT(Edit_Reflow(L"kernel\n2.4.18 release\n0.4.1.21 build", 36, 60, 4, out, 512), 36);
+        CHECK_EQ_WSTR(out, L"kernel 2.4.18 release 0.4.1.21 build");
+
+        /* Mid-sentence time ("We met in the hallway at 13:56" is 30 -> width 28
+         * pulls "at" down) and date stay idempotent across Reflow passes. */
+        m1 = Edit_Reflow(proseTime, lstrlenW(proseTime), 28, 4, out, 512);
+        CHECK(m1 > 0);
+        CHECK_EQ_WSTR(out, L"We met in the hallway\nat 13:56 to review the setup\nnotes.");
+        m2 = Edit_Reflow(out, m1, 28, 4, pass2, 512);
+        CHECK_EQ_INT(m2, m1);
+        CHECK_EQ_WSTR(pass2, out);
+
+        m1 = Edit_Reflow(proseDate, lstrlenW(proseDate), 32, 4, out, 512);
+        CHECK(m1 > 0);
+        CHECK_EQ_WSTR(out, L"We shipped the release\non 2026-12-21 after testing.");
+        m2 = Edit_Reflow(out, m1, 32, 4, pass2, 512);
+        CHECK_EQ_INT(m2, m1);
+        CHECK_EQ_WSTR(pass2, out);
+
+        /* Edit_ReflowRange on timestamped Quick Notes and bare date headers. */
+        DocFromString(&d, qnote);
+        /* Caret on "- more notes" stops before "13:56 ...". */
+        CHECK(Edit_ReflowRange(&d, 50, 50, &s, &e));
+        CHECK_EQ_INT(s, 48);
+        CHECK_EQ_INT(e, 60);
+        /* Caret on "13:56 Snowflake..." grabs just that entry header. */
+        CHECK(Edit_ReflowRange(&d, 65, 65, &s, &e));
+        CHECK_EQ_INT(s, 61);
+        CHECK_EQ_INT(e, 94);
+        Doc_Free(&d);
+
+        DocFromString(&d, L"2026-12-21 13:56\nBody line");
+        CHECK(!Edit_ReflowRange(&d, 4, 4, &s, &e));
+        CHECK(Edit_ReflowRange(&d, 20, 20, &s, &e));
+        CHECK_EQ_INT(s, 17);
+        CHECK_EQ_INT(e, 26);
+        Doc_Free(&d);
+    }
+
     /* Indented line + flush AutoWrap continuation: Edit_ReflowRange covers both. */
     DocFromString(&d, L"    Once upon a time\nthat ran for a week.\n\n  - Indented bullet\ncontinues flush.");
     CHECK(Edit_ReflowRange(&d, 6, 6, &s, &e));
@@ -484,6 +562,9 @@ void suite_editops_autowrap(void)
     CHECK_EQ_WSTR(Wrapped(L"aaaa bb 12.", -1, 10, 4), L"aaaa|bb 12.");
     CHECK_EQ_WSTR(Wrapped(L"aaaa bbb //", -1, 10, 4), L"aaaa|bbb //");
     CHECK_EQ_WSTR(Wrapped(L"aaaa bbbb 1995.", -1, 10, 4), L"aaaa bbbb|1995.");
+    CHECK_EQ_WSTR(Wrapped(L"met at 13:56", -1, 10, 4), L"met|at 13:56");
+    CHECK_EQ_WSTR(Wrapped(L"on 2026-12-21", -1, 14, 4), L"-");
+    CHECK_EQ_WSTR(Wrapped(L"shipped on 2026-12-21", -1, 16, 4), L"shipped|on 2026-12-21");
 
     /* Refused. */
     DocFromString(&d, L"aaaa bbbb cc");
