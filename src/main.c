@@ -910,6 +910,7 @@ static void DoNew(void)
     Doc_Replace(&A.doc, 0, Doc_Length(&A.doc), NULL, 0);   /* no allocation */
     Hist_Clear(&A.hist, 1);
     A.path[0] = 0;
+    A.quickNote = 0;
     /* ANSI, as Pocket Word writes .txt (one byte per character in the
      * code page; owner's sample, 2026-12-09). UTF-16 (2026-11-27) showed
      * a box between letters there. The save prompt offers UTF-8 for
@@ -943,6 +944,7 @@ static int OpenPathOpt(const wchar_t *path, int reload)
         return 0;   /* the document is unchanged */
     }
     Pw_StrCopy(A.path, MAX_PATH, path);
+    if (reload) A.quickNote = 0;
     A.encoding = info.encoding;
     A.newline = ForcedNewline() ? ForcedNewline() : info.newline;
     /* Converting to a forced style: say so, the file differs from now. */
@@ -1872,6 +1874,7 @@ static int DoSaveAs(void)
     RememberDir();
     if (!SaveTo(file)) return 0;
     /* Only now: a failed Save As leaves the document's path alone. */
+    if (lstrcmpiW(file, A.path) != 0) A.quickNote = 0;
     Pw_StrCopy(A.path, MAX_PATH, file);
     TitleChanged();
     AddRecent(file);
